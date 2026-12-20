@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.env
+.env.*
+.firebaserc
+*.log
+.DS_Store
