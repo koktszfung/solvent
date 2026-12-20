@@ -5,22 +5,27 @@ import { buildProgressiveHints, getHintBreakdown } from './hints';
 import {
   GUIDE_MECHANISMS,
   buildUnlockedShortcutsHtml,
+  getGuideUnlockedChapter,
   getHighestUnlockedChapter,
+  getNaturalHighestUnlockedChapter,
+  getTotalSolvedCount,
+  isCampaignComplete,
+  isChapterNameRevealed,
   isChapterUnlocked,
   isLevelUnlocked,
   isPreviewLockedOff,
   requiredClearsForChapter,
 } from './progression';
-import { SaveState } from './storage';
+import {
+  SaveState,
+  addSavedNote,
+  createDefaultSave,
+  getVisibleNotesForLevel,
+  removeSavedNote,
+} from './storage';
 
 function emptySave(): SaveState {
-  return {
-    levels: {},
-    lastLevelId: '1-1',
-    soundEnabled: true,
-    showLetterLabels: false,
-    freePlayUnlocked: false,
-  };
+  return createDefaultSave();
 }
 
 describe('Progressive hints & solver arithmetic consistency (37 single-wash levels)', () => {
@@ -49,7 +54,6 @@ describe('Progressive hints & solver arithmetic consistency (37 single-wash leve
 
       expect(hints[2].text.split(' · ').length).toBe(canon.moves);
 
-      // Ensure no legacy fractions or wash-length wording ever appear in hints
       for (const h of hints) {
         expect(h.text).not.toContain('cells');
         expect(h.text).not.toMatch(/1\/4|1\/2|3\/4/);
@@ -64,19 +68,16 @@ describe('Progressive hints & solver arithmetic consistency (37 single-wash leve
     expect(gimmick.id).toBe('6★');
     expect(gimmick.title).toBe('Leave It');
 
-    // Subtitle must not explain the trick
     expect(gimmick.subtitle.toLowerCase()).not.toContain('wash');
     expect(gimmick.subtitle.toLowerCase()).not.toContain('run');
     expect(gimmick.subtitle.toLowerCase()).not.toContain('leave');
 
-    // Hint 1 must not spoil it; Hint 2 nudges "Not every sheet ends with a wash."
     const hints = buildProgressiveHints(gimmick);
     expect(hints[0].text.toLowerCase()).not.toContain('not every');
     expect(hints[0].text.toLowerCase()).not.toContain('unwashed');
     expect(hints[1].text).toContain('Not every sheet ends with a wash.');
     expect(hints[2].text.split(' · ').length).toBe(4);
 
-    // Exhaustive solver check: forced unwashed at par 4, and 0 wash-ending solutions at par 4 or 5
     const solved = solveLevel(gimmick, { maxRuns: 4, maxPar: 4 });
     expect(solved.par).toBe(4);
     expect(solved.allOptimalUseUnwashed).toBe(true);
@@ -94,12 +95,14 @@ describe('Progressive hints & solver arithmetic consistency (37 single-wash leve
   });
 });
 
-describe('Campaign chapter gating, Field Guide integer-speed copy, and Chapter 9 mastery preview lock', () => {
-  it('locks chapters 2-9 and Interlude on a fresh save and unlocks sequentially', () => {
+describe('Campaign gating, spoiler-safe Free Play, Field Guide (Ch.1–9), and preview policy', () => {
+  it('locks chapters 2-9 and separates Free Play access from chapter/guide spoilers', () => {
     const save = emptySave();
     const interlude = CAMPAIGN_LEVELS.find((l) => l.isInterlude)!;
 
     expect(getHighestUnlockedChapter(save)).toBe(1);
+    expect(getNaturalHighestUnlockedChapter(save)).toBe(1);
+    expect(getGuideUnlockedChapter(save)).toBe(1);
     expect(isChapterUnlocked(save, 1)).toBe(true);
     expect(isChapterUnlocked(save, 2)).toBe(false);
     expect(isChapterUnlocked(save, 9)).toBe(false);
@@ -111,16 +114,50 @@ describe('Campaign chapter gating, Field Guide integer-speed copy, and Chapter 9
 
     save.levels['1-2'] = { completed: true, bestMoves: 3 };
     expect(isChapterUnlocked(save, 2)).toBe(true);
-    expect(isChapterUnlocked(save, 3)).toBe(false);
-    expect(getHighestUnlockedChapter(save)).toBe(2);
+    expect(isChapterNameRevealed(save, 2)).toBe(true);
+    expect(isChapterNameRevealed(save, 7)).toBe(false);
+    expect(getNaturalHighestUnlockedChapter(save)).toBe(2);
+    expect(getGuideUnlockedChapter(save)).toBe(2);
 
+    // Free Play WITHOUT spoilers unlocks all levels, but keeps later chapter names & Field Guide hidden!
     save.freePlayUnlocked = true;
     expect(getHighestUnlockedChapter(save)).toBe(9);
     expect(isChapterUnlocked(save, 9)).toBe(true);
     expect(isLevelUnlocked(save, interlude)).toBe(true);
+    expect(isChapterNameRevealed(save, 4)).toBe(false);
+    expect(isChapterNameRevealed(save, 7)).toBe(false);
+    expect(isChapterNameRevealed(save, 8)).toBe(false);
+    expect(getGuideUnlockedChapter(save)).toBe(2);
+
+    // Opting into spoilers explicitly reveals all 9 chapters & Field Guide entries
+    save.freePlaySpoilersUnlocked = true;
+    expect(isChapterNameRevealed(save, 7)).toBe(true);
+    expect(isChapterNameRevealed(save, 9)).toBe(true);
+    expect(getGuideUnlockedChapter(save)).toBe(9);
   });
 
-  it('keeps Field Guide completely free of fractions, wash lengths, and Ch.1 spoilers', () => {
+  it('requires all 37 sheets matched before declaring Campaign Complete', () => {
+    const save = emptySave();
+    save.freePlayUnlocked = true;
+    save.levels['1-1'] = { completed: true, bestMoves: 2 };
+    save.levels['6-1'] = { completed: true, bestMoves: 4 };
+    save.levels['6★'] = { completed: true, bestMoves: 4 };
+    save.levels['9-4'] = { completed: true, bestMoves: 7 };
+
+    expect(getTotalSolvedCount(save)).toBe(4);
+    expect(isCampaignComplete(save)).toBe(false);
+
+    for (const lvl of CAMPAIGN_LEVELS) {
+      save.levels[lvl.id] = { completed: true, bestMoves: lvl.canonicalSolution.length };
+    }
+    expect(getTotalSolvedCount(save)).toBe(37);
+    expect(isCampaignComplete(save)).toBe(true);
+  });
+
+  it('covers all 9 chapters in Field Guide with zero fractions, no Ch.1 spoilers, and timeline/notes shortcuts', () => {
+    expect(GUIDE_MECHANISMS.length).toBe(9);
+    expect(GUIDE_MECHANISMS.some((m) => m.unlockChapter === 9)).toBe(true);
+
     const ch1Guide = GUIDE_MECHANISMS.filter((m) => m.unlockChapter <= 1);
     expect(ch1Guide.length).toBe(1);
     const ch1Text = (ch1Guide[0].title + ' ' + ch1Guide[0].bodyHtml).toLowerCase();
@@ -139,7 +176,6 @@ describe('Campaign chapter gating, Field Guide integer-speed copy, and Chapter 9
       expect(ch1Text).not.toContain(spoiler);
     }
 
-    // Zero fractions or wash-length wording across ALL Field Guide entries
     for (const entry of GUIDE_MECHANISMS) {
       const full = (entry.title + ' ' + entry.bodyHtml).toLowerCase();
       expect(full).not.toMatch(/1\/4|1\/2|3\/4|quarter-fraction|8-cell|short · 4|long · 8/);
@@ -149,20 +185,50 @@ describe('Campaign chapter gating, Field Guide integer-speed copy, and Chapter 9
     expect(ch1Shortcuts).not.toContain('solvent');
     expect(ch1Shortcuts).not.toContain('4/8');
     expect(ch1Shortcuts).not.toContain('arrows');
+    expect(ch1Shortcuts).toContain('scrub timeline');
+    expect(ch1Shortcuts).toContain('notes');
   });
 
-  it('locks landing preview off in Chapter 9 and sets early prediction check on 1-3', () => {
+  it('matches Field Guide preview policy: off by default from Chapter 6 onward, locked off in Chapter 9', () => {
     const lvl13 = CAMPAIGN_LEVELS.find((l) => l.id === '1-3')!;
     expect(lvl13.previewByDefault).toBe(false);
     expect(isPreviewLockedOff(lvl13)).toBe(false);
 
     for (const lvl of CAMPAIGN_LEVELS) {
+      if (lvl.chapter >= 6) {
+        expect(lvl.previewByDefault).toBe(false);
+      }
       if (lvl.chapter === 9) {
         expect(isPreviewLockedOff(lvl)).toBe(true);
-        expect(lvl.previewByDefault).toBe(false);
       } else {
         expect(isPreviewLockedOff(lvl)).toBe(false);
       }
     }
+  });
+});
+
+describe('Persistent Lab Notebook (global & per-sheet notes)', () => {
+  it('keeps global notes across levels and scopes per-level notes cleanly', () => {
+    const save = emptySave();
+
+    const g1 = addSavedNote(save, 'Black (H₂O): ●1 ◆2 ▲3', 'global', '1-1');
+    expect(g1.added).toBe(true);
+    // Duplicate ignored
+    expect(addSavedNote(save, 'Black (H₂O): ●1 ◆2 ▲3', 'global', '1-1').added).toBe(false);
+
+    const l1 = addSavedNote(save, 'Drop first at C5', 'level', '1-1');
+    expect(l1.added).toBe(true);
+
+    // On 1-1: sees both level note and global note
+    expect(getVisibleNotesForLevel(save, '1-1').length).toBe(2);
+    // On 1-2: still sees global note, not 1-1's sheet-specific note
+    const on12 = getVisibleNotesForLevel(save, '1-2');
+    expect(on12.length).toBe(1);
+    expect(on12[0].note.text).toBe('Black (H₂O): ●1 ◆2 ▲3');
+
+    // Remove global note
+    expect(removeSavedNote(save, g1.note!.id, 'global', '1-2')).toBe(true);
+    expect(getVisibleNotesForLevel(save, '1-2').length).toBe(0);
+    expect(getVisibleNotesForLevel(save, '1-1').length).toBe(1);
   });
 });

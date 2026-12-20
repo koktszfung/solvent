@@ -34,7 +34,7 @@ const BLUEPRINTS: LevelBlueprint[] = [
     chapterTitle: "Black Isn't Black",
     title: 'First Bloom',
     subtitle: 'Drop black ink on the paper, then wash it right with water.',
-    teachingNote: 'In water, each wash moves Blue ● 1, Pink ◆ 2, and Yellow ▲ 3 cells.',
+    teachingNote: 'Black ink hides three pigments — one wash separates them by speed.',
     inks: ['K'],
     solvents: ['water'],
     directions: ['E'],
@@ -60,7 +60,7 @@ const BLUEPRINTS: LevelBlueprint[] = [
     title: 'Second Pass',
     subtitle: 'Washes accumulate — separated spots keep travelling.',
     teachingNote:
-      'Try predicting this one by eye — landing preview starts off here (toggle Preview anytime to check).',
+      'Try predicting by eye — landing preview starts off here (toggle Preview anytime).',
     inks: ['K'],
     solvents: ['water'],
     directions: ['E'],
@@ -77,7 +77,7 @@ const BLUEPRINTS: LevelBlueprint[] = [
     chapterTitle: 'Recipes',
     title: 'Missing Middle',
     subtitle: 'Each bottle hides a different recipe of pigments.',
-    teachingNote: 'Green = Blue + Yellow · Purple = Blue + Pink · Orange = Pink + Yellow.',
+    teachingNote: 'Read which pigments are missing from a target group to name the bottle.',
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water'],
     directions: ['E'],
@@ -118,8 +118,7 @@ const BLUEPRINTS: LevelBlueprint[] = [
     chapterTitle: 'Bearings',
     title: 'Backwash',
     subtitle: 'Solvent can sweep from any edge — read separation in reverse.',
-    teachingNote:
-      'Aim any direction (→ ← ↓ ↑). Yellow ▲ still leads 3 cells ahead of the drop; Blue ● trails 1 cell away.',
+    teachingNote: 'Aim any direction — pigment order from the drop stays the same on every axis.',
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water'],
     directions: ['E', 'W', 'S', 'N'],
@@ -218,8 +217,7 @@ const BLUEPRINTS: LevelBlueprint[] = [
     chapter: 5,
     chapterTitle: 'Crosswinds',
     title: 'Diagonal',
-    subtitle: 'Wash across, then wash down.',
-    teachingNote: 'Perpendicular washes separate one dot along a straight diagonal.',
+    subtitle: 'Perpendicular washes separate one dot along two axes at once.',
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water'],
     directions: ['E', 'W', 'S', 'N'],
@@ -271,7 +269,7 @@ const BLUEPRINTS: LevelBlueprint[] = [
   },
 
   // =========================================================================
-  // CHAPTER 6: TIMING — Late Dots (Intuition Mode starts after opener 6-1)
+  // CHAPTER 6: TIMING — Late Dots (Intuition Mode starts here, toggleable)
   // =========================================================================
   {
     id: '6-1',
@@ -280,11 +278,11 @@ const BLUEPRINTS: LevelBlueprint[] = [
     title: 'Second Drop',
     subtitle: 'A dot added after a wash misses that separation completely.',
     teachingNote:
-      'Place the first ink, wash right, then place the second ink before washing down.',
+      'Intuition mode begins here — landing preview starts off (toggle Preview anytime).',
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water'],
     directions: ['E', 'W', 'S', 'N'],
-    previewByDefault: true,
+    previewByDefault: false,
     solution: [dot('K', 1, 2), run('water', 'E'), dot('K', 6, 2), run('water', 'S')],
   },
   {
@@ -293,8 +291,6 @@ const BLUEPRINTS: LevelBlueprint[] = [
     chapterTitle: 'Timing',
     title: 'Out of Phase',
     subtitle: 'Same direction, different arrival times.',
-    teachingNote:
-      'Your eye knows water now — landing previews are tucked away (toggle anytime in the toolbar).',
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water'],
     directions: ['E', 'W', 'S', 'N'],
@@ -395,11 +391,11 @@ const BLUEPRINTS: LevelBlueprint[] = [
     chapterTitle: 'Ethanol',
     title: 'New Solvent',
     subtitle: 'Ethanol changes every pigment speed.',
-    teachingNote: 'In ethanol, speeds rotate: Yellow ▲ moves 1, Blue ● moves 2, Pink ◆ moves 3.',
+    teachingNote: 'Ethanol rotates which pigment leads and which trails — check the solvent bar.',
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water', 'ethanol'],
     directions: ['E', 'W', 'S', 'N'],
-    previewByDefault: true,
+    previewByDefault: false,
     solution: [dot('K', 2, 4), run('ethanol', 'E')],
   },
   {
@@ -431,7 +427,7 @@ const BLUEPRINTS: LevelBlueprint[] = [
     chapter: 7,
     chapterTitle: 'Ethanol',
     title: 'Reunion',
-    subtitle: 'Push right with water, pull back with ethanol.',
+    subtitle: 'Opposing washes in two solvents can reunite separated pigments.',
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water', 'ethanol'],
     directions: ['E', 'W', 'S', 'N'],
@@ -465,7 +461,7 @@ const BLUEPRINTS: LevelBlueprint[] = [
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water', 'ethanol'],
     directions: ['E', 'W', 'S', 'N'],
-    previewByDefault: true,
+    previewByDefault: false,
     solution: [dot('K', 2, 4), run('water', 'E')],
   },
   {
@@ -499,7 +495,7 @@ const BLUEPRINTS: LevelBlueprint[] = [
     chapter: 8,
     chapterTitle: 'Wax',
     title: 'Amber Lock',
-    subtitle: 'Pin pink and blue against wax in ethanol, double them, then peel sideways in water.',
+    subtitle: 'Compress two bottles against wax, then peel the stack sideways.',
     wax: [[4, 6]],
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water', 'ethanol'],
@@ -517,8 +513,7 @@ const BLUEPRINTS: LevelBlueprint[] = [
     chapterTitle: 'Synthesis',
     title: 'Cornerstone',
     subtitle: 'A single drop, two solvents, and one wax wall.',
-    teachingNote:
-      'Chapter 9 Mastery — landing previews are locked off here. Read the sheet using your intuition and the speed strip.',
+    teachingNote: 'Mastery chapter — landing preview is locked off here.',
     wax: [[5, 3]],
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water', 'ethanol'],
@@ -531,7 +526,7 @@ const BLUEPRINTS: LevelBlueprint[] = [
     chapter: 9,
     chapterTitle: 'Synthesis',
     title: 'Twin Anvil',
-    subtitle: 'Compress two early drops in ethanol, then separate in water.',
+    subtitle: 'Two bottles, one wax wall, and both solvents.',
     wax: [[6, 3]],
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water', 'ethanol'],
@@ -544,7 +539,7 @@ const BLUEPRINTS: LevelBlueprint[] = [
     chapter: 9,
     chapterTitle: 'Synthesis',
     title: 'Two Walls',
-    subtitle: 'Catch yellow in ethanol, double it late, then stop it against a second barrier.',
+    subtitle: 'Two wax barriers, late timing, and both solvents.',
     wax: [
       [5, 2],
       [3, 5],
@@ -560,9 +555,7 @@ const BLUEPRINTS: LevelBlueprint[] = [
     chapter: 9,
     chapterTitle: 'Synthesis',
     title: 'Chromatograph',
-    subtitle:
-      'Everything on one sheet: timing, both solvents, all four directions, deep dye, and a three-sided wax anvil.',
-    teachingNote: 'Finale — every technique you learned belongs here.',
+    subtitle: 'Timing, both solvents, all four directions, deep dye, and twin wax barriers.',
     wax: [
       [6, 2],
       [4, 4],

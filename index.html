@@ -41,16 +41,14 @@
           <span class="level-crumb" id="level-crumb">1-1 · First Bloom</span>
 
           <div class="moves-readout mobile-moves-slot" id="moves-readout-mobile" aria-live="polite">
-            <span class="moves-label">Moves</span>
-            <span class="moves-value" id="moves-value-mobile">0</span>
+            <span class="moves-text" id="moves-text-mobile">Moves <strong>0</strong></span>
             <span class="par-pill hidden" id="par-pill-mobile"></span>
           </div>
         </div>
 
         <div class="topbar-actions">
           <div class="moves-readout desktop-moves-slot" id="moves-readout" aria-live="polite">
-            <span class="moves-label">Moves</span>
-            <span class="moves-value" id="moves-value">0</span>
+            <span class="moves-text" id="moves-text">Moves <strong>0</strong></span>
             <span class="par-pill hidden" id="par-pill"></span>
           </div>
 
@@ -164,32 +162,32 @@
             </div>
           </div>
 
-          <!-- Hint Banner (appears on request, free & progressive) -->
+          <!-- Hint Banner (free, progressive, never truncates) -->
           <div id="hint-banner" class="hint-banner hidden" role="status" aria-live="polite">
-            <div class="hint-banner-body">
+            <div class="hint-banner-head">
               <span class="hint-stage-badge" id="hint-stage-badge">Hint 1 · Inks</span>
-              <span class="hint-text" id="hint-text"></span>
+              <div class="hint-banner-actions">
+                <button id="btn-more-hint" class="mini-pill-btn" type="button">More specific</button>
+                <button
+                  id="btn-close-hint"
+                  class="mini-close-btn"
+                  type="button"
+                  aria-label="Dismiss hint"
+                >
+                  ×
+                </button>
+              </div>
             </div>
-            <div class="hint-banner-actions">
-              <button id="btn-more-hint" class="mini-pill-btn" type="button">More specific</button>
-              <button
-                id="btn-close-hint"
-                class="mini-close-btn"
-                type="button"
-                aria-label="Dismiss hint"
-              >
-                ×
-              </button>
-            </div>
+            <div class="hint-text" id="hint-text"></div>
           </div>
 
-          <!-- Win Banner (clean completion state & Par reveal) -->
+          <!-- Win Banner (clean completion state & Par reveal, high-contrast) -->
           <div id="win-banner" class="win-banner hidden" role="status" aria-live="polite">
             <div class="win-banner-main">
-              <span class="win-badge" id="win-badge">Sheet Matched</span>
+              <span class="win-badge" id="win-badge">Optimal ★</span>
               <div class="win-copy">
                 <strong id="win-headline">Solved in 2 moves</strong>
-                <span id="win-subline">Par 2 ★ · Optimal separation</span>
+                <span id="win-subline">Par 2 ★ · Optimal match</span>
               </div>
             </div>
             <div class="win-actions">
@@ -198,35 +196,41 @@
             </div>
           </div>
 
-          <!-- Filter Paper Stage -->
-          <div class="paper-stage-frame">
+          <!-- Filter Paper Stage (resizes cleanly to fit viewport alongside any open panel) -->
+          <div class="paper-stage-frame" id="paper-stage-frame">
             <div class="paper-sheet" id="paper-sheet">
               <canvas
                 id="paper-canvas"
                 aria-label="9 by 9 chromatography filter paper grid"
               ></canvas>
             </div>
+            <!-- Non-layout-shifting floating cell readout / status toast -->
+            <div class="cell-inspector hidden" id="cell-inspector" aria-live="polite"></div>
           </div>
 
           <!-- Interactive Program Timeline + Discovery Pin & Lab Notebook -->
           <div class="paper-lab-strip" id="paper-lab-strip">
-            <!-- Row 1: Full-width Program Timeline Track (shown once 1+ moves exist) -->
+            <!-- Row 1: Scrollable Program Timeline Track with overflow fades (shown once 1+ moves exist) -->
             <div class="timeline-controls hidden" id="timeline-controls">
               <button
                 id="btn-step-back"
                 class="tl-step-btn"
                 type="button"
-                title="Rewind 1 step"
+                title="Rewind 1 step ([)"
                 aria-label="Rewind 1 step"
               >
                 ◀
               </button>
-              <div class="timeline-nodes" id="timeline-nodes" role="list" aria-label="Program timeline"></div>
+              <div class="timeline-track-wrap" id="timeline-track-wrap">
+                <div class="timeline-nodes" id="timeline-nodes" role="list" aria-label="Program timeline"></div>
+                <span class="tl-fade tl-fade-left" aria-hidden="true">‹</span>
+                <span class="tl-fade tl-fade-right" aria-hidden="true">›</span>
+              </div>
               <button
                 id="btn-step-fwd"
                 class="tl-step-btn"
                 type="button"
-                title="Step forward"
+                title="Step forward (])"
                 aria-label="Step forward"
               >
                 ▶
@@ -270,42 +274,74 @@
                   id="btn-notes-toggle"
                   class="lab-pill-btn"
                   type="button"
-                  title="Discovery lab notes"
+                  title="Lab notebook (L)"
                   aria-expanded="false"
                 >
                   <span aria-hidden="true">✎</span>
                   <span id="notes-toggle-label">Notes</span>
+                  <span class="pill-count-badge hidden" id="notes-count-badge" aria-label="Saved notes count">0</span>
                 </button>
               </div>
             </div>
 
-            <!-- Discovery Notes Strip / Drawer (visible whenever notes are saved or drawer toggled) -->
-            <div class="notes-panel hidden" id="notes-panel" aria-label="Discovery notes">
+            <!-- Persistent Lab Notebook Drawer (opens on toggle, auto-closes on solve) -->
+            <div class="notes-panel hidden" id="notes-panel" aria-label="Discovery lab notebook">
+              <div class="notes-panel-head">
+                <div class="notes-scope-group" role="radiogroup" aria-label="Note save scope">
+                  <span class="notes-scope-label">Save to:</span>
+                  <button
+                    id="btn-note-scope-global"
+                    class="scope-pill active"
+                    type="button"
+                    role="radio"
+                    aria-checked="true"
+                  >
+                    Notebook
+                  </button>
+                  <button
+                    id="btn-note-scope-level"
+                    class="scope-pill"
+                    type="button"
+                    role="radio"
+                    aria-checked="false"
+                  >
+                    This sheet
+                  </button>
+                </div>
+                <button
+                  id="btn-close-notes"
+                  class="mini-close-btn"
+                  type="button"
+                  aria-label="Close notes"
+                >
+                  ×
+                </button>
+              </div>
               <div class="notes-chips-row" id="notes-chips-row"></div>
-              <form class="notes-input-row hidden" id="notes-form">
+              <form class="notes-input-row" id="notes-form">
                 <input
                   id="note-input"
                   class="compact-note-input"
                   type="text"
-                  maxlength="64"
-                  placeholder="Jot discovery (e.g. Green late after →)…"
+                  maxlength="80"
+                  placeholder="Add lab note…"
                   aria-label="New discovery note"
                 />
                 <button id="btn-quick-record" class="mini-pill-btn" type="button" title="Save current ink & solvent rule">
                   + Ink
                 </button>
-                <button class="mini-pill-btn" type="submit">Add</button>
+                <button class="mini-pill-btn primary-pill" type="submit">Add</button>
               </form>
             </div>
 
             <!-- Contextual Ghost-Pin Bar (only shown while Ghost Pin mode or pin is active) -->
             <div class="context-strip ghost-strip hidden" id="ghost-pin-bar" role="status">
               <span class="context-copy" id="ghost-pin-copy">
-                Pin mode: tap an open cell to test without committing
+                Pin mode · Tap an open cell to test without committing
               </span>
               <div class="context-actions">
                 <button id="btn-save-pin-note" class="mini-pill-btn hidden" type="button">+ Note</button>
-                <button id="btn-commit-pin" class="mini-pill-btn hidden" type="button">Commit</button>
+                <button id="btn-commit-pin" class="mini-pill-btn primary-pill hidden" type="button">Commit</button>
                 <button id="btn-clear-pin" class="mini-text-btn" type="button">Done</button>
               </div>
             </div>
@@ -332,13 +368,10 @@
                 <span class="edit-hint-inline" id="edit-hint-inline">Tap paper to move</span>
               </div>
             </div>
-
-            <!-- Quiet on-demand cell readout (hidden until hover / notice) -->
-            <div class="cell-inspector hidden" id="cell-inspector" aria-live="polite"></div>
           </div>
         </section>
 
-        <!-- RIGHT (DESKTOP) / SLIM STICKY DOCK (MOBILE): Target Reference, Inks, Single-Wash Console -->
+        <!-- RIGHT (DESKTOP) / BOTTOM DOCK (MOBILE): Target Reference, Inks, Single-Wash Console -->
         <aside class="controls-column" id="controls-column" aria-label="Laboratory Controls">
           <!-- Desktop Target Reference Card -->
           <section class="panel-card target-card-desktop" aria-label="Target pattern">
@@ -354,19 +387,20 @@
                 <div class="legend-item">
                   <span class="legend-glyph glyph-b" aria-hidden="true">●</span>
                   <span class="legend-name">Blue</span>
-                  <span class="legend-rf" id="legend-speed-B">1</span>
                 </div>
                 <div class="legend-item">
                   <span class="legend-glyph glyph-p" aria-hidden="true">◆</span>
                   <span class="legend-name">Pink</span>
-                  <span class="legend-rf" id="legend-speed-P">2</span>
                 </div>
                 <div class="legend-item">
                   <span class="legend-glyph glyph-y" aria-hidden="true">▲</span>
                   <span class="legend-name">Yellow</span>
-                  <span class="legend-rf" id="legend-speed-Y">3</span>
                 </div>
                 <div class="legend-divider" id="legend-divider"></div>
+                <div class="legend-note">
+                  <span class="target-bracket-swatch" aria-hidden="true"></span>
+                  <span>Corners = Target</span>
+                </div>
                 <div class="legend-note" id="legend-deep-note">
                   <span class="double-ring-swatch" aria-hidden="true"></span>
                   <span>Double ring = Deep (×2)</span>
@@ -379,7 +413,7 @@
             </div>
           </section>
 
-          <!-- Ink Bottles -->
+          <!-- Ink Bottles (clean pigment recipes; speeds shown in single primary Solvent Strip below) -->
           <section class="panel-card inks-card" aria-label="Ink bottles">
             <div class="panel-head">
               <h3 class="panel-title">1. Dot Ink</h3>
@@ -388,7 +422,7 @@
             <div class="ink-tray" id="ink-tray" role="radiogroup" aria-label="Ink selection"></div>
           </section>
 
-          <!-- Single-Wash Solvent Console (Integrated Solvent + Integer Speed Strip) -->
+          <!-- Single-Wash Solvent Console (Single Primary Speed Display + Spatial Cross Pad) -->
           <section class="panel-card wash-card" aria-label="Solvent wash controls">
             <div class="panel-head">
               <h3 class="panel-title">2. Run Solvent</h3>
@@ -447,7 +481,7 @@
               </div>
             </div>
 
-            <!-- Direction Pad + Commit Wash Action -->
+            <!-- Spatial Cross Direction Pad + Commit Wash Action -->
             <div class="wash-action-row">
               <div class="dir-pad" id="dir-pad" role="radiogroup" aria-label="Wash direction">
                 <button id="btn-dir-N" class="dir-btn" type="button" data-dir="N" title="Wash Up (↑)" aria-label="Wash Up">
@@ -456,11 +490,11 @@
                 <button id="btn-dir-W" class="dir-btn" type="button" data-dir="W" title="Wash Left (←)" aria-label="Wash Left">
                   ←
                 </button>
-                <button id="btn-dir-E" class="dir-btn active" type="button" data-dir="E" title="Wash Right (→)" aria-label="Wash Right">
-                  →
-                </button>
                 <button id="btn-dir-S" class="dir-btn" type="button" data-dir="S" title="Wash Down (↓)" aria-label="Wash Down">
                   ↓
+                </button>
+                <button id="btn-dir-E" class="dir-btn active" type="button" data-dir="E" title="Wash Right (→)" aria-label="Wash Right">
+                  →
                 </button>
               </div>
 
@@ -474,13 +508,9 @@
       </main>
 
       <footer class="colophon">
-        <span>SOLVENT</span>
-        <span class="sep">·</span>
-        <span>Concept: Muse</span>
-        <span class="sep">·</span>
-        <span>Playtest &amp; feedback: Don</span>
-        <span class="sep">·</span>
-        <span>Build: Gemini / Antigravity</span>
+        <span class="colophon-group">Concept: Muse · Playtest &amp; feedback: Don</span>
+        <span class="sep" aria-hidden="true">·</span>
+        <span class="colophon-group">Build: Gemini / Antigravity</span>
       </footer>
     </div>
 
@@ -501,9 +531,15 @@
               Unlock all chapters (Free Play)
             </button>
             <div class="freeplay-confirm hidden" id="freeplay-confirm">
-              <span>Skip gradual progression and unlock all 9 chapters &amp; Field Guide entries?</span>
+              <div class="freeplay-confirm-copy">
+                <span>Unlock all 37 sheets to play in any order? Later chapter names and Field Guide entries stay hidden until reached.</span>
+                <label class="spoiler-check-label">
+                  <input type="checkbox" id="chk-freeplay-spoilers" />
+                  <span>Also reveal all chapter names &amp; Field Guide entries (spoilers)</span>
+                </label>
+              </div>
               <div class="freeplay-confirm-actions">
-                <button id="btn-freeplay-confirm" class="mini-pill-btn" type="button">Confirm Unlock</button>
+                <button id="btn-freeplay-confirm" class="mini-pill-btn primary-pill" type="button">Confirm Unlock</button>
                 <button id="btn-freeplay-cancel" class="freeplay-link-btn" type="button">Cancel</button>
               </div>
             </div>
@@ -519,7 +555,7 @@
           <div>
             <h2 id="guide-modal-title" class="modal-title">Field Guide</h2>
             <p class="modal-subtitle" id="guide-progress-summary">
-              1 of 8 mechanisms unlocked by progress
+              1 of 9 mechanisms unlocked by progress
             </p>
           </div>
           <button id="btn-close-guide" class="modal-close-btn" type="button" aria-label="Close">×</button>
@@ -530,6 +566,19 @@
             you reach each chapter.
           </p>
           <div class="guide-entries" id="guide-entries-container"></div>
+          <div class="guide-spoilers-bar hidden" id="guide-spoilers-bar">
+            <span class="guide-spoilers-copy">Free Play is active; locked entries stay hidden to avoid spoilers.</span>
+            <button id="btn-guide-spoilers-reveal" class="mini-pill-btn" type="button">
+              Reveal all entries (spoilers)
+            </button>
+            <div class="guide-spoilers-confirm hidden" id="guide-spoilers-confirm">
+              <span>Reveal all 9 Field Guide entries &amp; chapter names?</span>
+              <div class="freeplay-confirm-actions">
+                <button id="btn-guide-spoilers-confirm" class="mini-pill-btn primary-pill" type="button">Confirm Spoilers</button>
+                <button id="btn-guide-spoilers-cancel" class="freeplay-link-btn" type="button">Cancel</button>
+              </div>
+            </div>
+          </div>
           <div class="guide-section">
             <h4>Keyboard Shortcuts</h4>
             <p class="shortcut-row" id="guide-shortcuts-row"></p>

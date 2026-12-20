@@ -11,6 +11,8 @@ export interface GuideMechanism {
 
 export const TOTAL_CHAPTERS = 9;
 
+const ROMAN_CHAPTERS = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX'];
+
 export function getChapterLevels(chapter: number): LevelDef[] {
   return CAMPAIGN_LEVELS.filter((l) => l.chapter === chapter && !l.isInterlude);
 }
@@ -34,9 +36,12 @@ export function getChapterSolvedCount(save: SaveState, chapter: number): number 
   return getChapterLevels(chapter).filter((l) => save.levels[l.id]?.completed).length;
 }
 
-export function isChapterUnlocked(save: SaveState, chapter: number): boolean {
+/**
+ * True only if the player has earned access to `chapter` through normal campaign clears
+ * (ignores Free Play bypass).
+ */
+export function isChapterNaturallyUnlocked(save: SaveState, chapter: number): boolean {
   if (chapter <= 1) return true;
-  if (save.freePlayUnlocked) return true;
   for (let ch = 1; ch < chapter; ch++) {
     if (getChapterSolvedCount(save, ch) < requiredClearsForChapter(ch)) {
       return false;
@@ -45,14 +50,48 @@ export function isChapterUnlocked(save: SaveState, chapter: number): boolean {
   return true;
 }
 
-export function getHighestUnlockedChapter(save: SaveState): number {
-  if (save.freePlayUnlocked) return TOTAL_CHAPTERS;
+export function getNaturalHighestUnlockedChapter(save: SaveState): number {
   let highest = 1;
   for (let ch = 2; ch <= TOTAL_CHAPTERS; ch++) {
-    if (isChapterUnlocked(save, ch)) highest = ch;
+    if (isChapterNaturallyUnlocked(save, ch)) highest = ch;
     else break;
   }
   return highest;
+}
+
+export function isChapterUnlocked(save: SaveState, chapter: number): boolean {
+  if (chapter <= 1) return true;
+  if (save.freePlayUnlocked) return true;
+  return isChapterNaturallyUnlocked(save, chapter);
+}
+
+export function getHighestUnlockedChapter(save: SaveState): number {
+  if (save.freePlayUnlocked) return TOTAL_CHAPTERS;
+  return getNaturalHighestUnlockedChapter(save);
+}
+
+/**
+ * Determines whether a chapter's spoiler-bearing mechanism title and Field Guide entry
+ * should be revealed. Enabling Free Play alone does NOT reveal later mechanics unless
+ * the chapter was naturally reached OR the player explicitly opted into spoilers.
+ */
+export function isChapterNameRevealed(save: SaveState, chapter: number): boolean {
+  if (chapter <= 1) return true;
+  if (save.freePlaySpoilersUnlocked) return true;
+  return isChapterNaturallyUnlocked(save, chapter);
+}
+
+export function getGuideUnlockedChapter(save: SaveState): number {
+  if (save.freePlaySpoilersUnlocked) return TOTAL_CHAPTERS;
+  return getNaturalHighestUnlockedChapter(save);
+}
+
+/**
+ * Spoiler-safe chapter display name for Map / headings before a chapter is naturally reached.
+ */
+export function getNeutralChapterName(chapter: number): string {
+  const roman = ROMAN_CHAPTERS[chapter] ?? String(chapter);
+  return `Part ${roman}`;
 }
 
 export function isLevelUnlocked(save: SaveState, level: LevelDef): boolean {
@@ -61,6 +100,14 @@ export function isLevelUnlocked(save: SaveState, level: LevelDef): boolean {
     return isChapterUnlocked(save, level.chapter + 1);
   }
   return isChapterUnlocked(save, level.chapter);
+}
+
+export function isCampaignComplete(save: SaveState): boolean {
+  return CAMPAIGN_LEVELS.every((l) => Boolean(save.levels[l.id]?.completed));
+}
+
+export function getTotalSolvedCount(save: SaveState): number {
+  return CAMPAIGN_LEVELS.filter((l) => Boolean(save.levels[l.id]?.completed)).length;
 }
 
 /**
@@ -72,9 +119,9 @@ export function isPreviewLockedOff(level: LevelDef): boolean {
 }
 
 /**
- * Progress-gated Field Guide entries.
- * Each mechanism unlocks only when its teaching chapter is reached.
- * Earlier entries deliberately avoid naming or hinting at later mechanics.
+ * Progress-gated Field Guide entries (Chapters 1–9).
+ * Each mechanism unlocks only when its teaching chapter is naturally reached
+ * (or when the player explicitly confirms revealing guide spoilers).
  * Speeds are presented strictly as integer cells per wash (no fractions).
  */
 export const GUIDE_MECHANISMS: readonly GuideMechanism[] = [
@@ -131,8 +178,9 @@ export const GUIDE_MECHANISMS: readonly GuideMechanism[] = [
     bodyHtml: `
       <p>
         When two pigments of the <strong>same colour</strong> land on the same cell, they reinforce
-        into a concentrated <strong>Deep (×2)</strong> spot marked with a double ring and
-        <code>×2</code> badge. Different pigments landing together combine cleanly on that cell.
+        into a concentrated <strong>Deep (×2)</strong> spot marked with a bold double ring and a
+        pigment-coloured <code>×2</code> badge. Different pigments landing together combine cleanly
+        on that cell.
       </p>
     `,
   },
@@ -157,8 +205,9 @@ export const GUIDE_MECHANISMS: readonly GuideMechanism[] = [
         a different pattern depending on <strong>when</strong> it hits the paper.
       </p>
       <p>
-        From here on, landing previews start tucked away (<strong>Intuition mode</strong>) so you
-        can predict outcomes by eye before running a wash.
+        <strong>Intuition mode:</strong> from Chapter 6 onward, landing previews start off by
+        default so you can predict outcomes by eye (toggle <code>Preview</code> / <kbd>P</kbd>
+        anytime in Chapters 6–8).
       </p>
     `,
   },
@@ -194,6 +243,22 @@ export const GUIDE_MECHANISMS: readonly GuideMechanism[] = [
       </p>
     `,
   },
+  {
+    id: 'synthesis',
+    unlockChapter: 9,
+    title: 'Synthesis (Mastery)',
+    bodyHtml: `
+      <p>
+        The final chapter combines every technique on one sheet — compound recipes, all four
+        directions, Deep (×2) reinforcement, late-drop timing, both solvents, and wax barriers.
+      </p>
+      <p>
+        <strong>Mastery lock:</strong> landing preview is locked off across all Chapter 9 sheets.
+        Rely on your intuition, the solvent speed bar, the Ghost Pin spatial marker, Lab Notes, and
+        the editable timeline.
+      </p>
+    `,
+  },
 ];
 
 export function buildUnlockedShortcutsHtml(highestChapter: number): string {
@@ -208,7 +273,9 @@ export function buildUnlockedShortcutsHtml(highestChapter: number): string {
   if (highestChapter >= 7) {
     parts.push('<kbd>W</kbd>/<kbd>E</kbd> Solvent');
   }
+  parts.push('<kbd>[</kbd>/<kbd>]</kbd> Scrub timeline');
   parts.push('<kbd>N</kbd> Ghost pin');
+  parts.push('<kbd>L</kbd> Notes');
   parts.push('<kbd>P</kbd> Preview');
   parts.push('<kbd>Z</kbd> Undo');
   parts.push('<kbd>R</kbd> Reset');

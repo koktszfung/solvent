@@ -2,7 +2,6 @@ import {
   BoardState,
   CellState,
   DIR_META,
-  Direction,
   INK_META,
   InkId,
   PIGMENTS,
@@ -62,6 +61,8 @@ export interface RenderOptions {
   editingDotCell?: { x: number; y: number; ink: InkId } | null;
   /** True when timeline playhead is rewound earlier than the end of the program */
   isRewound?: boolean;
+  /** True when solvent edge meniscus indicator should be shown (ink on sheet, aiming, or pin) */
+  showEdgeIndicator?: boolean;
 }
 
 export interface BoardGeometry {
@@ -232,9 +233,74 @@ function roundRectPath(
 }
 
 /**
- * Draw target ghost ring(s) cell-for-cell on the paper.
- * Completely honest: single dashed ring = ×1, double concentric dashed ring + ×2 badge = ×2,
- * segmented multi-hue ring = mixed pigment target.
+ * Draw 4 crisp L-shaped corner brackets inside a cell.
+ * Distinct square geometry separates Targets visually from circular Live spots & dotted Previews.
+ */
+function drawCornerBrackets(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  s: number,
+  colors: [string, string, string, string], // [TL, TR, BR, BL]
+  lineWidth: number,
+  alpha: number
+) {
+  const pad = Math.max(2.2, s * 0.095);
+  const half = s * 0.5 - pad;
+  const arm = Math.max(4.5, s * 0.195);
+  const left = cx - half;
+  const right = cx + half;
+  const top = cy - half;
+  const bottom = cy + half;
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.lineWidth = lineWidth;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.setLineDash([]);
+
+  // Top-left
+  ctx.strokeStyle = colors[0];
+  ctx.beginPath();
+  ctx.moveTo(left, top + arm);
+  ctx.lineTo(left, top);
+  ctx.lineTo(left + arm, top);
+  ctx.stroke();
+
+  // Top-right
+  ctx.strokeStyle = colors[1];
+  ctx.beginPath();
+  ctx.moveTo(right - arm, top);
+  ctx.lineTo(right, top);
+  ctx.lineTo(right, top + arm);
+  ctx.stroke();
+
+  // Bottom-right
+  ctx.strokeStyle = colors[2];
+  ctx.beginPath();
+  ctx.moveTo(right, bottom - arm);
+  ctx.lineTo(right, bottom);
+  ctx.lineTo(right - arm, bottom);
+  ctx.stroke();
+
+  // Bottom-left
+  ctx.strokeStyle = colors[3];
+  ctx.beginPath();
+  ctx.moveTo(left + arm, bottom);
+  ctx.lineTo(left, bottom);
+  ctx.lineTo(left, bottom - arm);
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+/**
+ * Draw target marker cell-for-cell on the paper.
+ * Visual grammar (shape-distinct even without colour):
+ *  - Unmatched Target: Square corner-bracket well + hollow pigment glyph (NEVER a plain circle!)
+ *  - Unmatched Deep (×2) Target: Square corner brackets + double inner dashed ring + ×2 badge
+ *  - Matched / Solved Cell: Soft green cell wash + subtle emerald corner ticks (NO outer circle around spot!)
  */
 function drawTargetGhost(
   ctx: CanvasRenderingContext2D,
@@ -248,45 +314,79 @@ function drawTargetGhost(
   const present = PIGMENTS.filter((p) => target[p] > 0);
   if (present.length === 0) return;
 
-  const rOuter = s * 0.39;
-  const rInner = s * 0.295;
-
   ctx.save();
+
   if (matched) {
-    // Warm subtle alignment halo when cell exactly matches target
-    ctx.beginPath();
-    ctx.arc(cx, cy, s * 0.44, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(42, 138, 90, 0.10)';
+    // Clean matched cradle: soft green square tint + subtle emerald corner ticks.
+    // Deliberately NO circular ring so a matched ×1 spot never mimics a Deep (×2) double ring!
+    const pad = Math.max(2, s * 0.08);
+    const box = s - pad * 2;
+    roundRectPath(ctx, cx - box / 2, cy - box / 2, box, box, Math.max(4, s * 0.13));
+    ctx.fillStyle = 'rgba(33, 115, 72, 0.09)';
     ctx.fill();
+
+    drawCornerBrackets(
+      ctx,
+      cx,
+      cy,
+      s,
+      ['#25794E', '#25794E', '#25794E', '#25794E'],
+      Math.max(1.5, s * 0.044),
+      0.58
+    );
+    ctx.restore();
+    return;
   }
+
+  // Unmatched target well: crisp square corner brackets + subtle faint inner square outline
+  const pad = Math.max(2.2, s * 0.095);
+  const box = s - pad * 2;
 
   if (present.length === 1) {
     const p = present[0];
     const count = target[p];
     const meta = PIGMENT_META[p];
+    const strokeCol = count >= 2 ? meta.deepColor : meta.color;
 
-    // Outer dashed ring
-    ctx.beginPath();
-    ctx.arc(cx, cy, rOuter, 0, Math.PI * 2);
-    ctx.setLineDash([4, 3]);
-    ctx.lineWidth = matched ? 2.2 : 1.9;
-    ctx.strokeStyle = count >= 2 ? meta.deepColor : meta.color;
-    ctx.globalAlpha = matched ? 0.92 : 0.72;
+    // Faint dotted square track linking the 4 brackets
+    roundRectPath(ctx, cx - box / 2, cy - box / 2, box, box, Math.max(3, s * 0.1));
+    ctx.strokeStyle = strokeCol;
+    ctx.globalAlpha = 0.24;
+    ctx.lineWidth = 1.1;
+    ctx.setLineDash([3, 3]);
     ctx.stroke();
+    ctx.setLineDash([]);
 
-    // Double concentric dashed ring for Deep (×2) targets
+    // Bold square corner brackets
+    drawCornerBrackets(
+      ctx,
+      cx,
+      cy,
+      s,
+      [strokeCol, strokeCol, strokeCol, strokeCol],
+      Math.max(1.9, s * 0.056),
+      0.86
+    );
+
+    // Double concentric inner ring ONLY for Deep (×2+) targets
     if (count >= 2) {
-      ctx.beginPath();
-      ctx.arc(cx, cy, rInner, 0, Math.PI * 2);
-      ctx.setLineDash([3, 2.5]);
-      ctx.lineWidth = 1.65;
+      ctx.globalAlpha = 0.72;
       ctx.strokeStyle = meta.deepColor;
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([3.5, 2.5]);
+      ctx.beginPath();
+      ctx.arc(cx, cy, s * 0.305, 0, Math.PI * 2);
       ctx.stroke();
+
+      ctx.lineWidth = 1.3;
+      ctx.setLineDash([2.5, 2]);
+      ctx.beginPath();
+      ctx.arc(cx, cy, s * 0.22, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
     }
 
-    ctx.setLineDash([]);
-    if (showLetterLabels && !matched && s >= 20) {
-      // Crisp centered B/P/Y letter for unmistakable colour-blind reading
+    if (showLetterLabels && s >= 20) {
       const fontSize = Math.max(12, Math.round(s * 0.34));
       ctx.globalAlpha = 0.96;
       ctx.font = `700 ${fontSize}px "JetBrains Mono", monospace`;
@@ -298,43 +398,36 @@ function drawTargetGhost(
       ctx.fillStyle = meta.deepColor;
       ctx.fillText(p, cx, cy + 0.5);
     } else {
-      // Centered geometric emblem (colour-blind anchor)
-      ctx.globalAlpha = matched ? 0.28 : 0.48;
-      ctx.strokeStyle = count >= 2 ? meta.deepColor : meta.color;
-      ctx.lineWidth = 1.45;
-      drawShape(ctx, meta.shape, cx, cy, s * 0.14, 'stroke');
+      // Centered hollow geometric emblem (colour-blind anchor)
+      ctx.globalAlpha = count >= 2 ? 0.68 : 0.64;
+      ctx.strokeStyle = strokeCol;
+      ctx.lineWidth = Math.max(1.5, s * 0.044);
+      drawShape(ctx, meta.shape, cx, cy, s * 0.145, 'stroke');
     }
 
-    // Explicit ×2 micro-badge on corner so reinforced targets are unmistakable
     if (count >= 2) {
       drawMultiplierBadge(ctx, cx + s * 0.3, cy - s * 0.3, `×${count}`, meta.deepColor, true);
     }
   } else {
-    // Multi-pigment target cell: crisp segmented dashed arcs + constituent mini-shapes
-    const segAngle = (Math.PI * 2) / present.length;
-    present.forEach((p, idx) => {
-      const meta = PIGMENT_META[p];
-      const a0 = -Math.PI / 2 + idx * segAngle + 0.1;
-      const a1 = -Math.PI / 2 + (idx + 1) * segAngle - 0.1;
-      ctx.beginPath();
-      ctx.arc(cx, cy, rOuter, a0, a1);
-      ctx.setLineDash([4, 2.5]);
-      ctx.lineWidth = 2.15;
-      ctx.strokeStyle = target[p] >= 2 ? meta.deepColor : meta.color;
-      ctx.globalAlpha = matched ? 0.95 : 0.84;
-      ctx.stroke();
+    // Multi-pigment target cell: pigment-coded corner brackets + constituent hollow mini-shapes
+    const c0 = PIGMENT_META[present[0]].color;
+    const c1 = PIGMENT_META[present[1]].color;
+    const c2 = present[2] ? PIGMENT_META[present[2]].color : c1;
+    const cornerCols: [string, string, string, string] =
+      present.length === 2 ? [c0, c1, c1, c0] : [c0, c1, c2, c0];
 
-      if (target[p] >= 2) {
-        ctx.beginPath();
-        ctx.arc(cx, cy, rInner, a0, a1);
-        ctx.setLineDash([2.5, 2]);
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-      }
-    });
+    roundRectPath(ctx, cx - box / 2, cy - box / 2, box, box, Math.max(3, s * 0.1));
+    ctx.strokeStyle = 'rgba(92, 83, 70, 0.25)';
+    ctx.globalAlpha = 0.85;
+    ctx.lineWidth = 1.1;
+    ctx.setLineDash([3, 3]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    drawCornerBrackets(ctx, cx, cy, s, cornerCols, Math.max(2.0, s * 0.058), 0.9);
 
     ctx.setLineDash([]);
-    if (showLetterLabels && !matched && s >= 20) {
+    if (showLetterLabels && s >= 20) {
       const code = present.join('');
       const fontSize = Math.max(10, Math.round(s * (code.length >= 3 ? 0.22 : 0.27)));
       ctx.globalAlpha = 0.96;
@@ -347,39 +440,56 @@ function drawTargetGhost(
       ctx.fillStyle = '#25201B';
       ctx.fillText(code, cx, cy + 0.5);
     } else {
-      // Mini constituent ghost shapes cleanly spaced
-      const offset = s * 0.14;
+      const offset = present.length === 2 ? s * 0.135 : s * 0.15;
       present.forEach((p, idx) => {
         const meta = PIGMENT_META[p];
-        const angle = -Math.PI / 2 + idx * ((Math.PI * 2) / present.length);
+        const angle =
+          present.length === 2
+            ? idx === 0
+              ? Math.PI
+              : 0
+            : -Math.PI / 2 + idx * ((Math.PI * 2) / 3);
         const px = cx + Math.cos(angle) * offset;
         const py = cy + Math.sin(angle) * offset;
-        ctx.globalAlpha = matched ? 0.32 : 0.58;
+        ctx.globalAlpha = 0.78;
         ctx.strokeStyle = meta.deepColor;
-        ctx.lineWidth = 1.35;
-        drawShape(ctx, meta.shape, px, py, s * 0.085, 'stroke');
+        ctx.lineWidth = Math.max(1.45, s * 0.042);
+        drawShape(ctx, meta.shape, px, py, s * 0.09, 'stroke');
       });
     }
   }
 
-  // Exact-match verification tick at bottom-right
-  if (matched) {
-    ctx.globalAlpha = 0.95;
-    const tx = cx + s * 0.31;
-    const ty = cy + s * 0.31;
-    ctx.beginPath();
-    ctx.arc(tx, ty, Math.max(5.5, s * 0.115), 0, Math.PI * 2);
-    ctx.fillStyle = '#25794E';
-    ctx.fill();
-    ctx.strokeStyle = '#FAF7F0';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(tx - s * 0.05, ty);
-    ctx.lineTo(tx - s * 0.01, ty + s * 0.045);
-    ctx.lineTo(tx + s * 0.055, ty - s * 0.045);
-    ctx.stroke();
-  }
+  ctx.restore();
+}
 
+/**
+ * Draw exact-match emerald checkmark badge cleanly ON TOP of live spots.
+ */
+function drawMatchedCheckBadge(ctx: CanvasRenderingContext2D, cx: number, cy: number, s: number) {
+  ctx.save();
+  ctx.globalAlpha = 0.96;
+  const tx = cx + s * 0.32;
+  const ty = cy + s * 0.32;
+  const r = Math.max(5.2, s * 0.115);
+  ctx.beginPath();
+  ctx.arc(tx, ty, r + 1.2, 0, Math.PI * 2);
+  ctx.fillStyle = '#FAF7F0';
+  ctx.fill();
+
+  ctx.beginPath();
+  ctx.arc(tx, ty, r, 0, Math.PI * 2);
+  ctx.fillStyle = '#1E7246';
+  ctx.fill();
+
+  ctx.strokeStyle = '#FFFFFF';
+  ctx.lineWidth = Math.max(1.45, s * 0.042);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(tx - r * 0.45, ty);
+  ctx.lineTo(tx - r * 0.1, ty + r * 0.38);
+  ctx.lineTo(tx + r * 0.48, ty - r * 0.38);
+  ctx.stroke();
   ctx.restore();
 }
 
@@ -401,7 +511,7 @@ function drawMultiplierBadge(
     ctx.fillStyle = '#FAF7F0';
     ctx.fill();
     ctx.strokeStyle = color;
-    ctx.lineWidth = 1.25;
+    ctx.lineWidth = 1.3;
     ctx.stroke();
     ctx.fillStyle = color;
   } else {
@@ -417,6 +527,9 @@ function drawMultiplierBadge(
 
 /**
  * Draw live pigment spot(s) on a cell with 100% visual honesty.
+ * - Single ×1: single clean solid circular spot + centered white shape glyph.
+ * - Single Deep (×2+): bold double-walled concentric circular spot + pigment-colored ×2 badge.
+ * - Mixed (2-3 pigments): blended droplet + individual true-colour pigment pips (NO black ×2 badge!).
  */
 function drawLiveCellSpot(
   ctx: CanvasRenderingContext2D,
@@ -439,16 +552,15 @@ function drawLiveCellSpot(
     const meta = PIGMENT_META[p];
     const isDeep = count >= 2;
 
-    // Soft organic watercolor bleed halo (strictly bounded within cell)
-    const bloomR = isDeep ? s * 0.365 : s * 0.315;
+    const bloomR = isDeep ? s * 0.37 : s * 0.305;
     const grad = ctx.createRadialGradient(cx, cy, bloomR * 0.15, cx, cy, bloomR);
     if (isDeep) {
       grad.addColorStop(0, meta.deepColor);
-      grad.addColorStop(0.68, meta.color);
+      grad.addColorStop(0.7, meta.color);
       grad.addColorStop(1, meta.lightFill);
     } else {
       grad.addColorStop(0, meta.color);
-      grad.addColorStop(0.72, meta.color);
+      grad.addColorStop(0.74, meta.color);
       grad.addColorStop(1, meta.lightFill);
     }
     ctx.beginPath();
@@ -456,24 +568,23 @@ function drawLiveCellSpot(
     ctx.fillStyle = grad;
     ctx.fill();
 
-    // Crisp ink edge ring
+    // Crisp outer wall (extra bold for Deep ×2+)
     ctx.beginPath();
-    ctx.arc(cx, cy, isDeep ? s * 0.36 : s * 0.285, 0, Math.PI * 2);
+    ctx.arc(cx, cy, isDeep ? s * 0.365 : s * 0.285, 0, Math.PI * 2);
     ctx.strokeStyle = isDeep ? meta.deepColor : meta.strokeColor;
-    ctx.lineWidth = isDeep ? Math.max(1.3, s * 0.055) : Math.max(0.8, s * 0.03);
+    ctx.lineWidth = isDeep ? Math.max(2.0, s * 0.064) : Math.max(0.9, s * 0.032);
     ctx.stroke();
 
-    // Inner double-ring reinforcement marker for Deep (×2+)
+    // Unmistakable bright inner concentric ring strictly for Deep (×2+)
     if (isDeep) {
       ctx.beginPath();
-      ctx.arc(cx, cy, s * 0.235, 0, Math.PI * 2);
-      ctx.strokeStyle = 'rgba(250, 247, 240, 0.85)';
-      ctx.lineWidth = Math.max(1.1, s * 0.042);
+      ctx.arc(cx, cy, s * 0.245, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(250, 247, 240, 0.92)';
+      ctx.lineWidth = Math.max(1.5, s * 0.048);
       ctx.stroke();
     }
 
     if (showLetterLabels && s >= 20) {
-      // Crisp, large centered B/P/Y label with dark backing stroke for effortless contrast
       const fontSize = Math.max(12, Math.round(s * 0.36));
       ctx.font = `700 ${fontSize}px "JetBrains Mono", monospace`;
       ctx.textAlign = 'center';
@@ -484,19 +595,18 @@ function drawLiveCellSpot(
       ctx.fillStyle = '#FAF7F0';
       ctx.fillText(p, cx, cy + 0.5);
     } else {
-      // Crisp centered colour-blind glyph
       ctx.fillStyle = '#FAF7F0';
       drawShape(ctx, meta.shape, cx, cy, isDeep ? s * 0.115 : s * 0.105, 'fill');
     }
 
-    if (isDeep && s >= 24) {
+    if (isDeep && s >= 22) {
       drawMultiplierBadge(ctx, cx + s * 0.3, cy - s * 0.3, `×${count}`, meta.deepColor, false);
     }
   } else {
     // Compound / mixed droplet: blended ink base + crisp individual pigment pips
+    // NEVER gets a black cell-level ×2 badge (×2 is strictly reserved for same-pigment Deep!)
     const blend = blendedInkColor(cell);
-    const anyDeep = present.some((p) => cell[p] >= 2);
-    const baseR = anyDeep ? s * 0.355 : s * 0.315;
+    const baseR = s * 0.32;
 
     const grad = ctx.createRadialGradient(cx - baseR * 0.15, cy - baseR * 0.15, 2, cx, cy, baseR);
     grad.addColorStop(0, blend);
@@ -515,9 +625,8 @@ function drawLiveCellSpot(
     ctx.fill();
 
     if (showLetterLabels && s >= 20) {
-      // Crisp high-contrast constituent letters (e.g. BY, BP, PY, BPY)
-      const code = present.join('');
-      const fontSize = Math.max(10, Math.round(s * (code.length >= 3 ? 0.22 : 0.27)));
+      const code = present.map((p) => (cell[p] >= 2 ? `${p}²` : p)).join('');
+      const fontSize = Math.max(9.5, Math.round(s * (code.length >= 3 ? 0.21 : 0.26)));
       ctx.font = `700 ${fontSize}px "JetBrains Mono", monospace`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -527,7 +636,6 @@ function drawLiveCellSpot(
       ctx.fillStyle = '#FAF7F0';
       ctx.fillText(code, cx, cy + 0.5);
     } else {
-      // Unmistakable constituent pigment petals/pips arranged inside the droplet
       const orbit = present.length === 2 ? s * 0.125 : s * 0.145;
       const pipR = present.length === 2 ? s * 0.105 : s * 0.092;
       present.forEach((p, idx) => {
@@ -541,7 +649,6 @@ function drawLiveCellSpot(
         const px = cx + Math.cos(angle) * orbit;
         const py = cy + Math.sin(angle) * orbit;
 
-        // Crisp cream backing ring so every pigment pip pops clearly on dark ink
         ctx.beginPath();
         ctx.arc(px, py, pipR + 1.5, 0, Math.PI * 2);
         ctx.fillStyle = '#FAF7F0';
@@ -550,19 +657,15 @@ function drawLiveCellSpot(
         ctx.fillStyle = cell[p] >= 2 ? meta.deepColor : meta.color;
         drawShape(ctx, meta.shape, px, py, pipR * 0.92, 'fill');
 
+        // Subtle pigment-coloured halo around an individual doubled constituent inside a mix
         if (cell[p] >= 2) {
           ctx.strokeStyle = meta.deepColor;
-          ctx.lineWidth = 1.4;
+          ctx.lineWidth = 1.5;
           ctx.beginPath();
           ctx.arc(px, py, pipR + 2.8, 0, Math.PI * 2);
           ctx.stroke();
         }
       });
-    }
-
-    const maxCount = Math.max(cell.B, cell.P, cell.Y);
-    if (maxCount >= 2 && s >= 24) {
-      drawMultiplierBadge(ctx, cx + s * 0.3, cy - s * 0.3, `×${maxCount}`, '#2A252C', false);
     }
   }
 
@@ -570,7 +673,134 @@ function drawLiveCellSpot(
 }
 
 /**
- * Draw preview overlay (either full dotted landing markers OR solvent edge & direction flow).
+ * Draw a single landing-preview marker using strictly pigment-accurate colours & shape glyphs.
+ * Distinct fine-dotted circle language so preview never collides with square target brackets
+ * or solid live spots, and NEVER blends into mystery green/orange rings.
+ */
+function drawPreviewLandingCell(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  cellSize: number,
+  cell: CellState,
+  showLetterLabels: boolean
+) {
+  const present = PIGMENTS.filter((p) => cell[p] > 0);
+  if (present.length === 0) return;
+
+  ctx.save();
+  if (present.length === 1) {
+    const p = present[0];
+    const meta = PIGMENT_META[p];
+    const isDeep = cell[p] >= 2;
+    const outerR = cellSize * (isDeep ? 0.335 : 0.265);
+
+    ctx.beginPath();
+    ctx.arc(cx, cy, outerR, 0, Math.PI * 2);
+    ctx.fillStyle = meta.lightFill;
+    ctx.globalAlpha = 0.78;
+    ctx.fill();
+
+    ctx.setLineDash([2, 3]);
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = isDeep ? meta.deepColor : meta.color;
+    ctx.globalAlpha = 0.92;
+    ctx.lineWidth = isDeep ? 2.1 : 1.65;
+    ctx.stroke();
+
+    if (isDeep) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, cellSize * 0.23, 0, Math.PI * 2);
+      ctx.setLineDash([1.8, 2.6]);
+      ctx.strokeStyle = meta.deepColor;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+
+    ctx.setLineDash([]);
+    if (showLetterLabels && cellSize >= 20) {
+      ctx.globalAlpha = 0.95;
+      ctx.font = `700 ${Math.max(10, Math.round(cellSize * 0.28))}px "JetBrains Mono", monospace`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = meta.deepColor;
+      ctx.fillText(p, cx, cy + 0.5);
+    } else {
+      ctx.globalAlpha = 0.92;
+      ctx.fillStyle = isDeep ? meta.deepColor : meta.color;
+      drawShape(ctx, meta.shape, cx, cy, cellSize * 0.088, 'fill');
+    }
+
+    if (isDeep && cellSize >= 24) {
+      drawMultiplierBadge(
+        ctx,
+        cx + cellSize * 0.29,
+        cy - cellSize * 0.29,
+        `×${cell[p]}`,
+        meta.deepColor,
+        true
+      );
+    }
+  } else {
+    // Multiple pigments landing on the same cell: segmented fine-dotted arcs in EACH
+    // pigment's true colour + each pigment's own mini shape glyph (never blended green/orange!)
+    const ringR = cellSize * 0.29;
+    ctx.beginPath();
+    ctx.arc(cx, cy, ringR, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(250, 247, 240, 0.72)';
+    ctx.globalAlpha = 0.92;
+    ctx.fill();
+
+    const segAngle = (Math.PI * 2) / present.length;
+    ctx.lineCap = 'round';
+    present.forEach((p, idx) => {
+      const meta = PIGMENT_META[p];
+      const a0 = -Math.PI / 2 + idx * segAngle + 0.14;
+      const a1 = -Math.PI / 2 + (idx + 1) * segAngle - 0.14;
+      ctx.beginPath();
+      ctx.arc(cx, cy, ringR, a0, a1);
+      ctx.setLineDash([2, 2.6]);
+      ctx.strokeStyle = cell[p] >= 2 ? meta.deepColor : meta.color;
+      ctx.globalAlpha = 0.94;
+      ctx.lineWidth = 2.0;
+      ctx.stroke();
+    });
+
+    ctx.setLineDash([]);
+    if (showLetterLabels && cellSize >= 20) {
+      const code = present.join('');
+      ctx.globalAlpha = 0.94;
+      ctx.font = `700 ${Math.max(9.5, Math.round(cellSize * 0.24))}px "JetBrains Mono", monospace`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#25201B';
+      ctx.fillText(code, cx, cy + 0.5);
+    } else {
+      const offset = present.length === 2 ? cellSize * 0.105 : cellSize * 0.115;
+      present.forEach((p, idx) => {
+        const meta = PIGMENT_META[p];
+        const angle =
+          present.length === 2
+            ? idx === 0
+              ? Math.PI
+              : 0
+            : -Math.PI / 2 + idx * ((Math.PI * 2) / 3);
+        const gx = cx + Math.cos(angle) * offset;
+        const gy = cy + Math.sin(angle) * offset;
+        ctx.globalAlpha = 0.92;
+        ctx.fillStyle = cell[p] >= 2 ? meta.deepColor : meta.color;
+        drawShape(ctx, meta.shape, gx, gy, cellSize * 0.072, 'fill');
+      });
+    }
+  }
+  ctx.restore();
+}
+
+/**
+ * Draw preview overlay:
+ * - Outer solvent meniscus edge bar ONLY when ink is present, aiming, or Ghost Pin is active
+ *   (strictly outside the grid — zero spurious ">" markers inside rows 3/5/7!).
+ * - Fine-dotted trajectory filaments + pigment-accurate landing markers when Preview is ON.
  */
 function drawWashPreview(
   ctx: CanvasRenderingContext2D,
@@ -578,67 +808,35 @@ function drawWashPreview(
   board: BoardState,
   run: RunAction,
   washResult: WashResult | null,
-  showFullLandingPreview: boolean
+  showFullLandingPreview: boolean,
+  showEdgeIndicator: boolean,
+  showLetterLabels: boolean
 ) {
   const sMeta = SOLVENT_META[run.solvent];
   const { gridX, gridY, gridW, gridH, cellSize } = geom;
 
   ctx.save();
-  // Highlight the solvent entry edge with a luminous meniscus bar flush to the grid border
-  const barThickness = 3.5;
-  ctx.fillStyle = sMeta.waveColor;
-  ctx.globalAlpha = 0.78;
-  if (run.dir === 'E') {
-    roundRectPath(ctx, gridX - 4.5, gridY + 2, barThickness, gridH - 4, 2);
-  } else if (run.dir === 'W') {
-    roundRectPath(ctx, gridX + gridW + 1, gridY + 2, barThickness, gridH - 4, 2);
-  } else if (run.dir === 'S') {
-    roundRectPath(ctx, gridX + 2, gridY - 4.5, gridW - 4, barThickness, 2);
-  } else {
-    roundRectPath(ctx, gridX + 2, gridY + gridH + 1, gridW - 4, barThickness, 2);
-  }
-  ctx.fill();
 
-  // Subtle translucent directional gradient wash whisper from entry edge
-  const edgeGrad =
-    run.dir === 'E'
-      ? ctx.createLinearGradient(gridX, gridY, gridX + gridW * 0.22, gridY)
-      : run.dir === 'W'
-        ? ctx.createLinearGradient(gridX + gridW, gridY, gridX + gridW * 0.78, gridY)
-        : run.dir === 'S'
-          ? ctx.createLinearGradient(gridX, gridY, gridX, gridY + gridH * 0.22)
-          : ctx.createLinearGradient(gridX, gridY + gridH, gridX, gridY + gridH * 0.78);
-  edgeGrad.addColorStop(0, sMeta.tint);
-  edgeGrad.addColorStop(1, 'rgba(255,255,255,0)');
-  ctx.globalAlpha = 1;
-  ctx.fillStyle = edgeGrad;
-  ctx.fillRect(gridX, gridY, gridW, gridH);
-
-  // Subtle directional chevrons along the entry edge
-  ctx.strokeStyle = sMeta.accentColor;
-  ctx.globalAlpha = 0.55;
-  ctx.lineWidth = 1.6;
-  const chevronCount = 3;
-  for (let i = 0; i < chevronCount; i++) {
-    const frac = (i + 1) / (chevronCount + 1);
-    const ax =
-      run.dir === 'E'
-        ? gridX + 10
-        : run.dir === 'W'
-          ? gridX + gridW - 10
-          : gridX + gridW * frac;
-    const ay =
-      run.dir === 'S'
-        ? gridY + 10
-        : run.dir === 'N'
-          ? gridY + gridH - 10
-          : gridY + gridH * frac;
-    drawMiniChevron(ctx, ax, ay, run.dir, 5.5);
+  // Outer meniscus edge bar strictly outside the grid border when meaningful
+  if (showEdgeIndicator) {
+    const barThickness = 3.5;
+    ctx.fillStyle = sMeta.waveColor;
+    ctx.globalAlpha = 0.84;
+    if (run.dir === 'E') {
+      roundRectPath(ctx, gridX - 4.5, gridY + 3, barThickness, gridH - 6, 1.75);
+    } else if (run.dir === 'W') {
+      roundRectPath(ctx, gridX + gridW + 1, gridY + 3, barThickness, gridH - 6, 1.75);
+    } else if (run.dir === 'S') {
+      roundRectPath(ctx, gridX + 3, gridY - 4.5, gridW - 6, barThickness, 1.75);
+    } else {
+      roundRectPath(ctx, gridX + 3, gridY + gridH + 1, gridW - 6, barThickness, 1.75);
+    }
+    ctx.fill();
   }
 
-  // Full dotted landing markers (Chapters 1-5 & mechanic openers, or whenever user toggles ON)
+  // Full fine-dotted landing markers when Preview is ON
   if (showFullLandingPreview && washResult && washResult.motions.length > 0) {
-    // 1. Dotted trajectory filaments from source to exact landing cell
+    // 1. Fine-dotted trajectory filaments from source to exact landing cell
     for (const m of washResult.motions) {
       if (m.actualSteps === 0) continue;
       const meta = PIGMENT_META[m.pigment];
@@ -647,7 +845,6 @@ function drawWashPreview(
       const x1 = gridX + (m.toX + 0.5) * cellSize;
       const y1 = gridY + (m.toY + 0.5) * cellSize;
 
-      // Slight perpendicular offset per pigment so overlapping paths stay individually legible
       const perp = m.pigment === 'B' ? -3 : m.pigment === 'Y' ? 3 : 0;
       const ox = run.dir === 'S' || run.dir === 'N' ? perp : 0;
       const oy = run.dir === 'E' || run.dir === 'W' ? perp : 0;
@@ -655,10 +852,10 @@ function drawWashPreview(
       ctx.beginPath();
       ctx.moveTo(x0 + ox, y0 + oy);
       ctx.lineTo(x1 + ox, y1 + oy);
-      ctx.setLineDash([3, 4]);
+      ctx.setLineDash([2, 4]);
       ctx.strokeStyle = meta.color;
-      ctx.globalAlpha = 0.52;
-      ctx.lineWidth = 1.75;
+      ctx.globalAlpha = 0.56;
+      ctx.lineWidth = 1.65;
       ctx.stroke();
 
       // Small wax-stop bracket if blocked by wax
@@ -683,76 +880,19 @@ function drawWashPreview(
     }
 
     ctx.setLineDash([]);
-    // 2. Dotted landing rings showing the exact next-board pigment distribution
+    // 2. Fine-dotted landing circles with strictly pigment-accurate colours & shape glyphs
     for (let y = 0; y < board.height; y++) {
       for (let x = 0; x < board.width; x++) {
         const nextC = washResult.nextBoard.cells[y * board.width + x];
         if (cellTotal(nextC) === 0) continue;
         const cx = gridX + (x + 0.5) * cellSize;
         const cy = gridY + (y + 0.5) * cellSize;
-        const present = PIGMENTS.filter((p) => nextC[p] > 0);
-
-        if (present.length === 1) {
-          const p = present[0];
-          const meta = PIGMENT_META[p];
-          const isDeep = nextC[p] >= 2;
-          ctx.beginPath();
-          ctx.arc(cx, cy, cellSize * (isDeep ? 0.34 : 0.28), 0, Math.PI * 2);
-          ctx.fillStyle = meta.lightFill;
-          ctx.globalAlpha = 0.85;
-          ctx.fill();
-          ctx.setLineDash([2.5, 2.5]);
-          ctx.strokeStyle = isDeep ? meta.deepColor : meta.color;
-          ctx.lineWidth = isDeep ? 2.2 : 1.7;
-          ctx.stroke();
-          ctx.setLineDash([]);
-          ctx.fillStyle = isDeep ? meta.deepColor : meta.color;
-          drawShape(ctx, meta.shape, cx, cy, cellSize * 0.085, 'fill');
-        } else {
-          ctx.beginPath();
-          ctx.arc(cx, cy, cellSize * 0.3, 0, Math.PI * 2);
-          ctx.fillStyle = 'rgba(42, 37, 46, 0.14)';
-          ctx.globalAlpha = 0.9;
-          ctx.fill();
-          ctx.setLineDash([2.5, 2.5]);
-          ctx.strokeStyle = blendedInkColor(nextC);
-          ctx.lineWidth = 1.9;
-          ctx.stroke();
-          ctx.setLineDash([]);
-        }
+        drawPreviewLandingCell(ctx, cx, cy, cellSize, nextC, showLetterLabels);
       }
     }
   }
 
   ctx.restore();
-}
-
-function drawMiniChevron(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  dir: Direction,
-  size: number
-) {
-  ctx.beginPath();
-  if (dir === 'E') {
-    ctx.moveTo(x - size * 0.5, y - size);
-    ctx.lineTo(x + size * 0.6, y);
-    ctx.lineTo(x - size * 0.5, y + size);
-  } else if (dir === 'W') {
-    ctx.moveTo(x + size * 0.5, y - size);
-    ctx.lineTo(x - size * 0.6, y);
-    ctx.lineTo(x + size * 0.5, y + size);
-  } else if (dir === 'S') {
-    ctx.moveTo(x - size, y - size * 0.5);
-    ctx.lineTo(x, y + size * 0.6);
-    ctx.lineTo(x + size, y - size * 0.5);
-  } else {
-    ctx.moveTo(x - size, y + size * 0.5);
-    ctx.lineTo(x, y - size * 0.6);
-    ctx.lineTo(x + size, y + size * 0.5);
-  }
-  ctx.stroke();
 }
 
 function easeOutCubic(t: number): number {
@@ -1106,8 +1246,9 @@ export function renderPaperCanvas(
     }
   }
 
-  // 5. Target ghost rings (always aligned cell-for-cell!)
+  // 5. Target markers (square corner brackets — aligned cell-for-cell under live spots!)
   const activeBoard = opts.animation ? opts.animation.nextBoard : opts.board;
+  const matchedCoords: Array<{ cx: number; cy: number }> = [];
   for (let y = 0; y < rows; y++) {
     for (let x = 0; x < cols; x++) {
       const idx = y * cols + x;
@@ -1117,6 +1258,7 @@ export function renderPaperCanvas(
       const cy = gridY + (y + 0.5) * cellSize;
       const matched = !opts.animation && cellsEqual(activeBoard.cells[idx], tCell);
       drawTargetGhost(ctx, cx, cy, cellSize, tCell, matched, opts.showLetterLabels);
+      if (matched) matchedCoords.push({ cx, cy });
     }
   }
 
@@ -1128,7 +1270,9 @@ export function renderPaperCanvas(
       opts.board,
       opts.previewRun,
       opts.previewResult,
-      opts.showFullLandingPreview
+      opts.showFullLandingPreview,
+      Boolean(opts.showEdgeIndicator),
+      opts.showLetterLabels
     );
   }
 
@@ -1144,6 +1288,13 @@ export function renderPaperCanvas(
         const cy = gridY + (y + 0.5) * cellSize;
         drawLiveCellSpot(ctx, cx, cy, cellSize, c, opts.showLetterLabels, 1);
       }
+    }
+  }
+
+  // 7a. Crisp matched checkmarks cleanly ON TOP of live spots
+  if (!opts.animation) {
+    for (const pos of matchedCoords) {
+      drawMatchedCheckBadge(ctx, pos.cx, pos.cy, cellSize);
     }
   }
 
@@ -1306,35 +1457,26 @@ function drawGhostPinOverlay(
         ctx.lineTo(x1 + ox, y1 + oy);
         ctx.setLineDash([2, 3.5]);
         ctx.strokeStyle = meta.color;
-        ctx.globalAlpha = 0.44;
+        ctx.globalAlpha = 0.48;
         ctx.lineWidth = 1.5;
         ctx.stroke();
       }
+    }
 
-      // Faint predicted landing ring for this ghost pigment
-      ctx.setLineDash([2.5, 2]);
-      ctx.beginPath();
-      ctx.arc(x1, y1, cellSize * 0.25, 0, Math.PI * 2);
-      ctx.fillStyle = meta.lightFill;
-      ctx.globalAlpha = 0.65;
-      ctx.fill();
-      ctx.strokeStyle = meta.color;
-      ctx.globalAlpha = 0.72;
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-      ctx.setLineDash([]);
-
-      if (showLetterLabels && cellSize >= 20) {
-        ctx.globalAlpha = 0.85;
-        ctx.font = `700 ${Math.max(10, Math.round(cellSize * 0.28))}px "JetBrains Mono", monospace`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillStyle = meta.deepColor;
-        ctx.fillText(m.pigment, x1, y1 + 0.5);
-      } else {
-        ctx.globalAlpha = 0.78;
-        ctx.fillStyle = meta.color;
-        drawShape(ctx, meta.shape, x1, y1, cellSize * 0.085, 'fill');
+    ctx.setLineDash([]);
+    const nb = ghostWashResult.nextBoard;
+    for (let y = 0; y < nb.height; y++) {
+      for (let x = 0; x < nb.width; x++) {
+        const c = nb.cells[y * nb.width + x];
+        if (cellTotal(c) === 0) continue;
+        drawPreviewLandingCell(
+          ctx,
+          gridX + (x + 0.5) * cellSize,
+          gridY + (y + 0.5) * cellSize,
+          cellSize,
+          c,
+          showLetterLabels
+        );
       }
     }
   }
@@ -1352,7 +1494,7 @@ function drawGhostPinOverlay(
   ctx.stroke();
   ctx.setLineDash([]);
 
-  // Small "PIN" corner tag so it can never be mistaken for real ink
+  // Small "?" corner tag so it can never be mistaken for real ink
   if (cellSize >= 24) {
     drawMultiplierBadge(ctx, px - cellSize * 0.29, py - cellSize * 0.29, '?', '#5C4D34', true);
   }

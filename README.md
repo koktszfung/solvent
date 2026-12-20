@@ -34,34 +34,34 @@ Work backwards from the separated target sheet to deduce **which ink**, **where*
 
 - **Deep Dye (`×2`):** Matching pigments landing on the same cell reinforce into a concentrated double-ring spot.
 - **Wax Barriers:** Moving pigments cannot enter or cross wax — they stop dead on the cell immediately before it.
-- **Lab Notebook & Editable Timeline:** Test drops without committing using the **Ghost-Drop Planning Pin**, pin **Discovery Notes** chips, and scrub or edit any drop or wash on the **Zachtronics-style program timeline** to re-simulate later moves automatically.
+- **Lab Notebook & Editable Timeline:** Test drops without committing using the **Ghost-Drop Planning Pin**, save **persistent Discovery Notes** (`localStorage`, global notebook + per-sheet scope, badged count), and scrub or edit any drop or wash on the **Zachtronics-style program timeline** (including rewinding solved sheets) to re-simulate later moves automatically.
 - **No luck, no timer, no lives:** Every one of the **37 hand-crafted sheets (36 across 9 chapters + 1 post-Timing Interlude)** has a solver-verified exact solution and true minimum par (hidden until first completion).
 
 ---
 
-## Screenshots (Phone Viewport `390×844`)
+## Screenshots (Tall Phone Viewport `390×844`)
 
-### Ghost-Drop Planning Pin & Discovery Notes (`6-3 · Rendezvous`)
-![Mobile Ghost Pin and Notes](screenshots/08-mobile-ghost-pin-notes.png)
+### Grand Finale with Full Hint 3 Open (`9-4 · Chromatograph`)
+![Finale with Hint 3 Open](screenshots/13-phone-finale-hint.png)
 
-### Editable Program Timeline & Re-Simulation (`6-3 · Rendezvous`)
-![Mobile Editable Timeline](screenshots/09-mobile-timeline-edit.png)
+### Finale Editable Timeline & Overflow Affordance (`9-4 · Chromatograph`)
+![Finale Timeline Edit](screenshots/14-phone-finale-timeline-edit.png)
 
-### Post-Timing Final-Drop Interlude (`6★ · Leave It`)
-![Mobile Final-Drop Level](screenshots/10-mobile-final-drop.png)
+### Persistent Discovery Notes After Reload (`1-2 · Parallel Strips`)
+![Persistent Notes After Reload](screenshots/15-phone-notes-after-reload.png)
 
-### Clean Solved State (`6★ · Leave It`, Optimal Par 4 ★)
-![Mobile Final-Drop Solved](screenshots/11-mobile-final-drop-solved.png)
+### Rewound Solved Sheet with Restored Controls & Editing (`1-1 · First Bloom`)
+![Rewound Solved Sheet](screenshots/16-phone-rewound-solved.png)
 
-### Grand Finale with Locked Mastery Preview (`9-4 · Chromatograph`)
-![Mobile Finale](screenshots/12-mobile-finale.png)
+### High-Contrast Solved Finale & Distinct Target/Deep Grammar (`9-4 · Chromatograph`)
+![Finale Solved](screenshots/18-phone-finale-solved.png)
 
 ---
 
 ## Campaign & Verification
 
-- **37 curated levels** across **9 chapters + 1 post-Timing Interlude**: *Black Isn't Black*, *Recipes*, *Bearings*, *Deep Dye*, *Crosswinds*, *Timing*, *Interlude (`6★ Leave It`)*, *Ethanol*, *Wax*, and *Synthesis* (with chapter unlock gating, progress-gated Field Guide, and locked-off Mastery preview in Chapter 9).
-- **Exhaustively audited** via exact pigment-conservation + suffix run-sequence decomposition (`tools/audit.ts`, ~150ms total), cross-verified against brute-force BFS (`src/engine/engine.test.ts`), pure timeline tests (`src/engine/timeline.test.ts`), and automated 37/37 hint-par verification (`src/ui/progression.test.ts`): **0 hint mismatches, 0 hard errors, 0 pacing flags, 0 mechanic bypasses**.
+- **37 curated levels** across **9 chapters + 1 post-Timing Interlude**: *Black Isn't Black*, *Recipes*, *Bearings*, *Deep Dye*, *Crosswinds*, *Timing*, *Interlude (`6★ Leave It`)*, *Ethanol*, *Wax*, and *Synthesis* (with spoiler-safe Free Play, 9-chapter progress-gated Field Guide, Intuition Mode defaulting OFF from Chapter 6 onward, and locked-off Mastery preview in Chapter 9).
+- **Exhaustively audited** via exact pigment-conservation + suffix run-sequence decomposition (`tools/audit.ts`, ~130ms total), cross-verified against brute-force BFS (`src/engine/engine.test.ts`), pure timeline tests (`src/engine/timeline.test.ts`), and automated 37/37 hint-par & persistence tests (`src/ui/progression.test.ts`): **0 hint mismatches, 0 hard errors, 0 pacing flags, 0 mechanic bypasses**.
 - Full before/after audit table & pacing trend: [`docs/AUDIT.md`](docs/AUDIT.md)
 - Design decisions & audit calibration log: [`docs/DESIGN_LOG.md`](docs/DESIGN_LOG.md)
 

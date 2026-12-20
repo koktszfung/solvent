@@ -66,11 +66,19 @@ Playtest feedback highlighted that even after sticky mobile controls landed, com
 
 ---
 
-## 5. Landing Preview Policy, Progression Gating, and Accessibility
+## 5. Landing Preview Policy, Visual Ring Language, Progression Gating, and Accessibility
 
-- **3-tier Preview Policy:** Guided ON (Ch. 1–5 & mechanic openers `6-1`, `7-1`, `8-1`), early prediction check OFF on `1-3`, Intuition Mode OFF (toggleable via `Preview` / `P`) on `6-2..6-6`, `6★`, `7-2..7-5`, `8-2..8-4`, and **Mastery Lock** (non-toggleable `🔒 Locked`) across Chapter 9 (`9-1..9-4`).
-- **Chapter & Field Guide Gating:** Sequential 2/3-chapter mastery unlock (`2/3, 2/3, 2/3, 3/4, 3/4, 4/6, 4/5, 3/4`) with a deliberate two-step `Unlock all chapters (Free Play)` option in the Campaign Map footer. Field Guide reveals its 8 mechanisms chapter-by-chapter with zero late-mechanic spoilers and zero fraction/wash-length jargon.
-- **Touch & Colour-Blind Safety:** Scroll-safe `pointerup` tap discrimination (`≤ 8px` move, unchanged scroll offset, single-touch, `touch-action: pan-y`), dual-coded pigment shapes (`● Blue`, `◆ Pink`, `▲ Yellow`), halo-outlined `BPY` letters toggle, and clean solved state locking/hiding input controls.
+- **Consistent Preview Policy:**
+  - **Guided ON (Ch. 1–5 except `1-3`):** Landing preview starts ON so new players internalize water speeds, recipes, 4-way bearings, Deep `×2` collisions, and 2-axis crosswinds. (`1-3 Second Pass` is a deliberate single-level early prediction check starting OFF and toggleable anytime.)
+  - **Intuition Mode OFF (Ch. 6–8 & Interlude `6★` — every sheet from `6-1` onward):** Landing preview starts **OFF** by default and stays freely toggleable via `Preview` (`P`). Every opener (`6-1`, `7-1`, `8-1`) respects this rule with zero exceptions, matching the Field Guide verbatim.
+  - **Mastery Lock (Ch. 9 Synthesis):** Landing preview is **locked OFF** (`🔒 Locked`) across all four Chapter 9 sheets (`9-1..9-4`).
+- **Four-Way Distinct Canvas Visual Language (shape + weight + dash, colour-blind safe):**
+  - **Target wells:** Rounded-square corner brackets + hollow pigment glyph (plus double inner dashed ring & pigment `×2` badge for Deep targets). Distinct square geometry separates targets from circular spots and previews even in monochrome.
+  - **Matched / Solved cells:** Soft emerald square cradle + subtle corner ticks + top-layer emerald `✓` badge — never draws an outer circular ring around a matched `×1` spot so solved `×1` never resembles Deep `×2`.
+  - **Landing previews:** Fine-dotted circular rings + dotted trajectory filaments using strictly each pigment's true colour & shape glyph (segmented true-pigment arcs for mixed landings — never blended green/orange rings).
+  - **Deep (`×2+`) live spots:** Bold double-walled concentric circular spot + pigment-coloured `×2` badge reserved strictly for same-pigment Deep spots (never drawn as a black `×2` on mixed stacks).
+- **Spoiler-Safe Chapter & Field Guide Gating:** Sequential 2/3-chapter mastery unlock (`2/3, 2/3, 2/3, 3/4, 3/4, 4/6, 4/5, 3/4`) with a deliberate **Free Play** option in the Campaign Map that separates sheet access from spoiler reveal: unreached chapters display neutral titles (`Part IV`, `Part VII`, `Part VIII`) and the 9-entry Field Guide (Ch. 1–9) stays gated by natural progress unless the player explicitly confirms revealing spoilers. `"Campaign Complete ★"` is announced strictly at 37/37 matched sheets.
+- **Tall-Phone Viewport Ergonomics & Persistence:** Tall phones (`≤ 900px`, `≥ 640px` height) use a `100dvh` flex shell with CSS container-query square board sizing (`min(100cqw, 100cqh)`) so Hint, persistent Lab Notebook (`localStorage`, global + per-sheet scope + badge count), Ghost Pin, or Timeline Edit resize the board smoothly without hiding rows 8–9 behind the dock or scrolling `SOLVENT / Map` off-screen. Rewinding a solved sheet derives unsolved state directly from the playhead, restoring controls/editing and displaying `Step X/N · Moves N`.
 
 ---
 
