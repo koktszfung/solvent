@@ -12,7 +12,11 @@ export interface GuideMechanism {
 export const TOTAL_CHAPTERS = 9;
 
 export function getChapterLevels(chapter: number): LevelDef[] {
-  return CAMPAIGN_LEVELS.filter((l) => l.chapter === chapter);
+  return CAMPAIGN_LEVELS.filter((l) => l.chapter === chapter && !l.isInterlude);
+}
+
+export function getInterludeAfterChapter(chapter: number): LevelDef | undefined {
+  return CAMPAIGN_LEVELS.find((l) => l.isInterlude && l.chapter === chapter);
 }
 
 /**
@@ -52,6 +56,10 @@ export function getHighestUnlockedChapter(save: SaveState): number {
 }
 
 export function isLevelUnlocked(save: SaveState, level: LevelDef): boolean {
+  if (level.isInterlude) {
+    // Post-Timing interlude unlocks once Chapter 6 Timing mastery is achieved (same gate as Ch.7)
+    return isChapterUnlocked(save, level.chapter + 1);
+  }
   return isChapterUnlocked(save, level.chapter);
 }
 
@@ -67,6 +75,7 @@ export function isPreviewLockedOff(level: LevelDef): boolean {
  * Progress-gated Field Guide entries.
  * Each mechanism unlocks only when its teaching chapter is reached.
  * Earlier entries deliberately avoid naming or hinting at later mechanics.
+ * Speeds are presented strictly as integer cells per wash (no fractions).
  */
 export const GUIDE_MECHANISMS: readonly GuideMechanism[] = [
   {
@@ -80,9 +89,9 @@ export const GUIDE_MECHANISMS: readonly GuideMechanism[] = [
         and <strong>Yellow ▲</strong>.
       </p>
       <p>
-        <strong>2. Run</strong> — let <strong>Water (H₂O)</strong> soak across the sheet. Each pigment
-        travels an exact quarter-fraction (R<sub>f</sub>) of the wash length:
-        Blue ● <code>1/4</code> (+1) · Pink ◆ <code>1/2</code> (+2) · Yellow ▲ <code>3/4</code> (+3).
+        <strong>2. Run</strong> — let <strong>Water (H₂O)</strong> soak across the sheet. Each wash
+        moves every pigment by its exact speed:
+        Blue ● <code>1</code> · Pink ◆ <code>2</code> · Yellow ▲ <code>3</code> cells.
       </p>
     `,
   },
@@ -104,14 +113,14 @@ export const GUIDE_MECHANISMS: readonly GuideMechanism[] = [
     `,
   },
   {
-    id: 'long-wash',
+    id: 'bearings',
     unlockChapter: 3,
-    title: 'Long Washes (8 Cells)',
+    title: 'Bearings (Four Directions)',
     bodyHtml: `
       <p>
-        Switching from <strong>Short · 4</strong> to <strong>Long · 8</strong> doubles every pigment
-        stride in a single sweep: Blue ● <code>+2</code>, Pink ◆ <code>+4</code>, and Yellow ▲
-        <code>+6</code> cells in water.
+        Solvent can soak from any edge (<code>→</code> <code>←</code> <code>↓</code> <code>↑</code>).
+        Pigment speeds stay identical (<code>●1 ◆2 ▲3</code>) in every direction — Yellow ▲ always
+        leads farthest from the drop, while Blue ● trails 1 cell away.
       </p>
     `,
   },
@@ -130,12 +139,11 @@ export const GUIDE_MECHANISMS: readonly GuideMechanism[] = [
   {
     id: 'crosswinds',
     unlockChapter: 5,
-    title: 'Crosswinds (Four Directions)',
+    title: 'Crosswinds (Two-Axis Geometry)',
     bodyHtml: `
       <p>
-        Solvent can soak from any edge (<code>→</code> <code>←</code> <code>↓</code> <code>↑</code>).
-        Perpendicular washes separate one dot along two axes — read horizontal and vertical spacing
-        independently.
+        Perpendicular washes separate one dot along two axes at once. Read horizontal and vertical
+        offsets independently — two pushes across and one down trace a 2:1 slant.
       </p>
     `,
   },
@@ -164,12 +172,12 @@ export const GUIDE_MECHANISMS: readonly GuideMechanism[] = [
       </p>
       <ul class="guide-list">
         <li>
-          <strong>Water (H₂O):</strong> Blue ● <code>1/4</code> · Pink ◆ <code>1/2</code> · Yellow ▲
-          <code>3/4</code>
+          <strong>Water (H₂O):</strong> Blue ● <code>1</code> · Pink ◆ <code>2</code> · Yellow ▲
+          <code>3</code>
         </li>
         <li>
-          <strong>Ethanol (EtOH):</strong> Yellow ▲ <code>1/4</code> · Blue ● <code>1/2</code> ·
-          Pink ◆ <code>3/4</code>
+          <strong>Ethanol (EtOH):</strong> Yellow ▲ <code>1</code> · Blue ● <code>2</code> ·
+          Pink ◆ <code>3</code>
         </li>
       </ul>
     `,
@@ -193,16 +201,14 @@ export function buildUnlockedShortcutsHtml(highestChapter: number): string {
   if (highestChapter >= 2) {
     parts.push('<kbd>1</kbd>–<kbd>4</kbd> Ink');
   }
-  if (highestChapter >= 5) {
+  if (highestChapter >= 3) {
     parts.push('<kbd>Arrows</kbd> Aim wash');
   }
   parts.push('<kbd>Space</kbd> Run wash');
-  if (highestChapter >= 3) {
-    parts.push('<kbd>D</kbd> 4/8 length');
-  }
   if (highestChapter >= 7) {
     parts.push('<kbd>W</kbd>/<kbd>E</kbd> Solvent');
   }
+  parts.push('<kbd>N</kbd> Ghost pin');
   parts.push('<kbd>P</kbd> Preview');
   parts.push('<kbd>Z</kbd> Undo');
   parts.push('<kbd>R</kbd> Reset');

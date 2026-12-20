@@ -29,7 +29,6 @@ function bruteForcePar(level: LevelDef, maxDepth: number): number | null {
   for (let depth = 1; depth <= maxDepth; depth++) {
     const nextFrontier: BoardState[] = [];
     for (const board of frontier) {
-      // Try all dots
       for (const ink of level.inks) {
         for (let y = 0; y < level.height; y++) {
           for (let x = 0; x < level.width; x++) {
@@ -44,17 +43,14 @@ function bruteForcePar(level: LevelDef, maxDepth: number): number | null {
           }
         }
       }
-      // Try all runs
       for (const solvent of level.solvents) {
         for (const dir of level.directions) {
-          for (const dist of level.distances) {
-            const nb = simulateWash(board, { type: 'run', solvent, dir, dist }).nextBoard;
-            const key = serializeBoard(nb);
-            if (key === targetKey) return depth;
-            if (!visited.has(key)) {
-              visited.add(key);
-              nextFrontier.push(nb);
-            }
+          const nb = simulateWash(board, { type: 'run', solvent, dir }).nextBoard;
+          const key = serializeBoard(nb);
+          if (key === targetKey) return depth;
+          if (!visited.has(key)) {
+            visited.add(key);
+            nextFrontier.push(nb);
           }
         }
       }
@@ -64,20 +60,20 @@ function bruteForcePar(level: LevelDef, maxDepth: number): number | null {
   return null;
 }
 
-describe('SOLVENT core simulator & exhaustive solver', () => {
-  it('separates a black dot in water by exact quarters', () => {
+describe('SOLVENT core simulator & exhaustive solver (single-wash integer speeds)', () => {
+  it('separates a black dot in water by exact integer speeds (●1 ◆2 ▲3)', () => {
     const b0 = createEmptyBoard(9, 9);
     const b1 = applyDot(b0, 'K', 1, 4);
-    const res = simulateWash(b1, { type: 'run', solvent: 'water', dir: 'E', dist: 8 });
-    expect(res.nextBoard.cells[4 * 9 + 3]).toEqual({ B: 1, P: 0, Y: 0 });
-    expect(res.nextBoard.cells[4 * 9 + 5]).toEqual({ B: 0, P: 1, Y: 0 });
-    expect(res.nextBoard.cells[4 * 9 + 7]).toEqual({ B: 0, P: 0, Y: 1 });
+    const res = simulateWash(b1, { type: 'run', solvent: 'water', dir: 'E' });
+    expect(res.nextBoard.cells[4 * 9 + 2]).toEqual({ B: 1, P: 0, Y: 0 });
+    expect(res.nextBoard.cells[4 * 9 + 3]).toEqual({ B: 0, P: 1, Y: 0 });
+    expect(res.nextBoard.cells[4 * 9 + 4]).toEqual({ B: 0, P: 0, Y: 1 });
   });
 
-  it('reorders pigment speeds in ethanol (Y < B < P)', () => {
+  it('reorders pigment speeds in ethanol (▲1 ●2 ◆3)', () => {
     const b0 = createEmptyBoard(9, 9);
     const b1 = applyDot(b0, 'K', 1, 4);
-    const res = simulateWash(b1, { type: 'run', solvent: 'ethanol', dir: 'E', dist: 4 });
+    const res = simulateWash(b1, { type: 'run', solvent: 'ethanol', dir: 'E' });
     expect(res.nextBoard.cells[4 * 9 + 2]).toEqual({ B: 0, P: 0, Y: 1 });
     expect(res.nextBoard.cells[4 * 9 + 3]).toEqual({ B: 1, P: 0, Y: 0 });
     expect(res.nextBoard.cells[4 * 9 + 4]).toEqual({ B: 0, P: 1, Y: 0 });
@@ -85,17 +81,17 @@ describe('SOLVENT core simulator & exhaustive solver', () => {
 
   it('stops pigments dead before wax barriers and reinforces same-colour pile-ups', () => {
     let b = createEmptyBoard(9, 9, [[5, 4]]);
-    b = applyDot(b, 'V', 1, 4); // B, P
-    b = applyDot(b, 'O', 2, 4); // P, Y
-    const res = simulateWash(b, { type: 'run', solvent: 'water', dir: 'E', dist: 8 });
+    b = applyDot(b, 'G', 1, 4); // B, Y
+    b = applyDot(b, 'K', 2, 4); // B, P, Y
+    const res = simulateWash(b, { type: 'run', solvent: 'water', dir: 'E' });
     expect(res.hitAnyWax).toBe(true);
-    // V's B: 1+2=3; V's P: 1+4=5 (wax -> 4); O's P: 2+4=6 (wax -> 4); O's Y: 2+6=8 (wax -> 4)
+    // G: B->2, Y->4; K: B->3, P->4, Y wants 5 (wax -> 4) => Y×2 at (4,4)
+    expect(res.nextBoard.cells[4 * 9 + 2]).toEqual({ B: 1, P: 0, Y: 0 });
     expect(res.nextBoard.cells[4 * 9 + 3]).toEqual({ B: 1, P: 0, Y: 0 });
-    expect(res.nextBoard.cells[4 * 9 + 4]).toEqual({ B: 0, P: 2, Y: 1 });
+    expect(res.nextBoard.cells[4 * 9 + 4]).toEqual({ B: 0, P: 1, Y: 2 });
   });
 
   it('enumerates exact ink multisets', () => {
-    // 2B, 2P, 2Y can be 2 Black OR 1 Green + 1 Purple + 1 Orange
     const ms = enumerateInkMultisets(2, 2, 2, ['K', 'G', 'V', 'O']);
     expect(ms.length).toBe(2);
     expect(ms[0]).toEqual({ K: 2, G: 0, V: 0, O: 0, total: 2 });
@@ -105,9 +101,9 @@ describe('SOLVENT core simulator & exhaustive solver', () => {
   it('matches naive brute-force BFS par on late-dot + wax + same-colour test cases', () => {
     const actions: GameAction[] = [
       { type: 'dot', ink: 'G', x: 0, y: 1 },
-      { type: 'run', solvent: 'water', dir: 'E', dist: 4 },
+      { type: 'run', solvent: 'water', dir: 'E' },
       { type: 'dot', ink: 'V', x: 1, y: 1 },
-      { type: 'run', solvent: 'water', dir: 'S', dist: 4 },
+      { type: 'run', solvent: 'water', dir: 'S' },
     ];
     const wax: Array<[number, number]> = [[4, 1]];
     const finalBoard = replayActions({ width: 5, height: 5, wax }, actions);
@@ -124,7 +120,6 @@ describe('SOLVENT core simulator & exhaustive solver', () => {
       inks: ['G', 'V'],
       solvents: ['water'],
       directions: ['E', 'S'],
-      distances: [4],
       previewByDefault: true,
       target: boardToTargetSpecs(finalBoard),
       canonicalSolution: actions,

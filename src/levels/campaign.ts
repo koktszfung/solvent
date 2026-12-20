@@ -1,11 +1,4 @@
-import {
-  Direction,
-  GameAction,
-  InkId,
-  LevelDef,
-  SolventId,
-  WashDistance,
-} from '../engine/types';
+import { Direction, GameAction, InkId, LevelDef, SolventId } from '../engine/types';
 import { boardToTargetSpecs, replayActions } from '../engine/simulator';
 
 interface LevelBlueprint {
@@ -15,26 +8,25 @@ interface LevelBlueprint {
   title: string;
   subtitle: string;
   teachingNote?: string;
+  isInterlude?: boolean;
   wax?: Array<[number, number]>;
   inks: InkId[];
   solvents: SolventId[];
   directions: Direction[];
-  distances: WashDistance[];
   previewByDefault: boolean;
   solution: GameAction[];
 }
 
 const dot = (ink: InkId, x: number, y: number): GameAction => ({ type: 'dot', ink, x, y });
-const run = (solvent: SolventId, dir: Direction, dist: WashDistance): GameAction => ({
+const run = (solvent: SolventId, dir: Direction): GameAction => ({
   type: 'run',
   solvent,
   dir,
-  dist,
 });
 
 const BLUEPRINTS: LevelBlueprint[] = [
   // =========================================================================
-  // CHAPTER 1: BLACK ISN'T BLACK — Separation & Water Rf (1/4, 1/2, 3/4)
+  // CHAPTER 1: BLACK ISN'T BLACK — Separation & Water Speeds (●1 ◆2 ▲3)
   // =========================================================================
   {
     id: '1-1',
@@ -42,13 +34,12 @@ const BLUEPRINTS: LevelBlueprint[] = [
     chapterTitle: "Black Isn't Black",
     title: 'First Bloom',
     subtitle: 'Drop black ink on the paper, then wash it right with water.',
-    teachingNote: 'In water, Blue moves 1/4, Pink 1/2, and Yellow 3/4 of the wash distance.',
+    teachingNote: 'In water, each wash moves Blue ● 1, Pink ◆ 2, and Yellow ▲ 3 cells.',
     inks: ['K'],
     solvents: ['water'],
     directions: ['E'],
-    distances: [4],
     previewByDefault: true,
-    solution: [dot('K', 2, 4), run('water', 'E', 4)],
+    solution: [dot('K', 2, 4), run('water', 'E')],
   },
   {
     id: '1-2',
@@ -59,9 +50,8 @@ const BLUEPRINTS: LevelBlueprint[] = [
     inks: ['K'],
     solvents: ['water'],
     directions: ['E'],
-    distances: [4],
     previewByDefault: true,
-    solution: [dot('K', 1, 2), dot('K', 3, 6), run('water', 'E', 4)],
+    solution: [dot('K', 1, 2), dot('K', 3, 6), run('water', 'E')],
   },
   {
     id: '1-3',
@@ -74,9 +64,8 @@ const BLUEPRINTS: LevelBlueprint[] = [
     inks: ['K'],
     solvents: ['water'],
     directions: ['E'],
-    distances: [4],
     previewByDefault: false,
-    solution: [dot('K', 1, 4), run('water', 'E', 4), run('water', 'E', 4)],
+    solution: [dot('K', 1, 4), run('water', 'E'), run('water', 'E')],
   },
 
   // =========================================================================
@@ -92,9 +81,8 @@ const BLUEPRINTS: LevelBlueprint[] = [
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water'],
     directions: ['E'],
-    distances: [4],
     previewByDefault: true,
-    solution: [dot('G', 2, 4), run('water', 'E', 4)],
+    solution: [dot('G', 2, 4), run('water', 'E')],
   },
   {
     id: '2-2',
@@ -105,9 +93,8 @@ const BLUEPRINTS: LevelBlueprint[] = [
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water'],
     directions: ['E'],
-    distances: [4],
     previewByDefault: true,
-    solution: [dot('V', 2, 2), dot('G', 1, 4), dot('O', 3, 6), run('water', 'E', 4)],
+    solution: [dot('V', 2, 2), dot('G', 1, 4), dot('O', 3, 6), run('water', 'E')],
   },
   {
     id: '2-3',
@@ -118,53 +105,50 @@ const BLUEPRINTS: LevelBlueprint[] = [
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water'],
     directions: ['E'],
-    distances: [4],
     previewByDefault: true,
-    solution: [dot('G', 1, 4), dot('O', 0, 4), run('water', 'E', 4), run('water', 'E', 4)],
+    solution: [dot('G', 1, 4), dot('O', 0, 4), run('water', 'E'), run('water', 'E')],
   },
 
   // =========================================================================
-  // CHAPTER 3: LONG REACH — 8-Cell Washes (+2, +4, +6)
+  // CHAPTER 3: BEARINGS — Four Directions & Positional Deduction
   // =========================================================================
   {
     id: '3-1',
     chapter: 3,
-    chapterTitle: 'Long Reach',
-    title: 'Wide Open',
-    subtitle: 'An 8-cell wash doubles every pigment stride.',
-    teachingNote: 'Water 8 moves Blue 2, Pink 4, Yellow 6 cells in a single sweep.',
+    chapterTitle: 'Bearings',
+    title: 'Backwash',
+    subtitle: 'Solvent can sweep from any edge — read separation in reverse.',
+    teachingNote:
+      'Aim any direction (→ ← ↓ ↑). Yellow ▲ still leads 3 cells ahead of the drop; Blue ● trails 1 cell away.',
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water'],
-    directions: ['E'],
-    distances: [4, 8],
+    directions: ['E', 'W', 'S', 'N'],
     previewByDefault: true,
-    solution: [dot('K', 1, 4), run('water', 'E', 8)],
+    solution: [dot('K', 6, 4), run('water', 'W')],
   },
   {
     id: '3-2',
     chapter: 3,
-    chapterTitle: 'Long Reach',
-    title: 'Twin Strides',
-    subtitle: 'Match wide gaps to their origins.',
+    chapterTitle: 'Bearings',
+    title: 'Rising Tide',
+    subtitle: 'Read two bottles travelling upward from the bottom edge.',
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water'],
-    directions: ['E'],
-    distances: [4, 8],
+    directions: ['E', 'W', 'S', 'N'],
     previewByDefault: true,
-    solution: [dot('G', 1, 3), dot('V', 2, 6), run('water', 'E', 8)],
+    solution: [dot('G', 3, 6), dot('O', 5, 7), run('water', 'N')],
   },
   {
     id: '3-3',
     chapter: 3,
-    chapterTitle: 'Long Reach',
+    chapterTitle: 'Bearings',
     title: 'Braided Strip',
-    subtitle: 'Untangle five spots sharing one row.',
+    subtitle: 'Untangle five spots sweeping left along a shared row.',
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water'],
-    directions: ['E'],
-    distances: [4, 8],
+    directions: ['E', 'W', 'S', 'N'],
     previewByDefault: true,
-    solution: [dot('G', 0, 4), dot('K', 1, 4), dot('O', 2, 2), run('water', 'E', 8)],
+    solution: [dot('K', 7, 4), dot('O', 5, 4), dot('V', 6, 2), run('water', 'W')],
   },
 
   // =========================================================================
@@ -179,10 +163,9 @@ const BLUEPRINTS: LevelBlueprint[] = [
     teachingNote: 'Double rings mark Deep (×2) pigment — stack two inks sharing that colour.',
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water'],
-    directions: ['E'],
-    distances: [4, 8],
+    directions: ['E', 'W', 'S', 'N'],
     previewByDefault: true,
-    solution: [dot('G', 2, 4), dot('V', 2, 4), run('water', 'E', 4)],
+    solution: [dot('G', 2, 4), dot('V', 2, 4), run('water', 'E')],
   },
   {
     id: '4-2',
@@ -192,10 +175,9 @@ const BLUEPRINTS: LevelBlueprint[] = [
     subtitle: 'Different pigments can land together and recombine.',
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water'],
-    directions: ['E'],
-    distances: [4, 8],
+    directions: ['E', 'W', 'S', 'N'],
     previewByDefault: true,
-    solution: [dot('G', 1, 4), dot('V', 2, 4), run('water', 'E', 4)],
+    solution: [dot('G', 1, 4), dot('V', 2, 4), run('water', 'E')],
   },
   {
     id: '4-3',
@@ -205,33 +187,31 @@ const BLUEPRINTS: LevelBlueprint[] = [
     subtitle: 'Six pigments look like two blacks — look closer at how they split.',
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water'],
-    directions: ['E'],
-    distances: [4, 8],
+    directions: ['E', 'W', 'S', 'N'],
     previewByDefault: true,
-    solution: [dot('G', 1, 4), dot('V', 1, 4), dot('O', 2, 4), run('water', 'E', 4)],
+    solution: [dot('G', 1, 4), dot('V', 1, 4), dot('O', 2, 4), run('water', 'E')],
   },
   {
     id: '4-4',
     chapter: 4,
     chapterTitle: 'Deep Dye',
     title: 'Two Harmonies',
-    subtitle: 'One long sweep: a deep spot above, a merged spot below.',
+    subtitle: 'One downward sweep: a deep spot on the left, a merged spot on the right.',
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water'],
-    directions: ['E'],
-    distances: [4, 8],
+    directions: ['E', 'W', 'S', 'N'],
     previewByDefault: true,
     solution: [
-      dot('V', 1, 3),
-      dot('O', 1, 3),
-      dot('G', 0, 6),
-      dot('V', 2, 6),
-      run('water', 'E', 8),
+      dot('V', 2, 1),
+      dot('O', 2, 1),
+      dot('G', 6, 1),
+      dot('V', 6, 2),
+      run('water', 'S'),
     ],
   },
 
   // =========================================================================
-  // CHAPTER 5: CROSSWINDS — All Four Directions & 2D Separation
+  // CHAPTER 5: CROSSWINDS — Two-Axis 2D Separation & Collisions
   // =========================================================================
   {
     id: '5-1',
@@ -243,25 +223,11 @@ const BLUEPRINTS: LevelBlueprint[] = [
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water'],
     directions: ['E', 'W', 'S', 'N'],
-    distances: [4, 8],
     previewByDefault: true,
-    solution: [dot('K', 2, 2), run('water', 'E', 4), run('water', 'S', 4)],
+    solution: [dot('K', 2, 2), run('water', 'E'), run('water', 'S')],
   },
   {
     id: '5-2',
-    chapter: 5,
-    chapterTitle: 'Crosswinds',
-    title: 'Slant',
-    subtitle: 'Read the horizontal stride separately from the vertical.',
-    inks: ['K', 'G', 'V', 'O'],
-    solvents: ['water'],
-    directions: ['E', 'W', 'S', 'N'],
-    distances: [4, 8],
-    previewByDefault: true,
-    solution: [dot('K', 1, 1), dot('G', 1, 4), run('water', 'E', 8), run('water', 'S', 4)],
-  },
-  {
-    id: '5-3',
     chapter: 5,
     chapterTitle: 'Crosswinds',
     title: 'Upwind',
@@ -269,27 +235,38 @@ const BLUEPRINTS: LevelBlueprint[] = [
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water'],
     directions: ['E', 'W', 'S', 'N'],
-    distances: [4, 8],
     previewByDefault: true,
-    solution: [dot('G', 7, 7), dot('V', 5, 5), run('water', 'W', 4), run('water', 'N', 4)],
+    solution: [dot('G', 7, 7), dot('V', 5, 5), run('water', 'W'), run('water', 'N')],
+  },
+  {
+    id: '5-3',
+    chapter: 5,
+    chapterTitle: 'Crosswinds',
+    title: 'Slant',
+    subtitle: 'Twice as far across as down — read the two axes independently.',
+    inks: ['K', 'G', 'V', 'O'],
+    solvents: ['water'],
+    directions: ['E', 'W', 'S', 'N'],
+    previewByDefault: true,
+    solution: [dot('K', 1, 1), dot('G', 1, 4), run('water', 'E'), run('water', 'E'), run('water', 'S')],
   },
   {
     id: '5-4',
     chapter: 5,
     chapterTitle: 'Crosswinds',
     title: 'Crossfire',
-    subtitle: 'Deep pigment and a second ink travelling uphill together.',
+    subtitle: 'Deep pigment and a second ink travelling uphill on a shallow slope.',
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water'],
     directions: ['E', 'W', 'S', 'N'],
-    distances: [4, 8],
     previewByDefault: true,
     solution: [
       dot('V', 7, 7),
       dot('O', 7, 7),
       dot('G', 7, 5),
-      run('water', 'W', 8),
-      run('water', 'N', 4),
+      run('water', 'W'),
+      run('water', 'W'),
+      run('water', 'N'),
     ],
   },
 
@@ -307,9 +284,8 @@ const BLUEPRINTS: LevelBlueprint[] = [
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water'],
     directions: ['E', 'W', 'S', 'N'],
-    distances: [4, 8],
     previewByDefault: true,
-    solution: [dot('K', 1, 2), run('water', 'E', 4), dot('K', 6, 2), run('water', 'S', 4)],
+    solution: [dot('K', 1, 2), run('water', 'E'), dot('K', 6, 2), run('water', 'S')],
   },
   {
     id: '6-2',
@@ -322,25 +298,11 @@ const BLUEPRINTS: LevelBlueprint[] = [
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water'],
     directions: ['E', 'W', 'S', 'N'],
-    distances: [4, 8],
     previewByDefault: false,
-    solution: [dot('K', 1, 3), run('water', 'E', 4), dot('G', 1, 6), run('water', 'E', 4)],
+    solution: [dot('K', 1, 3), run('water', 'E'), dot('G', 1, 6), run('water', 'E')],
   },
   {
     id: '6-3',
-    chapter: 6,
-    chapterTitle: 'Timing',
-    title: 'Counter-Current',
-    subtitle: 'One ink reads left-to-right; the other reads right-to-left.',
-    inks: ['K', 'G', 'V', 'O'],
-    solvents: ['water'],
-    directions: ['E', 'W', 'S', 'N'],
-    distances: [4, 8],
-    previewByDefault: false,
-    solution: [dot('K', 1, 2), run('water', 'E', 8), dot('V', 7, 6), run('water', 'W', 4)],
-  },
-  {
-    id: '6-4',
     chapter: 6,
     chapterTitle: 'Timing',
     title: 'Rendezvous',
@@ -348,9 +310,26 @@ const BLUEPRINTS: LevelBlueprint[] = [
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water'],
     directions: ['E', 'W', 'S', 'N'],
-    distances: [4, 8],
     previewByDefault: false,
-    solution: [dot('G', 1, 2), run('water', 'E', 4), dot('V', 2, 2), run('water', 'S', 4)],
+    solution: [dot('G', 1, 2), run('water', 'E'), dot('V', 2, 2), run('water', 'S')],
+  },
+  {
+    id: '6-4',
+    chapter: 6,
+    chapterTitle: 'Timing',
+    title: 'Counter-Current',
+    subtitle: 'Two pushes right, one pull left — early and late ink part ways.',
+    inks: ['K', 'G', 'V', 'O'],
+    solvents: ['water'],
+    directions: ['E', 'W', 'S', 'N'],
+    previewByDefault: false,
+    solution: [
+      dot('K', 1, 2),
+      run('water', 'E'),
+      run('water', 'E'),
+      dot('V', 7, 6),
+      run('water', 'W'),
+    ],
   },
   {
     id: '6-5',
@@ -361,14 +340,13 @@ const BLUEPRINTS: LevelBlueprint[] = [
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water'],
     directions: ['E', 'W', 'S', 'N'],
-    distances: [4, 8],
     previewByDefault: false,
     solution: [
       dot('G', 1, 2),
       dot('V', 5, 4),
-      run('water', 'E', 4),
+      run('water', 'E'),
       dot('O', 4, 2),
-      run('water', 'S', 4),
+      run('water', 'S'),
     ],
   },
   {
@@ -380,20 +358,36 @@ const BLUEPRINTS: LevelBlueprint[] = [
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water'],
     directions: ['E', 'W', 'S', 'N'],
-    distances: [4, 8],
     previewByDefault: false,
     solution: [
       dot('G', 1, 2),
-      run('water', 'E', 4),
+      run('water', 'E'),
       dot('O', 4, 2),
-      run('water', 'S', 4),
+      run('water', 'S'),
       dot('V', 1, 7),
-      run('water', 'E', 4),
+      run('water', 'E'),
     ],
   },
 
   // =========================================================================
-  // CHAPTER 7: ETHANOL — Second Solvent (Y 1/4, B 1/2, P 3/4)
+  // INTERLUDE (POST-TIMING) — Exactly one final-drop punchline sheet
+  // =========================================================================
+  {
+    id: '6★',
+    chapter: 6,
+    chapterTitle: 'Interlude',
+    title: 'Leave It',
+    subtitle: 'Two bottles, four spots.',
+    isInterlude: true,
+    inks: ['K', 'G', 'V', 'O'],
+    solvents: ['water'],
+    directions: ['E', 'W', 'S', 'N'],
+    previewByDefault: false,
+    solution: [dot('K', 1, 1), run('water', 'E'), run('water', 'S'), dot('V', 6, 2)],
+  },
+
+  // =========================================================================
+  // CHAPTER 7: ETHANOL — Second Solvent (▲1 ●2 ◆3)
   // =========================================================================
   {
     id: '7-1',
@@ -401,26 +395,24 @@ const BLUEPRINTS: LevelBlueprint[] = [
     chapterTitle: 'Ethanol',
     title: 'New Solvent',
     subtitle: 'Ethanol changes every pigment speed.',
-    teachingNote: 'In ethanol, Yellow is slowest (1/4), Blue is middle (1/2), Pink is fastest (3/4).',
+    teachingNote: 'In ethanol, speeds rotate: Yellow ▲ moves 1, Blue ● moves 2, Pink ◆ moves 3.',
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water', 'ethanol'],
     directions: ['E', 'W', 'S', 'N'],
-    distances: [4, 8],
     previewByDefault: true,
-    solution: [dot('K', 2, 4), run('ethanol', 'E', 4)],
+    solution: [dot('K', 2, 4), run('ethanol', 'E')],
   },
   {
     id: '7-2',
     chapter: 7,
     chapterTitle: 'Ethanol',
     title: 'Alcohol Drift',
-    subtitle: 'Notice how yellow stays close while pink runs far.',
+    subtitle: 'Notice how yellow stays close while pink runs ahead.',
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water', 'ethanol'],
     directions: ['E', 'W', 'S', 'N'],
-    distances: [4, 8],
     previewByDefault: false,
-    solution: [dot('G', 1, 3), dot('O', 1, 6), run('ethanol', 'E', 8)],
+    solution: [dot('G', 2, 3), dot('O', 2, 6), run('ethanol', 'E')],
   },
   {
     id: '7-3',
@@ -431,9 +423,8 @@ const BLUEPRINTS: LevelBlueprint[] = [
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water', 'ethanol'],
     directions: ['E', 'W', 'S', 'N'],
-    distances: [4, 8],
     previewByDefault: false,
-    solution: [dot('K', 2, 2), run('water', 'E', 4), run('ethanol', 'S', 4)],
+    solution: [dot('K', 2, 2), run('water', 'E'), run('ethanol', 'S')],
   },
   {
     id: '7-4',
@@ -444,14 +435,8 @@ const BLUEPRINTS: LevelBlueprint[] = [
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water', 'ethanol'],
     directions: ['E', 'W', 'S', 'N'],
-    distances: [4, 8],
     previewByDefault: false,
-    solution: [
-      dot('K', 3, 3),
-      dot('G', 2, 6),
-      run('water', 'E', 4),
-      run('ethanol', 'W', 4),
-    ],
+    solution: [dot('K', 3, 3), dot('G', 2, 6), run('water', 'E'), run('ethanol', 'W')],
   },
   {
     id: '7-5',
@@ -462,14 +447,8 @@ const BLUEPRINTS: LevelBlueprint[] = [
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water', 'ethanol'],
     directions: ['E', 'W', 'S', 'N'],
-    distances: [4, 8],
     previewByDefault: false,
-    solution: [
-      dot('G', 2, 2),
-      run('water', 'E', 4),
-      dot('O', 5, 2),
-      run('ethanol', 'S', 4),
-    ],
+    solution: [dot('G', 2, 2), run('water', 'E'), dot('O', 5, 2), run('ethanol', 'S')],
   },
 
   // =========================================================================
@@ -486,9 +465,8 @@ const BLUEPRINTS: LevelBlueprint[] = [
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water', 'ethanol'],
     directions: ['E', 'W', 'S', 'N'],
-    distances: [4, 8],
     previewByDefault: true,
-    solution: [dot('K', 2, 4), run('water', 'E', 4)],
+    solution: [dot('K', 2, 4), run('water', 'E')],
   },
   {
     id: '8-2',
@@ -500,9 +478,8 @@ const BLUEPRINTS: LevelBlueprint[] = [
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water', 'ethanol'],
     directions: ['E', 'W', 'S', 'N'],
-    distances: [4, 8],
     previewByDefault: false,
-    solution: [dot('K', 2, 4), run('water', 'E', 4), run('water', 'S', 4)],
+    solution: [dot('K', 2, 4), run('water', 'E'), run('water', 'S')],
   },
   {
     id: '8-3',
@@ -510,41 +487,29 @@ const BLUEPRINTS: LevelBlueprint[] = [
     chapterTitle: 'Wax',
     title: 'Pile-Up',
     subtitle: 'Two separate drops collide against wax to forge a deep spot.',
-    wax: [[6, 4]],
+    wax: [[5, 4]],
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water', 'ethanol'],
     directions: ['E', 'W', 'S', 'N'],
-    distances: [4, 8],
     previewByDefault: false,
-    solution: [
-      dot('V', 1, 4),
-      dot('K', 2, 4),
-      run('water', 'E', 8),
-      run('water', 'S', 4),
-    ],
+    solution: [dot('G', 1, 4), dot('K', 2, 4), run('water', 'E'), run('water', 'S')],
   },
   {
     id: '8-4',
     chapter: 8,
     chapterTitle: 'Wax',
     title: 'Amber Lock',
-    subtitle: 'Pin blue and pink against wax in ethanol, double them, then peel apart in water.',
-    wax: [[6, 3]],
+    subtitle: 'Pin pink and blue against wax in ethanol, double them, then peel sideways in water.',
+    wax: [[4, 6]],
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water', 'ethanol'],
     directions: ['E', 'W', 'S', 'N'],
-    distances: [4, 8],
     previewByDefault: false,
-    solution: [
-      dot('K', 2, 3),
-      run('ethanol', 'E', 8),
-      dot('V', 5, 3),
-      run('water', 'S', 4),
-    ],
+    solution: [dot('V', 4, 2), dot('K', 4, 3), run('ethanol', 'S'), run('water', 'E')],
   },
 
   // =========================================================================
-  // CHAPTER 9: SYNTHESIS — Mastery & Grand Finale
+  // CHAPTER 9: SYNTHESIS — Mastery & Grand Finale (Preview Locked Off)
   // =========================================================================
   {
     id: '9-1',
@@ -553,14 +518,13 @@ const BLUEPRINTS: LevelBlueprint[] = [
     title: 'Cornerstone',
     subtitle: 'A single drop, two solvents, and one wax wall.',
     teachingNote:
-      'Chapter 9 Mastery — landing previews are locked off here. Read the sheet using your intuition and the Rf ruler.',
+      'Chapter 9 Mastery — landing previews are locked off here. Read the sheet using your intuition and the speed strip.',
     wax: [[5, 3]],
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water', 'ethanol'],
     directions: ['E', 'W', 'S', 'N'],
-    distances: [4, 8],
     previewByDefault: false,
-    solution: [dot('K', 1, 3), run('ethanol', 'E', 8), run('water', 'S', 4)],
+    solution: [dot('K', 2, 3), run('ethanol', 'E'), run('water', 'S')],
   },
   {
     id: '9-2',
@@ -572,14 +536,8 @@ const BLUEPRINTS: LevelBlueprint[] = [
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water', 'ethanol'],
     directions: ['E', 'W', 'S', 'N'],
-    distances: [4, 8],
     previewByDefault: false,
-    solution: [
-      dot('O', 1, 3),
-      dot('K', 2, 3),
-      run('ethanol', 'E', 8),
-      run('water', 'S', 4),
-    ],
+    solution: [dot('O', 2, 3), dot('K', 3, 3), run('ethanol', 'E'), run('water', 'S')],
   },
   {
     id: '9-3',
@@ -588,45 +546,39 @@ const BLUEPRINTS: LevelBlueprint[] = [
     title: 'Two Walls',
     subtitle: 'Catch yellow in ethanol, double it late, then stop it against a second barrier.',
     wax: [
-      [6, 2],
-      [4, 6],
+      [5, 2],
+      [3, 5],
     ],
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water', 'ethanol'],
     directions: ['E', 'W', 'S', 'N'],
-    distances: [4, 8],
     previewByDefault: false,
-    solution: [
-      dot('K', 2, 2),
-      run('ethanol', 'E', 8),
-      dot('G', 4, 2),
-      run('water', 'S', 8),
-    ],
+    solution: [dot('K', 2, 2), run('ethanol', 'E'), dot('G', 3, 2), run('water', 'S')],
   },
   {
     id: '9-4',
     chapter: 9,
     chapterTitle: 'Synthesis',
     title: 'Chromatograph',
-    subtitle: 'Everything on one sheet: ink, timing, both solvents, two-sided wax, and deep dye.',
+    subtitle:
+      'Everything on one sheet: timing, both solvents, all four directions, deep dye, and a three-sided wax anvil.',
     teachingNote: 'Finale — every technique you learned belongs here.',
     wax: [
-      [6, 1],
-      [5, 5],
+      [6, 2],
+      [4, 4],
     ],
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water', 'ethanol'],
     directions: ['E', 'W', 'S', 'N'],
-    distances: [4, 8],
     previewByDefault: false,
     solution: [
-      dot('K', 2, 1),
-      run('ethanol', 'E', 8),
-      dot('V', 5, 1),
-      run('water', 'S', 8),
-      dot('O', 7, 6),
-      run('water', 'W', 4),
-      run('ethanol', 'N', 4),
+      dot('K', 3, 2),
+      run('ethanol', 'E'),
+      dot('G', 4, 2),
+      run('water', 'S'),
+      dot('O', 6, 7),
+      run('water', 'W'),
+      run('ethanol', 'N'),
     ],
   },
 ];
@@ -644,13 +596,13 @@ export const CAMPAIGN_LEVELS: LevelDef[] = BLUEPRINTS.map((bp, idx) => {
     title: bp.title,
     subtitle: bp.subtitle,
     teachingNote: bp.teachingNote,
+    isInterlude: bp.isInterlude,
     width,
     height,
     wax,
     inks: bp.inks,
     solvents: bp.solvents,
     directions: bp.directions,
-    distances: bp.distances,
     previewByDefault: bp.previewByDefault,
     target: boardToTargetSpecs(finalBoard),
     canonicalSolution: bp.solution,

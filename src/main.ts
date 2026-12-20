@@ -4,35 +4,49 @@ import {
   CellState,
   DIR_META,
   Direction,
-  GameAction,
   INK_META,
   InkId,
   LevelDef,
   PIGMENTS,
   PIGMENT_META,
-  RF_QUARTERS,
+  PIGMENT_SPEED,
   RunAction,
   SOLVENT_META,
   SolventId,
-  WashDistance,
   formatCoord,
-  rfSteps,
+  pigmentSpeed,
 } from './engine/types';
 import {
   applyDot,
   cellTotal,
   cellsEqual,
   createBoardFromLevel,
+  createEmptyBoard,
   createTargetBoard,
   isLevelSolved,
   simulateWash,
   targetPigmentTotals,
 } from './engine/simulator';
+import {
+  TimelineState,
+  annotateTimelineNode,
+  cloneTimeline,
+  createInitialTimeline,
+  deleteTimelineNode,
+  deriveBoardAt,
+  deriveFinalBoard,
+  insertActionAtPlayhead,
+  isTimelineSolved,
+  scrubPlayhead,
+  updateDotNode,
+  updateRunNode,
+} from './engine/timeline';
 import { CAMPAIGN_LEVELS } from './levels/campaign';
 import {
   ActiveWashAnimation,
   BoardGeometry,
   DotRipple,
+  GhostPin,
   pixelToCell,
   renderPaperCanvas,
   renderTargetMiniCanvas,
@@ -40,10 +54,12 @@ import {
 import { HintStage, buildProgressiveHints } from './ui/hints';
 import {
   GUIDE_MECHANISMS,
+  TOTAL_CHAPTERS,
   buildUnlockedShortcutsHtml,
   getChapterLevels,
   getChapterSolvedCount,
   getHighestUnlockedChapter,
+  getInterludeAfterChapter,
   isChapterUnlocked,
   isLevelUnlocked,
   isPreviewLockedOff,
@@ -83,10 +99,12 @@ const btnReset = $<HTMLButtonElement>('btn-reset');
 const btnHint = $<HTMLButtonElement>('btn-hint');
 const btnPreviewToggle = $<HTMLButtonElement>('btn-preview-toggle');
 const previewToggleLabelEl = $('preview-toggle-label');
+const btnToolsMenu = $<HTMLButtonElement>('btn-tools-menu');
+const toolsPopoverEl = $('tools-popover');
 const btnLabelsToggle = $<HTMLButtonElement>('btn-labels-toggle');
+const labelsMenuBadgeEl = $('labels-menu-badge');
 const btnSoundToggle = $<HTMLButtonElement>('btn-sound-toggle');
-const soundIconEl = $('sound-icon');
-const soundLabelEl = $('sound-label');
+const soundMenuBadgeEl = $('sound-menu-badge');
 const btnGuide = $<HTMLButtonElement>('btn-guide');
 const btnLevels = $<HTMLButtonElement>('btn-levels');
 const btnPrevLevel = $<HTMLButtonElement>('btn-prev-level');
@@ -105,14 +123,47 @@ const winSubline = $('win-subline');
 const btnReplayLevel = $<HTMLButtonElement>('btn-replay-level');
 const btnNextLevel = $<HTMLButtonElement>('btn-next-level');
 
+// Timeline, Ghost Pin & Lab Notes DOM
+const timelineEmptyMsgEl = $('timeline-empty-msg');
+const timelineControlsEl = $('timeline-controls');
+const timelineNodesEl = $('timeline-nodes');
+const btnStepBack = $<HTMLButtonElement>('btn-step-back');
+const btnStepFwd = $<HTMLButtonElement>('btn-step-fwd');
+const timelineScrubberRowEl = $('timeline-scrubber-row');
+const scrubberStatusEl = $('scrubber-status');
+const timelineSliderEl = $<HTMLInputElement>('timeline-slider');
+const btnJumpLive = $<HTMLButtonElement>('btn-jump-live');
+
+const btnGhostPin = $<HTMLButtonElement>('btn-ghost-pin');
+const ghostPinBarEl = $('ghost-pin-bar');
+const ghostPinCopyEl = $('ghost-pin-copy');
+const btnSavePinNote = $<HTMLButtonElement>('btn-save-pin-note');
+const btnCommitPin = $<HTMLButtonElement>('btn-commit-pin');
+const btnClearPin = $<HTMLButtonElement>('btn-clear-pin');
+
+const timelineEditBarEl = $('timeline-edit-bar');
+const editNodeTitleEl = $('edit-node-title');
+const editNodeControlsEl = $('edit-node-controls');
+const btnDeleteNode = $<HTMLButtonElement>('btn-delete-node');
+const btnCloseEdit = $<HTMLButtonElement>('btn-close-edit');
+const editNodeNoteInputEl = $<HTMLInputElement>('edit-node-note-input');
+const editHintInlineEl = $('edit-hint-inline');
+
+const btnNotesToggle = $<HTMLButtonElement>('btn-notes-toggle');
+const notesToggleLabelEl = $('notes-toggle-label');
+const notesPanelEl = $('notes-panel');
+const notesChipsRowEl = $('notes-chips-row');
+const notesFormEl = $<HTMLFormElement>('notes-form');
+const noteInputEl = $<HTMLInputElement>('note-input');
+const btnQuickRecord = $<HTMLButtonElement>('btn-quick-record');
+
 const cellInspectorEl = $('cell-inspector');
-const historyRibbonEl = $('history-ribbon');
 
 const pigmentBudgetEl = $('pigment-budget');
 const pigmentBudgetMobileEl = $('pigment-budget-mobile');
-const legendRfB = $('legend-rf-B');
-const legendRfP = $('legend-rf-P');
-const legendRfY = $('legend-rf-Y');
+const legendSpeedB = $('legend-speed-B');
+const legendSpeedP = $('legend-speed-P');
+const legendSpeedY = $('legend-speed-Y');
 const legendDivider = $('legend-divider');
 const legendDeepNote = $('legend-deep-note');
 const legendWaxNote = $('legend-wax-note');
@@ -120,15 +171,11 @@ const legendWaxNote = $('legend-wax-note');
 const inkTrayEl = $('ink-tray');
 const inkPanelHintEl = $('ink-panel-hint');
 const washCardEl = document.querySelector<HTMLElement>('.wash-card')!;
-const washModifiersRowEl = $('wash-modifiers-row');
 const washPreviewStatusEl = $('wash-preview-status');
+const waterSpeedStripEl = $('water-speed-strip');
 const solventBlockEl = $('solvent-block');
 const btnSolventWater = $<HTMLButtonElement>('btn-solvent-water');
 const btnSolventEthanol = $<HTMLButtonElement>('btn-solvent-ethanol');
-const rfRulerEl = $('rf-ruler');
-const distanceBlockEl = $('distance-block');
-const btnDist4 = $<HTMLButtonElement>('btn-dist-4');
-const btnDist8 = $<HTMLButtonElement>('btn-dist-8');
 const dirPadEl = $('dir-pad');
 const btnRunWash = $<HTMLButtonElement>('btn-run-wash');
 const runWashLabelEl = $('run-wash-label');
@@ -155,9 +202,9 @@ const guideShortcutsRowEl = $('guide-shortcuts-row');
 const saveState = loadSave();
 sound.enabled = saveState.soundEnabled;
 
-interface Snapshot {
-  board: BoardState;
-  actions: GameAction[];
+interface DiscoveryNote {
+  id: number;
+  text: string;
 }
 
 interface PendingDotTap {
@@ -175,6 +222,8 @@ const TAP_MOVE_THRESHOLD_PX = 8;
 
 let currentLevelIndex = 0;
 let currentLevel: LevelDef = CAMPAIGN_LEVELS[0];
+let timeline: TimelineState = createInitialTimeline();
+let undoStack: TimelineState[] = [];
 let board: BoardState = createBoardFromLevel(currentLevel);
 let targetBoard: BoardState = createTargetBoard(
   currentLevel.width,
@@ -182,21 +231,30 @@ let targetBoard: BoardState = createTargetBoard(
   currentLevel.target,
   currentLevel.wax
 );
-let undoStack: Snapshot[] = [];
-let actionHistory: GameAction[] = [];
 
 let selectedInk: InkId = 'K';
 let selectedSolvent: SolventId = 'water';
 let selectedDir: Direction = 'E';
-let selectedDist: WashDistance = 4;
 
 let hoveredDir: Direction | null = null;
 let hoverCell: { x: number; y: number } | null = null;
 let showFullLandingPreview = true;
 let showLetterLabels = saveState.showLetterLabels;
 
+// Non-committing lab notebook & ghost-pin state (NEVER touches timeline, par, or solve!)
+let ghostPinMode = false;
+let ghostPin: GhostPin | null = null;
+let notesDrawerOpen = false;
+let discoveryNotes: DiscoveryNote[] = [];
+let nextNoteId = 1;
+
+// Interactive timeline node editor state
+let editingNodeIndex: number | null = null;
+let statusFlashText: string | null = null;
+let statusFlashUntil = 0;
+
 let levelHints: HintStage[] = [];
-let revealedHintStage = 0; // 0 = hidden, 1..3 = visible stage
+let revealedHintStage = 0;
 let solvedCurrentRun = false;
 let solvedPulseAt: number | null = null;
 let lastUnlockedChapterNotice: number | null = null;
@@ -211,14 +269,17 @@ const activePointerIds = new Set<number>();
 let lastScrollAt = 0;
 
 // ============================================================================
-// RENDER LOOP & VISUALS
+// DERIVED BOARD & RENDER LOOP
 // ============================================================================
+function syncDerivedBoard(): void {
+  board = deriveBoardAt(currentLevel, timeline.nodes, timeline.playhead);
+}
+
 function getEffectivePreviewRun(): RunAction {
   return {
     type: 'run',
     solvent: selectedSolvent,
     dir: hoveredDir ?? selectedDir,
-    dist: selectedDist,
   };
 }
 
@@ -229,6 +290,41 @@ function boardHasAnyPigment(b: BoardState): boolean {
   return false;
 }
 
+function flashStatus(msg: string, durationMs = 2800): void {
+  statusFlashText = msg;
+  statusFlashUntil = performance.now() + durationMs;
+  updateCellInspector();
+}
+
+function computeGhostWashResult(pin: GhostPin, run: RunAction) {
+  if (isPreviewLockedOff(currentLevel)) return null;
+  const singleBoard = createEmptyBoard(currentLevel.width, currentLevel.height, currentLevel.wax);
+  const withDrop = applyDot(singleBoard, pin.ink, pin.x, pin.y);
+  return simulateWash(withDrop, run);
+}
+
+function describeGhostPinDiscovery(pin: GhostPin, run: RunAction): string {
+  const im = INK_META[pin.ink];
+  const sm = SOLVENT_META[run.solvent];
+  const dm = DIR_META[run.dir];
+  const origin = formatCoord(pin.x, pin.y);
+  const washRes = computeGhostWashResult(pin, run);
+  if (!washRes) {
+    // Chapter 9 Mastery: record coordinates + speed order without leaking wash simulation
+    const speeds = sm.order
+      .filter((p) => im.pigments.includes(p))
+      .map((p) => `${PIGMENT_META[p].symbol}${pigmentSpeed(run.solvent, p)}`)
+      .join(' ');
+    return `${im.shortName} ${origin} (${sm.formula} ${speeds})`;
+  }
+  const dests = sm.order
+    .map((p) => washRes.motions.find((m) => m.pigment === p))
+    .filter((m): m is NonNullable<typeof m> => Boolean(m))
+    .map((m) => `${PIGMENT_META[m.pigment].symbol}${formatCoord(m.toX, m.toY)}${m.hitWax ? '▪' : ''}`)
+    .join(' ');
+  return `${im.shortName} ${origin} ${sm.formula}${dm.arrow} → ${dests}`;
+}
+
 function scheduleRender(): void {
   if (rafId !== null) return;
   rafId = requestAnimationFrame(renderFrame);
@@ -236,22 +332,19 @@ function scheduleRender(): void {
 
 function renderFrame(now: number): void {
   rafId = null;
-
   let needsMoreFrames = false;
 
-  // Advance wash animation if active
   if (activeAnimation) {
     const totalDur = activeAnimation.sweepDurationMs + activeAnimation.fadeDurationMs;
     if (now - activeAnimation.startTime >= totalDur) {
-      board = activeAnimation.nextBoard;
       activeAnimation = null;
-      afterBoardSettled();
+      syncDerivedBoard();
+      afterProgramChanged();
     } else {
       needsMoreFrames = true;
     }
   }
 
-  // Prune finished dot ripples
   if (ripples.length > 0) {
     ripples = ripples.filter((r) => now - r.startTime < r.durationMs);
     if (ripples.length > 0) needsMoreFrames = true;
@@ -265,12 +358,29 @@ function renderFrame(now: number): void {
     }
   }
 
+  if (statusFlashText && now >= statusFlashUntil) {
+    statusFlashText = null;
+    updateCellInspector();
+  }
+
   const lockedOff = isPreviewLockedOff(currentLevel);
   const effectivePreviewOn = !lockedOff && showFullLandingPreview;
   const previewRun = !activeAnimation && !solvedCurrentRun ? getEffectivePreviewRun() : null;
   const hasPigment = boardHasAnyPigment(board);
   const previewResult =
     previewRun && effectivePreviewOn && hasPigment ? simulateWash(board, previewRun) : null;
+
+  const ghostWashResult =
+    !activeAnimation && !solvedCurrentRun && ghostPin && previewRun
+      ? computeGhostWashResult(ghostPin, previewRun)
+      : null;
+
+  const editingNode =
+    editingNodeIndex !== null ? timeline.nodes[editingNodeIndex] ?? null : null;
+  const editingDotCell =
+    editingNode && editingNode.action.type === 'dot'
+      ? { x: editingNode.action.x, y: editingNode.action.y, ink: editingNode.action.ink }
+      : null;
 
   lastGeom = renderPaperCanvas(paperCanvas, {
     board,
@@ -286,6 +396,11 @@ function renderFrame(now: number): void {
     now,
     solvedPulseAt,
     isSolved: solvedCurrentRun,
+    ghostPin: solvedCurrentRun ? null : ghostPin,
+    ghostWashResult,
+    ghostPinMode,
+    editingDotCell,
+    isRewound: timeline.playhead < timeline.nodes.length,
   });
 
   if (needsMoreFrames) {
@@ -323,8 +438,6 @@ function findNextPlayableLevelIndex(): number | null {
     if (isLevelUnlocked(saveState, nextLvl)) {
       return currentLevelIndex + 1;
     }
-    // Current chapter isn't sufficiently solved yet to unlock the next chapter —
-    // guide player to the first unsolved sheet in the current chapter.
     const sameChapterUnsolved = getChapterLevels(currentLevel.chapter).find(
       (l) => l.id !== currentLevel.id && !saveState.levels[l.id]?.completed
     );
@@ -354,15 +467,15 @@ function loadLevel(index: number, updateUrl = false): void {
     history.replaceState(null, '', url.toString());
   }
 
-  board = createBoardFromLevel(currentLevel);
+  timeline = createInitialTimeline();
+  undoStack = [];
+  syncDerivedBoard();
   targetBoard = createTargetBoard(
     currentLevel.width,
     currentLevel.height,
     currentLevel.target,
     currentLevel.wax
   );
-  undoStack = [];
-  actionHistory = [];
   activeAnimation = null;
   ripples = [];
   solvedCurrentRun = false;
@@ -372,7 +485,13 @@ function loadLevel(index: number, updateUrl = false): void {
   hoveredDir = null;
   pendingDotTap = null;
 
-  // Reset tool selections cleanly to unlocked options for this level
+  ghostPinMode = false;
+  ghostPin = null;
+  editingNodeIndex = null;
+  discoveryNotes = [];
+  notesDrawerOpen = false;
+  statusFlashText = null;
+
   if (!currentLevel.inks.includes(selectedInk)) {
     selectedInk = currentLevel.inks[0];
   }
@@ -382,32 +501,35 @@ function loadLevel(index: number, updateUrl = false): void {
   if (!currentLevel.directions.includes(selectedDir)) {
     selectedDir = currentLevel.directions[0];
   }
-  if (!currentLevel.distances.includes(selectedDist)) {
-    selectedDist = currentLevel.distances[0];
-  }
 
   showFullLandingPreview = isPreviewLockedOff(currentLevel) ? false : currentLevel.previewByDefault;
   levelHints = buildProgressiveHints(currentLevel);
   revealedHintStage = 0;
 
+  closeToolsPopover();
   syncAllUI();
   renderTargetPanels();
   scheduleRender();
 }
 
+function pushUndoSnapshot(): void {
+  undoStack.push(cloneTimeline(timeline));
+}
+
 function resetLevel(): void {
   if (activeAnimation) return;
-  if (actionHistory.length === 0) return;
+  if (timeline.nodes.length === 0) return;
   sound.playUndo();
-  board = createBoardFromLevel(currentLevel);
-  undoStack = [];
-  actionHistory = [];
+  pushUndoSnapshot();
+  timeline = createInitialTimeline();
+  editingNodeIndex = null;
   solvedCurrentRun = false;
   solvedPulseAt = null;
   lastUnlockedChapterNotice = null;
   ripples = [];
   pendingDotTap = null;
   winBanner.classList.add('hidden');
+  syncDerivedBoard();
   syncDynamicUI();
   scheduleRender();
 }
@@ -417,9 +539,10 @@ function undoMove(): void {
   const prev = undoStack.pop();
   if (!prev) return;
   sound.playUndo();
-  board = prev.board;
-  actionHistory = prev.actions;
-  solvedCurrentRun = isLevelSolved(board, currentLevel);
+  timeline = prev;
+  editingNodeIndex = null;
+  syncDerivedBoard();
+  solvedCurrentRun = isTimelineSolved(currentLevel, timeline);
   if (!solvedCurrentRun) {
     winBanner.classList.add('hidden');
   }
@@ -428,22 +551,74 @@ function undoMove(): void {
 }
 
 // ============================================================================
-// GAME ACTIONS
+// GAME ACTIONS & TIMELINE MUTATIONS
 // ============================================================================
 function performDot(x: number, y: number): void {
   if (activeAnimation || solvedCurrentRun) return;
   if (board.wax[y * board.width + x]) return;
 
-  undoStack.push({
-    board,
-    actions: actionHistory.slice(),
-  });
+  // 1. Ghost Pin mode: place or clear translucent planning pin without committing!
+  if (ghostPinMode) {
+    if (ghostPin && ghostPin.x === x && ghostPin.y === y && ghostPin.ink === selectedInk) {
+      ghostPin = null;
+      sound.playUndo();
+    } else {
+      ghostPin = { ink: selectedInk, x, y };
+      sound.playDot(false);
+    }
+    syncDynamicUI();
+    scheduleRender();
+    return;
+  }
 
-  const prevCell = board.cells[y * board.width + x];
-  board = applyDot(board, selectedInk, x, y);
-  actionHistory.push({ type: 'dot', ink: selectedInk, x, y });
+  // 2. Timeline dot edit mode: reposition the selected drop in-place and re-simulate later washes!
+  if (editingNodeIndex !== null) {
+    const node = timeline.nodes[editingNodeIndex];
+    if (node && node.action.type === 'dot') {
+      pushUndoSnapshot();
+      const idx = editingNodeIndex;
+      const { next, reSimulatedCount } = updateDotNode(timeline, idx, { x, y }, true);
+      timeline = next;
+      editingNodeIndex = null;
+      syncDerivedBoard();
+      sound.playDot(false);
+      ripples.push({
+        x,
+        y,
+        color: INK_META[node.action.ink].swatchColor,
+        startTime: performance.now(),
+        durationMs: 360,
+      });
+      if (reSimulatedCount > 0) {
+        flashStatus(
+          `Moved #${idx + 1} to ${formatCoord(x, y)} · re-simulated ${reSimulatedCount} later ${
+            reSimulatedCount === 1 ? 'step' : 'steps'
+          }`
+        );
+      }
+      afterProgramChanged();
+      scheduleRender();
+      return;
+    }
+  }
 
-  const nextCell = board.cells[y * board.width + x];
+  // 3. Normal drop (at end of timeline, OR inserted at rewound playhead with automatic re-simulation!)
+  const prevBoard = board;
+  const prevCell = prevBoard.cells[y * prevBoard.width + x];
+
+  pushUndoSnapshot();
+  const { next, insertedIndex, reSimulatedCount } = insertActionAtPlayhead(
+    timeline,
+    { type: 'dot', ink: selectedInk, x, y },
+    true
+  );
+  timeline = next;
+  syncDerivedBoard();
+
+  const nextCell =
+    reSimulatedCount === 0
+      ? board.cells[y * board.width + x]
+      : deriveBoardAt(currentLevel, timeline.nodes, insertedIndex + 1).cells[y * board.width + x];
   const createdDeep =
     (nextCell.B >= 2 && prevCell.B < 2) ||
     (nextCell.P >= 2 && prevCell.P < 2) ||
@@ -458,7 +633,15 @@ function performDot(x: number, y: number): void {
     durationMs: 360,
   });
 
-  afterBoardSettled();
+  if (reSimulatedCount > 0) {
+    flashStatus(
+      `Inserted ${INK_META[selectedInk].shortName} ${formatCoord(x, y)} at #${
+        insertedIndex + 1
+      } · re-simulated ${reSimulatedCount} later ${reSimulatedCount === 1 ? 'step' : 'steps'}`
+    );
+  }
+
+  afterProgramChanged();
   scheduleRender();
 }
 
@@ -469,8 +652,7 @@ function performWash(dirOverride?: Direction): void {
   selectedDir = dir;
 
   if (!boardHasAnyPigment(board)) {
-    cellInspectorEl.textContent =
-      'Place at least one drop of ink on the paper before running solvent.';
+    flashStatus('Place at least one drop of ink on the paper before running solvent.');
     return;
   }
 
@@ -478,44 +660,70 @@ function performWash(dirOverride?: Direction): void {
     type: 'run',
     solvent: selectedSolvent,
     dir,
-    dist: selectedDist,
   };
 
-  undoStack.push({
-    board,
-    actions: actionHistory.slice(),
-  });
-  actionHistory.push(runAction);
+  editingNodeIndex = null;
+  const startBoard = board;
+  const wasRewound = timeline.playhead < timeline.nodes.length;
 
-  const result = simulateWash(board, runAction);
+  pushUndoSnapshot();
+  const { next, insertedIndex, reSimulatedCount } = insertActionAtPlayhead(
+    timeline,
+    runAction,
+    true
+  );
+  timeline = next;
+
+  const result = simulateWash(startBoard, runAction);
   const hasDeepResult = result.nextBoard.cells.some((c) => c.B >= 2 || c.P >= 2 || c.Y >= 2);
   sound.playWash(runAction.solvent === 'ethanol', result.hitAnyWax, hasDeepResult);
+
+  if (wasRewound && reSimulatedCount > 0) {
+    // Mid-program wash insertion: immediately derive full re-simulated board cleanly
+    syncDerivedBoard();
+    flashStatus(
+      `Inserted ${SOLVENT_META[runAction.solvent].formula}${DIR_META[runAction.dir].arrow} at #${
+        insertedIndex + 1
+      } · re-simulated ${reSimulatedCount} later ${reSimulatedCount === 1 ? 'step' : 'steps'}`
+    );
+    afterProgramChanged();
+    scheduleRender();
+    return;
+  }
 
   activeAnimation = {
     run: runAction,
     motions: result.motions,
     nextBoard: result.nextBoard,
     startTime: performance.now(),
-    sweepDurationMs: runAction.dist === 8 ? 820 : 620,
-    fadeDurationMs: 340,
+    sweepDurationMs: 620,
+    fadeDurationMs: 320,
   };
 
   syncDynamicUI();
   scheduleRender();
 }
 
-function afterBoardSettled(): void {
-  const solved = isLevelSolved(board, currentLevel);
+function afterProgramChanged(): void {
+  const finalBoard = deriveFinalBoard(currentLevel, timeline.nodes);
+  const solved = timeline.nodes.length > 0 && isLevelSolved(finalBoard, currentLevel);
+
   if (solved && !solvedCurrentRun) {
     const prevHighestChapter = getHighestUnlockedChapter(saveState);
     solvedCurrentRun = true;
     solvedPulseAt = performance.now();
+    timeline = scrubPlayhead(timeline, timeline.nodes.length);
+    syncDerivedBoard();
+
     hoverCell = null;
     hoveredDir = null;
     pendingDotTap = null;
+    editingNodeIndex = null;
+    ghostPinMode = false;
+    ghostPin = null;
     hintBanner.classList.add('hidden');
 
-    const moves = actionHistory.length;
+    const moves = timeline.nodes.length;
     const par = currentLevel.canonicalSolution.length;
     recordCompletion(saveState, currentLevel.id, moves);
 
@@ -560,7 +768,55 @@ function afterBoardSettled(): void {
 }
 
 // ============================================================================
-// UI SYNCHRONIZATION
+// TIMELINE SCRUBBING, EDITING & DISCOVERY NOTES
+// ============================================================================
+function setPlayhead(targetStep: number, keepEditing = false): void {
+  if (activeAnimation) return;
+  if (!keepEditing) editingNodeIndex = null;
+  timeline = scrubPlayhead(timeline, targetStep);
+  syncDerivedBoard();
+  syncDynamicUI();
+  scheduleRender();
+}
+
+function openNodeEditor(index: number): void {
+  if (activeAnimation || solvedCurrentRun) return;
+  if (index < 0 || index >= timeline.nodes.length) return;
+  if (editingNodeIndex === index) {
+    editingNodeIndex = null;
+    syncDynamicUI();
+    scheduleRender();
+    return;
+  }
+  editingNodeIndex = index;
+  ghostPinMode = false;
+  // Rewind paper cleanly to immediately after this step (spots un-separate, late drops vanish)
+  timeline = scrubPlayhead(timeline, index + 1);
+  syncDerivedBoard();
+  syncDynamicUI();
+  scheduleRender();
+}
+
+function addDiscoveryNote(text: string): void {
+  const clean = text.trim().slice(0, 64);
+  if (!clean) return;
+  if (discoveryNotes.some((n) => n.text === clean)) {
+    flashStatus('Note already pinned.');
+    return;
+  }
+  discoveryNotes.push({ id: nextNoteId++, text: clean });
+  renderNotesPanel();
+  syncLabToolPills();
+}
+
+function removeDiscoveryNote(id: number): void {
+  discoveryNotes = discoveryNotes.filter((n) => n.id !== id);
+  renderNotesPanel();
+  syncLabToolPills();
+}
+
+// ============================================================================
+// UI RENDERING
 // ============================================================================
 function buildBottleSVG(color: string, active: boolean): string {
   return `
@@ -591,13 +847,15 @@ function renderInkTray(): void {
     btn.setAttribute('aria-checked', String(isActive));
     btn.disabled = solvedCurrentRun || activeAnimation !== null;
 
-    // Order pigment pips by the active solvent's speed order so players feel the flip immediately
+    // Plain integer speeds (●1 ◆2 ▲3) sorted slow → fast for the active solvent
     const orderedPigments = solventOrder.filter((p) => meta.pigments.includes(p));
     const pipsHtml = orderedPigments
       .map((p) => {
         const pm = PIGMENT_META[p];
-        const step = rfSteps(selectedSolvent, p, selectedDist);
-        return `<span class="recipe-pip pip-${p}" title="${pm.name} moves +${step} cells">${pm.symbol}+${step}</span>`;
+        const speed = pigmentSpeed(selectedSolvent, p);
+        return `<span class="recipe-pip pip-${p}" title="${pm.name} moves ${speed} ${
+          speed === 1 ? 'cell' : 'cells'
+        }">${pm.symbol}${speed}</span>`;
       })
       .join('');
 
@@ -618,8 +876,10 @@ function renderInkTray(): void {
     btn.addEventListener('click', () => {
       if (solvedCurrentRun || activeAnimation) return;
       selectedInk = inkId;
-      renderInkTray();
-      updateCellInspector();
+      if (ghostPin) {
+        ghostPin = { ...ghostPin, ink: inkId };
+      }
+      syncDynamicUI();
       scheduleRender();
     });
 
@@ -627,31 +887,10 @@ function renderInkTray(): void {
   }
 }
 
-function renderRfRuler(): void {
-  const sMeta = SOLVENT_META[selectedSolvent];
-  const fracLabel: Record<number, string> = { 1: '¼', 2: '½', 3: '¾' };
-
-  const pillsHtml = sMeta.order
-    .map((p) => {
-      const pm = PIGMENT_META[p];
-      const q = RF_QUARTERS[selectedSolvent][p];
-      const step = rfSteps(selectedSolvent, p, selectedDist);
-      return `<div class="rf-pill rf-${p}"><span>${pm.symbol} ${p}</span><span>${fracLabel[q]} (+${step})</span></div>`;
-    })
-    .join('');
-
-  rfRulerEl.innerHTML = `
-    <div class="rf-ruler-head">
-      <span>${sMeta.name} (${sMeta.formula}) travel order</span>
-      <span>slow → fast</span>
-    </div>
-    <div class="rf-track-row">${pillsHtml}</div>
-  `;
-
-  // Also update desktop Target Legend Rf fractions
-  legendRfB.textContent = fracLabel[RF_QUARTERS[selectedSolvent].B];
-  legendRfP.textContent = fracLabel[RF_QUARTERS[selectedSolvent].P];
-  legendRfY.textContent = fracLabel[RF_QUARTERS[selectedSolvent].Y];
+function renderSpeedLegend(): void {
+  legendSpeedB.textContent = String(PIGMENT_SPEED[selectedSolvent].B);
+  legendSpeedP.textContent = String(PIGMENT_SPEED[selectedSolvent].P);
+  legendSpeedY.textContent = String(PIGMENT_SPEED[selectedSolvent].Y);
 }
 
 function renderPigmentBudget(): void {
@@ -666,22 +905,284 @@ function renderPigmentBudget(): void {
   pigmentBudgetMobileEl.innerHTML = items;
 }
 
-function renderHistoryRibbon(): void {
-  if (actionHistory.length === 0) {
-    historyRibbonEl.innerHTML = '';
+function renderTimelineUI(): void {
+  const count = timeline.nodes.length;
+  const playhead = timeline.playhead;
+
+  if (count === 0) {
+    timelineEmptyMsgEl.classList.remove('hidden');
+    timelineControlsEl.classList.add('hidden');
+    timelineScrubberRowEl.classList.add('hidden');
+    timelineEditBarEl.classList.add('hidden');
     return;
   }
-  historyRibbonEl.innerHTML = actionHistory
-    .map((act, i) => {
-      if (act.type === 'dot') {
-        const im = INK_META[act.ink];
-        return `<span class="history-chip"><span class="history-dot-swatch" style="background:${im.swatchColor}"></span>${i + 1}. ${im.shortName} ${formatCoord(act.x, act.y)}</span>`;
-      }
+
+  timelineEmptyMsgEl.classList.add('hidden');
+  timelineControlsEl.classList.remove('hidden');
+
+  btnStepBack.disabled = playhead <= 0 || activeAnimation !== null;
+  btnStepFwd.disabled = playhead >= count || activeAnimation !== null;
+
+  timelineNodesEl.innerHTML = '';
+
+  // Step 0 origin marker
+  const startBtn = document.createElement('button');
+  startBtn.type = 'button';
+  startBtn.className = `tl-node tl-origin${playhead === 0 ? ' is-head' : ''}`;
+  startBtn.textContent = '0';
+  startBtn.title = 'Rewind to blank sheet';
+  startBtn.setAttribute('aria-label', 'Rewind to step 0 (blank sheet)');
+  startBtn.addEventListener('click', () => setPlayhead(0));
+  timelineNodesEl.appendChild(startBtn);
+
+  timeline.nodes.forEach((node, idx) => {
+    const stepNum = idx + 1;
+    const isPast = stepNum <= playhead;
+    const isHead = stepNum === playhead;
+    const isEditing = editingNodeIndex === idx;
+
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.setAttribute('role', 'listitem');
+    const act = node.action;
+    const typeClass = act.type === 'dot' ? 'tl-dot' : `tl-run-${act.solvent}`;
+    chip.className = `tl-node ${typeClass}${isPast ? ' is-applied' : ' is-future'}${
+      isHead ? ' is-head' : ''
+    }${isEditing ? ' is-editing' : ''}`;
+
+    if (act.type === 'dot') {
+      const im = INK_META[act.ink];
+      chip.innerHTML = `
+        <span class="tl-swatch" style="background:${im.swatchColor}"></span>
+        <span>${stepNum}·${im.shortName} ${formatCoord(act.x, act.y)}</span>
+        ${node.note ? '<span class="tl-note-pip" title="' + escapeAttr(node.note) + '"></span>' : ''}
+      `;
+      chip.title = node.note
+        ? `Step ${stepNum}: ${im.name} at ${formatCoord(act.x, act.y)} — "${node.note}" (tap to rewind & edit)`
+        : `Step ${stepNum}: ${im.name} at ${formatCoord(act.x, act.y)} (tap to rewind & edit)`;
+    } else {
       const sm = SOLVENT_META[act.solvent];
       const dm = DIR_META[act.dir];
-      return `<span class="history-chip chip-run-${act.solvent}">${i + 1}. ${sm.name === 'Water' ? 'H₂O' : 'EtOH'} ${dm.arrow}${act.dist}</span>`;
-    })
-    .join('');
+      const shortSolv = act.solvent === 'water' ? 'W' : 'E';
+      chip.innerHTML = `
+        <span>${stepNum}·${shortSolv}${dm.arrow}</span>
+        ${node.note ? '<span class="tl-note-pip" title="' + escapeAttr(node.note) + '"></span>' : ''}
+      `;
+      chip.title = node.note
+        ? `Step ${stepNum}: ${sm.name} ${dm.arrow} — "${node.note}" (tap to rewind & edit)`
+        : `Step ${stepNum}: ${sm.name} ${dm.arrow} (tap to rewind & edit)`;
+    }
+
+    chip.addEventListener('click', () => {
+      if (solvedCurrentRun) {
+        setPlayhead(stepNum);
+      } else {
+        openNodeEditor(idx);
+      }
+    });
+
+    timelineNodesEl.appendChild(chip);
+  });
+
+  // Ensure the active playhead node stays visible inside the horizontal track
+  const activeHead = timelineNodesEl.querySelector<HTMLElement>('.tl-node.is-head');
+  if (activeHead && timelineNodesEl.scrollWidth > timelineNodesEl.clientWidth) {
+    activeHead.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+  }
+
+  // Scrubber slider (always shown inline once >= 1 move exists)
+  timelineScrubberRowEl.classList.remove('hidden');
+  timelineSliderEl.min = '0';
+  timelineSliderEl.max = String(count);
+  timelineSliderEl.value = String(playhead);
+  const rewound = playhead < count;
+  scrubberStatusEl.textContent = rewound
+    ? `Rewound ${playhead}/${count}`
+    : `Step ${playhead}/${count}`;
+  scrubberStatusEl.classList.toggle('is-rewound', rewound);
+  btnJumpLive.classList.toggle('hidden', !rewound);
+
+  // Contextual Node Editor
+  renderTimelineEditBar();
+}
+
+function escapeAttr(str: string): string {
+  return str.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+}
+
+function renderTimelineEditBar(): void {
+  if (
+    solvedCurrentRun ||
+    editingNodeIndex === null ||
+    editingNodeIndex < 0 ||
+    editingNodeIndex >= timeline.nodes.length
+  ) {
+    timelineEditBarEl.classList.add('hidden');
+    return;
+  }
+
+  const idx = editingNodeIndex;
+  const node = timeline.nodes[idx];
+  const act = node.action;
+  timelineEditBarEl.classList.remove('hidden');
+  editNodeControlsEl.innerHTML = '';
+
+  if (act.type === 'dot') {
+    const im = INK_META[act.ink];
+    editNodeTitleEl.textContent = `#${idx + 1} ${im.shortName} ${formatCoord(act.x, act.y)}`;
+    editHintInlineEl.textContent = 'Tap paper to move';
+
+    if (currentLevel.inks.length > 1) {
+      for (const inkId of currentLevel.inks) {
+        const meta = INK_META[inkId];
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = `edit-choice-btn${inkId === act.ink ? ' active' : ''}`;
+        b.innerHTML = `<span class="tl-swatch" style="background:${meta.swatchColor}"></span>${meta.shortName}`;
+        b.addEventListener('click', () => {
+          if (inkId === act.ink) return;
+          pushUndoSnapshot();
+          const { next, reSimulatedCount } = updateDotNode(timeline, idx, { ink: inkId }, true);
+          timeline = next;
+          editingNodeIndex = null;
+          syncDerivedBoard();
+          sound.playDot(false);
+          if (reSimulatedCount > 0) {
+            flashStatus(
+              `Swapped #${idx + 1} to ${meta.name} · re-simulated ${reSimulatedCount} later ${
+                reSimulatedCount === 1 ? 'step' : 'steps'
+              }`
+            );
+          }
+          afterProgramChanged();
+          scheduleRender();
+        });
+        editNodeControlsEl.appendChild(b);
+      }
+    }
+  } else {
+    const sm = SOLVENT_META[act.solvent];
+    const dm = DIR_META[act.dir];
+    editNodeTitleEl.textContent = `#${idx + 1} · ${sm.name} ${dm.arrow}`;
+    editHintInlineEl.textContent = 'Change wash & re-simulate';
+
+    if (currentLevel.solvents.length > 1) {
+      for (const solv of currentLevel.solvents) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = `edit-choice-btn${solv === act.solvent ? ' active' : ''}`;
+        b.textContent = SOLVENT_META[solv].formula;
+        b.addEventListener('click', () => {
+          if (solv === act.solvent) return;
+          pushUndoSnapshot();
+          const { next, reSimulatedCount } = updateRunNode(timeline, idx, { solvent: solv }, true);
+          timeline = next;
+          editingNodeIndex = null;
+          syncDerivedBoard();
+          sound.playWash(solv === 'ethanol', false, false);
+          if (reSimulatedCount > 0) {
+            flashStatus(
+              `Changed #${idx + 1} to ${SOLVENT_META[solv].name} · re-simulated ${reSimulatedCount} later ${
+                reSimulatedCount === 1 ? 'step' : 'steps'
+              }`
+            );
+          }
+          afterProgramChanged();
+          scheduleRender();
+        });
+        editNodeControlsEl.appendChild(b);
+      }
+    }
+
+    if (currentLevel.directions.length > 1) {
+      for (const d of ['W', 'N', 'S', 'E'] as Direction[]) {
+        if (!currentLevel.directions.includes(d)) continue;
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = `edit-choice-btn${d === act.dir ? ' active' : ''}`;
+        b.textContent = DIR_META[d].arrow;
+        b.title = `Change direction to ${DIR_META[d].label}`;
+        b.addEventListener('click', () => {
+          if (d === act.dir) return;
+          pushUndoSnapshot();
+          const { next, reSimulatedCount } = updateRunNode(timeline, idx, { dir: d }, true);
+          timeline = next;
+          editingNodeIndex = null;
+          syncDerivedBoard();
+          sound.playWash(act.solvent === 'ethanol', false, false);
+          if (reSimulatedCount > 0) {
+            flashStatus(
+              `Changed #${idx + 1} to ${DIR_META[d].arrow} · re-simulated ${reSimulatedCount} later ${
+                reSimulatedCount === 1 ? 'step' : 'steps'
+              }`
+            );
+          }
+          afterProgramChanged();
+          scheduleRender();
+        });
+        editNodeControlsEl.appendChild(b);
+      }
+    }
+  }
+
+  if (document.activeElement !== editNodeNoteInputEl) {
+    editNodeNoteInputEl.value = node.note ?? '';
+  }
+}
+
+function renderGhostPinBar(): void {
+  if (solvedCurrentRun || (!ghostPinMode && !ghostPin)) {
+    ghostPinBarEl.classList.add('hidden');
+    return;
+  }
+  ghostPinBarEl.classList.remove('hidden');
+  if (ghostPin) {
+    const desc = describeGhostPinDiscovery(ghostPin, getEffectivePreviewRun());
+    ghostPinCopyEl.textContent = `Pin: ${desc}`;
+    btnSavePinNote.classList.remove('hidden');
+    btnCommitPin.classList.remove('hidden');
+    btnClearPin.textContent = 'Clear';
+  } else {
+    ghostPinCopyEl.textContent = `Pin mode · Tap any open cell to test ${INK_META[selectedInk].name} without committing`;
+    btnSavePinNote.classList.add('hidden');
+    btnCommitPin.classList.add('hidden');
+    btnClearPin.textContent = 'Done';
+  }
+}
+
+function renderNotesPanel(): void {
+  const hasNotes = discoveryNotes.length > 0;
+  const shouldShow = notesDrawerOpen || hasNotes;
+  notesPanelEl.classList.toggle('hidden', !shouldShow);
+  notesFormEl.classList.toggle('hidden', !notesDrawerOpen);
+
+  notesChipsRowEl.innerHTML = '';
+  for (const note of discoveryNotes) {
+    const chip = document.createElement('span');
+    chip.className = 'discovery-chip';
+    const textSpan = document.createElement('span');
+    textSpan.textContent = note.text;
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'chip-remove-btn';
+    delBtn.setAttribute('aria-label', `Remove note: ${note.text}`);
+    delBtn.textContent = '×';
+    delBtn.addEventListener('click', () => removeDiscoveryNote(note.id));
+    chip.appendChild(textSpan);
+    chip.appendChild(delBtn);
+    notesChipsRowEl.appendChild(chip);
+  }
+}
+
+function syncLabToolPills(): void {
+  btnGhostPin.setAttribute('aria-pressed', String(ghostPinMode || ghostPin !== null));
+  btnGhostPin.classList.toggle('active', ghostPinMode || ghostPin !== null);
+  btnGhostPin.disabled = solvedCurrentRun || activeAnimation !== null;
+
+  btnNotesToggle.setAttribute('aria-expanded', String(notesDrawerOpen));
+  btnNotesToggle.classList.toggle('active', notesDrawerOpen || discoveryNotes.length > 0);
+  notesToggleLabelEl.textContent =
+    discoveryNotes.length > 0 ? `Notes (${discoveryNotes.length})` : 'Notes';
 }
 
 function describeCellState(c: CellState): string {
@@ -694,39 +1195,25 @@ function describeCellState(c: CellState): string {
 }
 
 function updateCellInspector(): void {
-  const total = currentLevel.target.length;
-
-  if (solvedCurrentRun) {
-    if (hoverCell) {
-      const { x, y } = hoverCell;
-      const idx = y * board.width + x;
-      const coord = formatCoord(x, y);
-      if (board.wax[idx]) {
-        cellInspectorEl.textContent = `${coord} · Wax barrier`;
-        return;
-      }
-      const live = board.cells[idx];
-      cellInspectorEl.textContent = `${coord} · Matched sheet: ${describeCellState(live)}`;
-      return;
-    }
-    cellInspectorEl.textContent = `Sheet complete · ${total} / ${total} target spots matched · Undo to revise, or Replay / Next`;
+  // Details on demand: stay cleanly hidden unless hovering a cell or flashing feedback!
+  if (statusFlashText && performance.now() < statusFlashUntil) {
+    cellInspectorEl.textContent = statusFlashText;
+    cellInspectorEl.classList.remove('hidden');
     return;
   }
 
   if (!hoverCell) {
-    const matched = currentLevel.target.filter((t) => {
-      const idx = t.y * board.width + t.x;
-      return cellsEqual(board.cells[idx], targetBoard.cells[idx]);
-    }).length;
-    cellInspectorEl.textContent = `Target spots matched: ${matched} / ${total} · Tap or click an open cell to drop ${INK_META[selectedInk].name} ink`;
+    cellInspectorEl.classList.add('hidden');
     return;
   }
 
+  cellInspectorEl.classList.remove('hidden');
   const { x, y } = hoverCell;
   const idx = y * board.width + x;
   const coord = formatCoord(x, y);
+
   if (board.wax[idx]) {
-    cellInspectorEl.textContent = `${coord} · Wax barrier — pigments stop dead on the cell before wax`;
+    cellInspectorEl.textContent = `${coord} · Wax barrier — pigments stop dead before wax`;
     return;
   }
 
@@ -735,10 +1222,12 @@ function updateCellInspector(): void {
   const hasTarget = cellTotal(target) > 0;
   const isMatch = hasTarget && cellsEqual(live, target);
 
-  if (hasTarget) {
+  if (solvedCurrentRun) {
+    cellInspectorEl.textContent = `${coord} · Matched: ${describeCellState(live)}`;
+  } else if (hasTarget) {
     cellInspectorEl.textContent = `${coord} · Paper: ${describeCellState(live)} · Target: ${describeCellState(target)}${isMatch ? ' ✓' : ''}`;
   } else {
-    cellInspectorEl.textContent = `${coord} · Paper: ${describeCellState(live)}`;
+    cellInspectorEl.textContent = `${coord} · ${describeCellState(live)}`;
   }
 }
 
@@ -762,11 +1251,10 @@ function updateLevelNavButtons(): void {
 }
 
 function syncDynamicUI(): void {
-  const movesStr = String(actionHistory.length);
+  const movesStr = String(timeline.nodes.length);
   movesValueEl.textContent = movesStr;
   movesValueMobileEl.textContent = movesStr;
 
-  // Par policy: hide par until first completion
   const prog = saveState.levels[currentLevel.id];
   const par = currentLevel.canonicalSolution.length;
   if (prog?.completed) {
@@ -781,13 +1269,13 @@ function syncDynamicUI(): void {
   }
 
   paperSheetEl.classList.toggle('is-solved', solvedCurrentRun);
+  paperSheetEl.classList.toggle('is-pin-mode', ghostPinMode && !solvedCurrentRun);
   controlsColumnEl.classList.toggle('is-solved', solvedCurrentRun);
 
   btnUndo.disabled = undoStack.length === 0 || activeAnimation !== null;
-  btnReset.disabled = actionHistory.length === 0 || activeAnimation !== null;
+  btnReset.disabled = timeline.nodes.length === 0 || activeAnimation !== null;
   updateLevelNavButtons();
 
-  // Preview button state (locked off in Chapter 9 Mastery)
   const previewLocked = isPreviewLockedOff(currentLevel);
   btnPreviewToggle.disabled = previewLocked;
   btnPreviewToggle.classList.toggle('is-locked', previewLocked);
@@ -806,18 +1294,22 @@ function syncDynamicUI(): void {
   if (solvedCurrentRun) {
     inkPanelHintEl.textContent = 'Sheet complete';
     washPreviewStatusEl.textContent = 'Sheet complete';
-  } else {
-    inkPanelHintEl.textContent = 'Tap or click paper to place';
+  } else if (ghostPinMode) {
+    inkPanelHintEl.textContent = 'Pin mode (non-committing)';
     washPreviewStatusEl.textContent = previewLocked
-      ? 'Mastery · Preview locked off'
+      ? 'Mastery · Preview locked'
+      : 'Pin shows single drop';
+  } else {
+    inkPanelHintEl.textContent = 'Tap paper to place';
+    washPreviewStatusEl.textContent = previewLocked
+      ? 'Mastery · Preview locked'
       : showFullLandingPreview
-        ? 'Landing preview ON'
-        : 'Intuition mode (preview OFF)';
+        ? 'Preview ON'
+        : 'Intuition mode';
   }
 
   const controlsDisabled = solvedCurrentRun || activeAnimation !== null;
 
-  // Solvent styling & disabled state
   washCardEl.classList.toggle('is-ethanol', selectedSolvent === 'ethanol');
   btnSolventWater.classList.toggle('active', selectedSolvent === 'water');
   btnSolventWater.setAttribute('aria-checked', String(selectedSolvent === 'water'));
@@ -826,15 +1318,6 @@ function syncDynamicUI(): void {
   btnSolventEthanol.setAttribute('aria-checked', String(selectedSolvent === 'ethanol'));
   btnSolventEthanol.disabled = controlsDisabled;
 
-  // Distance buttons
-  btnDist4.classList.toggle('active', selectedDist === 4);
-  btnDist4.setAttribute('aria-checked', String(selectedDist === 4));
-  btnDist4.disabled = controlsDisabled;
-  btnDist8.classList.toggle('active', selectedDist === 8);
-  btnDist8.setAttribute('aria-checked', String(selectedDist === 8));
-  btnDist8.disabled = controlsDisabled;
-
-  // Direction buttons
   const dirButtons: Direction[] = ['N', 'W', 'E', 'S'];
   const singleDir = currentLevel.directions.length === 1;
   dirPadEl.classList.toggle('single-dir', singleDir);
@@ -847,28 +1330,47 @@ function syncDynamicUI(): void {
     b.disabled = controlsDisabled;
   }
 
-  // Run wash CTA button
   const sMeta = SOLVENT_META[selectedSolvent];
   const dMeta = DIR_META[selectedDir];
   if (solvedCurrentRun) {
     runWashLabelEl.textContent = 'Sheet Matched ✓';
-    runWashSubEl.textContent = 'Use Undo to revise or Next Level';
+    runWashSubEl.textContent = 'Undo to revise or Next Level';
     btnRunWash.disabled = true;
   } else {
-    runWashLabelEl.textContent = `Run ${sMeta.name} ${dMeta.arrow} ${selectedDist}`;
+    runWashLabelEl.textContent = `Run ${sMeta.name} ${dMeta.arrow}`;
     runWashSubEl.textContent = `Soak from ${dMeta.fromEdge} edge · Space`;
     btnRunWash.disabled = activeAnimation !== null || !boardHasAnyPigment(board);
   }
 
   renderInkTray();
-  renderRfRuler();
-  renderHistoryRibbon();
+  renderSpeedLegend();
+  renderTimelineUI();
+  renderGhostPinBar();
+  renderNotesPanel();
+  syncLabToolPills();
   updateCellInspector();
+}
+
+function syncToolsPopoverState(): void {
+  btnLabelsToggle.setAttribute('aria-checked', String(showLetterLabels));
+  labelsMenuBadgeEl.textContent = showLetterLabels ? 'ON' : 'OFF';
+  labelsMenuBadgeEl.classList.toggle('is-on', showLetterLabels);
+
+  btnSoundToggle.setAttribute('aria-checked', String(sound.enabled));
+  soundMenuBadgeEl.textContent = sound.enabled ? 'ON' : 'OFF';
+  soundMenuBadgeEl.classList.toggle('is-on', sound.enabled);
+}
+
+function closeToolsPopover(): void {
+  toolsPopoverEl.classList.add('hidden');
+  btnToolsMenu.setAttribute('aria-expanded', 'false');
 }
 
 function syncAllUI(): void {
   levelCrumbEl.textContent = `${currentLevel.id} · ${currentLevel.title}`;
-  chapterKickerEl.textContent = `Chapter ${currentLevel.chapter} · ${currentLevel.chapterTitle}`;
+  chapterKickerEl.textContent = currentLevel.isInterlude
+    ? 'Interlude · After Timing'
+    : `Chapter ${currentLevel.chapter} · ${currentLevel.chapterTitle}`;
   levelTitleEl.textContent = currentLevel.title;
   levelSubtitleEl.textContent = currentLevel.subtitle;
 
@@ -879,13 +1381,9 @@ function syncAllUI(): void {
     teachingNoteEl.classList.add('hidden');
   }
 
-  // Progressive control disclosure per chapter
   const showSolvent = currentLevel.solvents.length > 1;
-  const showDistance = currentLevel.distances.length > 1;
   solventBlockEl.classList.toggle('hidden', !showSolvent);
-  distanceBlockEl.classList.toggle('hidden', !showDistance);
-  washModifiersRowEl.classList.toggle('hidden', !showSolvent && !showDistance);
-  washModifiersRowEl.classList.toggle('has-both', showSolvent && showDistance);
+  waterSpeedStripEl.classList.toggle('hidden', showSolvent);
 
   const hasDeepInChapter =
     currentLevel.chapter >= 4 ||
@@ -895,16 +1393,10 @@ function syncAllUI(): void {
   legendWaxNote.classList.toggle('hidden', !hasWax);
   legendDivider.classList.toggle('hidden', !hasDeepInChapter && !hasWax);
 
-  // Reset banners
   hintBanner.classList.add('hidden');
   winBanner.classList.add('hidden');
 
-  // Toggle buttons
-  btnLabelsToggle.setAttribute('aria-pressed', String(showLetterLabels));
-  btnSoundToggle.setAttribute('aria-pressed', String(sound.enabled));
-  soundIconEl.textContent = sound.enabled ? '♪' : '✕';
-  soundLabelEl.textContent = sound.enabled ? 'Sound' : 'Muted';
-
+  syncToolsPopoverState();
   renderPigmentBudget();
   syncDynamicUI();
 }
@@ -923,24 +1415,21 @@ function showHintStage(stage: number): void {
 }
 
 // ============================================================================
-// CAMPAIGN LEVEL MAP MODAL (CHAPTER-GATED + DELIBERATE FREE PLAY UNLOCK)
+// CAMPAIGN LEVEL MAP MODAL (CHAPTER-GATED + INTERLUDE + FREE PLAY)
 // ============================================================================
 function renderLevelsModal(): void {
   const solvedCount = CAMPAIGN_LEVELS.filter((l) => saveState.levels[l.id]?.completed).length;
   const highestCh = getHighestUnlockedChapter(saveState);
-  campaignProgressSummary.textContent = `${solvedCount} / ${CAMPAIGN_LEVELS.length} sheets matched · ${highestCh} / 9 chapters unlocked${
+  campaignProgressSummary.textContent = `${solvedCount} / ${CAMPAIGN_LEVELS.length} sheets matched · ${highestCh} / ${TOTAL_CHAPTERS} chapters unlocked${
     saveState.freePlayUnlocked ? ' (Free Play)' : ''
   }`;
 
   levelsGridContainer.innerHTML = '';
-  const chapters = new Map<number, LevelDef[]>();
-  for (const lvl of CAMPAIGN_LEVELS) {
-    const arr = chapters.get(lvl.chapter) ?? [];
-    arr.push(lvl);
-    chapters.set(lvl.chapter, arr);
-  }
 
-  for (const [chNum, levels] of chapters.entries()) {
+  for (let chNum = 1; chNum <= TOTAL_CHAPTERS; chNum++) {
+    const levels = getChapterLevels(chNum);
+    if (levels.length === 0) continue;
+
     const unlocked = isChapterUnlocked(saveState, chNum);
     const group = document.createElement('div');
     group.className = `chapter-group${unlocked ? '' : ' is-locked'}`;
@@ -963,42 +1452,38 @@ function renderLevelsModal(): void {
     grid.className = 'chapter-levels-grid';
 
     for (const lvl of levels) {
-      const prog = saveState.levels[lvl.id];
-      const par = lvl.canonicalSolution.length;
-      const tile = document.createElement('button');
-      tile.type = 'button';
-
-      if (unlocked) {
-        tile.className = `level-tile${lvl.id === currentLevel.id ? ' current' : ''}${
-          prog?.completed ? ' solved' : ''
-        }`;
-        const statusHtml = prog?.completed
-          ? `<span class="tile-status">${prog.bestMoves}/${par}${prog.bestMoves <= par ? ' ★' : ' ✓'}</span>`
-          : `<span></span>`;
-        tile.innerHTML = `
-          <div class="tile-top"><span>${lvl.id}</span>${statusHtml}</div>
-          <div class="tile-title">${lvl.title}</div>
-        `;
-        tile.addEventListener('click', () => {
-          closeLevelsModal();
-          loadLevel(lvl.index - 1, true);
-        });
-      } else {
-        tile.className = 'level-tile locked';
-        tile.disabled = true;
-        tile.innerHTML = `
-          <div class="tile-top"><span>${lvl.id}</span><span class="tile-lock-icon" aria-hidden="true">🔒</span></div>
-          <div class="tile-title">Locked</div>
-        `;
-      }
-      grid.appendChild(tile);
+      grid.appendChild(buildLevelTile(lvl, unlocked));
     }
 
     group.appendChild(grid);
     levelsGridContainer.appendChild(group);
+
+    // Render post-Timing Interlude cleanly right after Chapter 6
+    const interlude = getInterludeAfterChapter(chNum);
+    if (interlude) {
+      const interUnlocked = isLevelUnlocked(saveState, interlude);
+      const interGroup = document.createElement('div');
+      interGroup.className = `chapter-group interlude-group${interUnlocked ? '' : ' is-locked'}`;
+      const interTitle = document.createElement('h3');
+      interTitle.className = 'chapter-group-title';
+      if (interUnlocked) {
+        const done = saveState.levels[interlude.id]?.completed ? '1/1' : '0/1';
+        interTitle.innerHTML = `<span>★ Interlude · After Timing</span><span>${done}</span>`;
+      } else {
+        const prevReq = requiredClearsForChapter(chNum);
+        const prevSolved = getChapterSolvedCount(saveState, chNum);
+        const prevTotal = getChapterLevels(chNum).length;
+        interTitle.innerHTML = `<span>🔒 Interlude · Locked</span><span class="lock-req">Solve ${prevReq}/${prevTotal} in Ch.${chNum} (${prevSolved}/${prevReq})</span>`;
+      }
+      interGroup.appendChild(interTitle);
+      const interGrid = document.createElement('div');
+      interGrid.className = 'chapter-levels-grid';
+      interGrid.appendChild(buildLevelTile(interlude, interUnlocked));
+      interGroup.appendChild(interGrid);
+      levelsGridContainer.appendChild(interGroup);
+    }
   }
 
-  // Deliberate Free Play unlock control in modal footer
   freeplayConfirmEl.classList.add('hidden');
   btnFreeplayToggle.classList.remove('hidden');
   btnFreeplayToggle.textContent = saveState.freePlayUnlocked
@@ -1006,7 +1491,40 @@ function renderLevelsModal(): void {
     : 'Unlock all chapters (Free Play)';
 }
 
+function buildLevelTile(lvl: LevelDef, unlocked: boolean): HTMLButtonElement {
+  const prog = saveState.levels[lvl.id];
+  const par = lvl.canonicalSolution.length;
+  const tile = document.createElement('button');
+  tile.type = 'button';
+
+  if (unlocked) {
+    tile.className = `level-tile${lvl.id === currentLevel.id ? ' current' : ''}${
+      prog?.completed ? ' solved' : ''
+    }${lvl.isInterlude ? ' is-interlude' : ''}`;
+    const statusHtml = prog?.completed
+      ? `<span class="tile-status">${prog.bestMoves}/${par}${prog.bestMoves <= par ? ' ★' : ' ✓'}</span>`
+      : `<span></span>`;
+    tile.innerHTML = `
+      <div class="tile-top"><span>${lvl.id}</span>${statusHtml}</div>
+      <div class="tile-title">${lvl.title}</div>
+    `;
+    tile.addEventListener('click', () => {
+      closeLevelsModal();
+      loadLevel(lvl.index - 1, true);
+    });
+  } else {
+    tile.className = 'level-tile locked';
+    tile.disabled = true;
+    tile.innerHTML = `
+      <div class="tile-top"><span>${lvl.id}</span><span class="tile-lock-icon" aria-hidden="true">🔒</span></div>
+      <div class="tile-title">Locked</div>
+    `;
+  }
+  return tile;
+}
+
 function openLevelsModal(): void {
+  closeToolsPopover();
   renderLevelsModal();
   levelsModal.classList.remove('hidden');
 }
@@ -1020,6 +1538,7 @@ function closeLevelsModal(): void {
 // PROGRESS-GATED FIELD GUIDE MODAL
 // ============================================================================
 function openGuideModal(): void {
+  closeToolsPopover();
   const highestCh = getHighestUnlockedChapter(saveState);
   const unlockedCount = GUIDE_MECHANISMS.filter((m) => m.unlockChapter <= highestCh).length;
 
@@ -1053,7 +1572,7 @@ function closeGuideModal(): void {
 }
 
 // ============================================================================
-// EVENT LISTENERS (SCROLL-SAFE TOUCH, MOUSE & KEYBOARD)
+// EVENT LISTENERS (SCROLL-SAFE TOUCH, MOUSE, TIMELINE, NOTES & KEYBOARD)
 // ============================================================================
 function getCanvasCellFromPointer(ev: PointerEvent): { x: number; y: number } | null {
   if (!lastGeom) return null;
@@ -1075,12 +1594,12 @@ window.addEventListener(
 );
 
 paperCanvas.addEventListener('pointerdown', (ev) => {
+  closeToolsPopover();
   if (ev.button !== 0 && ev.pointerType === 'mouse') return;
   if (solvedCurrentRun || activeAnimation) return;
 
   activePointerIds.add(ev.pointerId);
   if (activePointerIds.size > 1) {
-    // Multi-touch gesture (e.g. pinch) — never place ink
     if (pendingDotTap) pendingDotTap.canceled = true;
     pendingDotTap = null;
     return;
@@ -1196,23 +1715,7 @@ btnSolventEthanol.addEventListener('click', () => {
   scheduleRender();
 });
 
-// Distance switching
-btnDist4.addEventListener('click', () => {
-  if (solvedCurrentRun || activeAnimation) return;
-  selectedDist = 4;
-  syncDynamicUI();
-  scheduleRender();
-});
-
-btnDist8.addEventListener('click', () => {
-  if (solvedCurrentRun || activeAnimation) return;
-  if (!currentLevel.distances.includes(8)) return;
-  selectedDist = 8;
-  syncDynamicUI();
-  scheduleRender();
-});
-
-// Direction buttons: aim & preview on hover/tap; click Run Wash to commit
+// Direction buttons
 for (const dir of ['N', 'W', 'E', 'S'] as Direction[]) {
   const btn = $<HTMLButtonElement>(`btn-dir-${dir}`);
   btn.addEventListener('pointerenter', (ev) => {
@@ -1239,7 +1742,115 @@ for (const dir of ['N', 'W', 'E', 'S'] as Direction[]) {
 
 btnRunWash.addEventListener('click', () => performWash());
 
-// Topbar actions
+// Timeline scrubbing & editing listeners
+btnStepBack.addEventListener('click', () => setPlayhead(timeline.playhead - 1));
+btnStepFwd.addEventListener('click', () => setPlayhead(timeline.playhead + 1));
+btnJumpLive.addEventListener('click', () => setPlayhead(timeline.nodes.length));
+timelineSliderEl.addEventListener('input', () => {
+  setPlayhead(Number(timelineSliderEl.value));
+});
+
+btnDeleteNode.addEventListener('click', () => {
+  if (editingNodeIndex === null || activeAnimation || solvedCurrentRun) return;
+  const idx = editingNodeIndex;
+  pushUndoSnapshot();
+  const { next, reSimulatedCount } = deleteTimelineNode(timeline, idx);
+  timeline = next;
+  editingNodeIndex = null;
+  syncDerivedBoard();
+  sound.playUndo();
+  if (reSimulatedCount > 0) {
+    flashStatus(
+      `Removed step #${idx + 1} · re-simulated ${reSimulatedCount} remaining ${
+        reSimulatedCount === 1 ? 'step' : 'steps'
+      }`
+    );
+  }
+  afterProgramChanged();
+  scheduleRender();
+});
+
+btnCloseEdit.addEventListener('click', () => {
+  editingNodeIndex = null;
+  setPlayhead(timeline.nodes.length);
+});
+
+editNodeNoteInputEl.addEventListener('input', () => {
+  if (editingNodeIndex === null) return;
+  timeline = annotateTimelineNode(timeline, editingNodeIndex, editNodeNoteInputEl.value);
+  renderTimelineUI();
+});
+
+// Ghost Pin listeners
+btnGhostPin.addEventListener('click', () => {
+  if (solvedCurrentRun || activeAnimation) return;
+  editingNodeIndex = null;
+  if (ghostPinMode) {
+    ghostPinMode = false;
+    ghostPin = null;
+  } else {
+    ghostPinMode = true;
+  }
+  syncDynamicUI();
+  scheduleRender();
+});
+
+btnSavePinNote.addEventListener('click', () => {
+  if (!ghostPin) return;
+  const desc = describeGhostPinDiscovery(ghostPin, getEffectivePreviewRun());
+  addDiscoveryNote(desc);
+  flashStatus(`Saved note: ${desc}`);
+});
+
+btnCommitPin.addEventListener('click', () => {
+  if (!ghostPin || solvedCurrentRun || activeAnimation) return;
+  const { ink, x, y } = ghostPin;
+  selectedInk = ink;
+  ghostPin = null;
+  ghostPinMode = false;
+  performDot(x, y);
+});
+
+btnClearPin.addEventListener('click', () => {
+  ghostPin = null;
+  ghostPinMode = false;
+  syncDynamicUI();
+  scheduleRender();
+});
+
+// Discovery Notes listeners
+btnNotesToggle.addEventListener('click', () => {
+  notesDrawerOpen = !notesDrawerOpen;
+  renderNotesPanel();
+  syncLabToolPills();
+  if (notesDrawerOpen) {
+    noteInputEl.focus();
+  }
+});
+
+btnQuickRecord.addEventListener('click', () => {
+  if (ghostPin) {
+    addDiscoveryNote(describeGhostPinDiscovery(ghostPin, getEffectivePreviewRun()));
+    return;
+  }
+  const im = INK_META[selectedInk];
+  const sm = SOLVENT_META[selectedSolvent];
+  const dm = DIR_META[selectedDir];
+  const speeds = sm.order
+    .filter((p) => im.pigments.includes(p))
+    .map((p) => `${PIGMENT_META[p].symbol}${pigmentSpeed(selectedSolvent, p)}`)
+    .join(' ');
+  addDiscoveryNote(`${im.name} ${sm.formula}${dm.arrow} = ${speeds}`);
+});
+
+notesFormEl.addEventListener('submit', (ev) => {
+  ev.preventDefault();
+  if (!noteInputEl.value.trim()) return;
+  addDiscoveryNote(noteInputEl.value);
+  noteInputEl.value = '';
+});
+
+// Topbar & Tools Popover actions
 btnUndo.addEventListener('click', undoMove);
 btnReset.addEventListener('click', resetLevel);
 
@@ -1265,7 +1876,7 @@ btnCloseHint.addEventListener('click', () => {
 
 btnPreviewToggle.addEventListener('click', () => {
   if (isPreviewLockedOff(currentLevel)) {
-    cellInspectorEl.textContent = 'Landing preview is locked off during Chapter 9 Mastery.';
+    flashStatus('Landing preview is locked off during Chapter 9 Mastery.');
     return;
   }
   showFullLandingPreview = !showFullLandingPreview;
@@ -1273,11 +1884,28 @@ btnPreviewToggle.addEventListener('click', () => {
   scheduleRender();
 });
 
+btnToolsMenu.addEventListener('click', (ev) => {
+  ev.stopPropagation();
+  const willOpen = toolsPopoverEl.classList.contains('hidden');
+  toolsPopoverEl.classList.toggle('hidden', !willOpen);
+  btnToolsMenu.setAttribute('aria-expanded', String(willOpen));
+});
+
+document.addEventListener('click', (ev) => {
+  if (
+    !toolsPopoverEl.classList.contains('hidden') &&
+    !toolsPopoverEl.contains(ev.target as Node) &&
+    ev.target !== btnToolsMenu
+  ) {
+    closeToolsPopover();
+  }
+});
+
 btnLabelsToggle.addEventListener('click', () => {
   showLetterLabels = !showLetterLabels;
   saveState.showLetterLabels = showLetterLabels;
   writeSave(saveState);
-  btnLabelsToggle.setAttribute('aria-pressed', String(showLetterLabels));
+  syncToolsPopoverState();
   renderTargetPanels();
   scheduleRender();
 });
@@ -1286,9 +1914,7 @@ btnSoundToggle.addEventListener('click', () => {
   sound.enabled = !sound.enabled;
   saveState.soundEnabled = sound.enabled;
   writeSave(saveState);
-  btnSoundToggle.setAttribute('aria-pressed', String(sound.enabled));
-  soundIconEl.textContent = sound.enabled ? '♪' : '✕';
-  soundLabelEl.textContent = sound.enabled ? 'Sound' : 'Muted';
+  syncToolsPopoverState();
 });
 
 btnPrevLevel.addEventListener('click', () => {
@@ -1355,11 +1981,26 @@ guideModal.addEventListener('click', (ev) => {
 window.addEventListener('keydown', (ev) => {
   if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
   const tag = (ev.target as HTMLElement | null)?.tagName;
-  if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+  if (tag === 'INPUT' || tag === 'TEXTAREA') {
+    if (ev.key === 'Escape') {
+      (ev.target as HTMLElement).blur();
+    }
+    return;
+  }
 
   if (ev.key === 'Escape') {
+    closeToolsPopover();
     closeLevelsModal();
     closeGuideModal();
+    if (editingNodeIndex !== null) {
+      editingNodeIndex = null;
+      setPlayhead(timeline.nodes.length);
+    } else if (ghostPinMode || ghostPin) {
+      ghostPinMode = false;
+      ghostPin = null;
+      syncDynamicUI();
+      scheduleRender();
+    }
     return;
   }
   if (!levelsModal.classList.contains('hidden') || !guideModal.classList.contains('hidden')) {
@@ -1379,30 +2020,33 @@ window.addEventListener('keydown', (ev) => {
   } else if (key === 'p') {
     ev.preventDefault();
     if (isPreviewLockedOff(currentLevel)) {
-      cellInspectorEl.textContent = 'Landing preview is locked off during Chapter 9 Mastery.';
+      flashStatus('Landing preview is locked off during Chapter 9 Mastery.');
       return;
     }
     btnPreviewToggle.click();
+  } else if (key === 'n') {
+    ev.preventDefault();
+    btnGhostPin.click();
   } else if (solvedCurrentRun || activeAnimation) {
     return;
   } else if (key === '1' && currentLevel.inks.includes('K')) {
     selectedInk = 'K';
+    if (ghostPin) ghostPin = { ...ghostPin, ink: 'K' };
     syncDynamicUI();
     scheduleRender();
   } else if (key === '2' && currentLevel.inks.includes('G')) {
     selectedInk = 'G';
+    if (ghostPin) ghostPin = { ...ghostPin, ink: 'G' };
     syncDynamicUI();
     scheduleRender();
   } else if (key === '3' && currentLevel.inks.includes('V')) {
     selectedInk = 'V';
+    if (ghostPin) ghostPin = { ...ghostPin, ink: 'V' };
     syncDynamicUI();
     scheduleRender();
   } else if (key === '4' && currentLevel.inks.includes('O')) {
     selectedInk = 'O';
-    syncDynamicUI();
-    scheduleRender();
-  } else if ((key === 'd' || key === '8') && currentLevel.distances.includes(8)) {
-    selectedDist = selectedDist === 4 ? 8 : 4;
+    if (ghostPin) ghostPin = { ...ghostPin, ink: 'O' };
     syncDynamicUI();
     scheduleRender();
   } else if (key === 'w' && currentLevel.solvents.includes('water')) {
@@ -1440,7 +2084,7 @@ window.addEventListener('keydown', (ev) => {
   }
 });
 
-// Resize observer so high-DPI canvases stay razor-sharp across viewport & mobile rotation changes
+// Resize observer
 const resizeObserver = new ResizeObserver(() => {
   renderTargetPanels();
   scheduleRender();

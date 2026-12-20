@@ -7,7 +7,7 @@ import {
   LevelDef,
   PIGMENTS,
   RunAction,
-  rfSteps,
+  pigmentSpeed,
 } from './types';
 import { applyAction, boardsMatch, createEmptyBoard, createTargetBoard, simulateWash } from './simulator';
 
@@ -26,8 +26,8 @@ export interface SolverSolution {
   totalMoves: number;
   usesLateDot: boolean;
   usesUnwashedDot: boolean;
+  usesWater: boolean;
   usesEthanol: boolean;
-  usesLongWash: boolean;
   usesWax: boolean;
   usesEdgeClamp: boolean;
   distinctTimingSlots: number;
@@ -42,9 +42,10 @@ export interface SolveResult {
   sampleSolutions: SolverSolution[];
   /** Mechanic necessity flags across ALL optimal solutions */
   allOptimalUseLateDot: boolean;
+  allOptimalUseWater: boolean;
   allOptimalUseEthanol: boolean;
-  allOptimalUseLongWash: boolean;
   allOptimalUseWax: boolean;
+  allOptimalUseUnwashed: boolean;
   anyOptimalUsesUnwashed: boolean;
   anyOptimalUsesEdgeClamp: boolean;
   /** Number of distinct valid ink multisets that match target pigment totals */
@@ -58,6 +59,8 @@ export interface SolveOptions {
   maxSampleSolutions?: number;
   /** Optional upper bound on total moves to search (defaults to Infinity) */
   maxPar?: number;
+  /** Optional: forbid unwashed final dots (used to verify no wash-ending solution exists near par) */
+  disallowUnwashed?: boolean;
 }
 
 const INK_INDEX: Record<InkId, number> = { K: 0, G: 1, V: 2, O: 3 };
@@ -125,9 +128,7 @@ function buildRunList(level: LevelDef): RunAction[] {
   const runs: RunAction[] = [];
   for (const solvent of level.solvents) {
     for (const dir of level.directions) {
-      for (const dist of level.distances) {
-        runs.push({ type: 'run', solvent, dir, dist });
-      }
+      runs.push({ type: 'run', solvent, dir });
     }
   }
   return runs;
@@ -150,7 +151,7 @@ function precomputeTransitions(
     const perPigment: Uint8Array[] = [];
     for (let pIdx = 0; pIdx < 3; pIdx++) {
       const p = PIGMENTS[pIdx];
-      const steps = rfSteps(run.solvent, p, run.dist);
+      const steps = pigmentSpeed(run.solvent, p);
       const arr = new Uint8Array(numCells);
       for (let y = 0; y < height; y++) {
         for (let x = 0; x < width; x++) {
@@ -183,8 +184,8 @@ function inspectSolution(level: LevelDef, actions: GameAction[]): SolverSolution
   let board = createEmptyBoard(level.width, level.height, level.wax);
   let dots = 0;
   let runs = 0;
+  let usesWater = false;
   let usesEthanol = false;
-  let usesLongWash = false;
   let usesWax = false;
   let usesEdgeClamp = false;
 
@@ -199,8 +200,8 @@ function inspectSolution(level: LevelDef, actions: GameAction[]): SolverSolution
     } else {
       runs++;
       currentSlot++;
+      if (act.solvent === 'water') usesWater = true;
       if (act.solvent === 'ethanol') usesEthanol = true;
-      if (act.dist === 8) usesLongWash = true;
       const res = simulateWash(board, act);
       if (res.hitAnyWax) usesWax = true;
       if (res.hitAnyEdge) usesEdgeClamp = true;
@@ -212,7 +213,7 @@ function inspectSolution(level: LevelDef, actions: GameAction[]): SolverSolution
   let usesUnwashedDot = false;
   for (const s of timingSlotsUsed) {
     if (s > 0 && s < runs) usesLateDot = true;
-    if (runs > 0 && s === runs) usesUnwashedDot = true;
+    if (s === runs) usesUnwashedDot = true;
   }
 
   return {
@@ -222,8 +223,8 @@ function inspectSolution(level: LevelDef, actions: GameAction[]): SolverSolution
     totalMoves: dots + runs,
     usesLateDot,
     usesUnwashedDot,
+    usesWater,
     usesEthanol,
-    usesLongWash,
     usesWax,
     usesEdgeClamp,
     distinctTimingSlots: timingSlotsUsed.size,
@@ -239,6 +240,7 @@ export function solveLevel(level: LevelDef, options: SolveOptions = {}): SolveRe
   const maxRuns = options.maxRuns ?? 4;
   const maxSamples = options.maxSampleSolutions ?? 8;
   const maxParBound = options.maxPar ?? Infinity;
+  const disallowUnwashed = options.disallowUnwashed ?? false;
 
   const { width, height } = level;
   const numCells = width * height;
@@ -292,9 +294,10 @@ export function solveLevel(level: LevelDef, options: SolveOptions = {}): SolveRe
       solutionCount: 0,
       sampleSolutions: [],
       allOptimalUseLateDot: false,
+      allOptimalUseWater: false,
       allOptimalUseEthanol: false,
-      allOptimalUseLongWash: false,
       allOptimalUseWax: false,
+      allOptimalUseUnwashed: false,
       anyOptimalUsesUnwashed: false,
       anyOptimalUsesEdgeClamp: false,
       validMultisetCount: 0,
@@ -322,9 +325,10 @@ export function solveLevel(level: LevelDef, options: SolveOptions = {}): SolveRe
   const sampleSolutions: SolverSolution[] = [];
 
   let allOptimalUseLateDot = true;
+  let allOptimalUseWater = true;
   let allOptimalUseEthanol = true;
-  let allOptimalUseLongWash = true;
   let allOptimalUseWax = true;
+  let allOptimalUseUnwashed = true;
   let anyOptimalUsesUnwashed = false;
   let anyOptimalUsesEdgeClamp = false;
 
@@ -336,9 +340,10 @@ export function solveLevel(level: LevelDef, options: SolveOptions = {}): SolveRe
       dotsAtPar = sol.dots;
       sampleSolutions.length = 0;
       allOptimalUseLateDot = true;
+      allOptimalUseWater = true;
       allOptimalUseEthanol = true;
-      allOptimalUseLongWash = true;
       allOptimalUseWax = true;
+      allOptimalUseUnwashed = true;
       anyOptimalUsesUnwashed = false;
       anyOptimalUsesEdgeClamp = false;
     } else if (sol.totalMoves > bestPar) {
@@ -351,9 +356,10 @@ export function solveLevel(level: LevelDef, options: SolveOptions = {}): SolveRe
       dotsAtPar = sol.dots;
     }
     if (!sol.usesLateDot) allOptimalUseLateDot = false;
+    if (!sol.usesWater) allOptimalUseWater = false;
     if (!sol.usesEthanol) allOptimalUseEthanol = false;
-    if (!sol.usesLongWash) allOptimalUseLongWash = false;
     if (!sol.usesWax) allOptimalUseWax = false;
+    if (!sol.usesUnwashedDot) allOptimalUseUnwashed = false;
     if (sol.usesUnwashedDot) anyOptimalUsesUnwashed = true;
     if (sol.usesEdgeClamp) anyOptimalUsesEdgeClamp = true;
 
@@ -401,8 +407,9 @@ export function solveLevel(level: LevelDef, options: SolveOptions = {}): SolveRe
   }
 
   let searchedUpToRuns = 0;
+  const startK = disallowUnwashed ? 1 : 0;
 
-  for (let k = 0; k <= maxRuns; k++) {
+  for (let k = startK; k <= maxRuns; k++) {
     if (minDotsPossible + k > bestPar) break;
     searchedUpToRuns = k;
 
@@ -421,7 +428,9 @@ export function solveLevel(level: LevelDef, options: SolveOptions = {}): SolveRe
     const viableStack: Array<{ byInk: ViableDot[][]; mask: bigint; hasAny: boolean }> = new Array(
       k + 1
     );
-    viableStack[k] = computeViableAtSlot(destStack[k], k);
+    viableStack[k] = disallowUnwashed
+      ? { byInk: [[], [], [], []], mask: 0n, hasAny: false }
+      : computeViableAtSlot(destStack[k], k);
 
     const coverStack: bigint[] = new Array(k + 1).fill(0n);
     coverStack[k] = viableStack[k].mask;
@@ -449,17 +458,13 @@ export function solveLevel(level: LevelDef, options: SolveOptions = {}): SolveRe
         if (ms.total + k > bestPar) break;
 
         // Quick feasibility: every required ink must have at least 1 viable placement
-        const inkList: number[] = [];
         let feasible = true;
         for (let ii = 0; ii < 4; ii++) {
           const inkId = ALL_INKS[ii];
           const count = ms[inkId];
-          if (count > 0) {
-            if (pooledByInk[ii].length === 0) {
-              feasible = false;
-              break;
-            }
-            for (let c = 0; c < count; c++) inkList.push(ii);
+          if (count > 0 && pooledByInk[ii].length === 0) {
+            feasible = false;
+            break;
           }
         }
         if (!feasible) continue;
@@ -483,7 +488,6 @@ export function solveLevel(level: LevelDef, options: SolveOptions = {}): SolveRe
         const backtrack = (depth: number, prevChoiceIdx: number, hasSlotZero: boolean) => {
           if (depth === totalDots) {
             if (k > 0 && !hasSlotZero) return;
-            // All needs must be exactly 0 (guaranteed by conservation + never exceeding rem)
             // Build canonical action list: slot 0 dots, run 0, slot 1 dots, ..., run k-1, slot k dots
             const actions: GameAction[] = [];
             for (let t = 0; t <= k; t++) {
@@ -585,9 +589,10 @@ export function solveLevel(level: LevelDef, options: SolveOptions = {}): SolveRe
     solutionCount,
     sampleSolutions,
     allOptimalUseLateDot: solutionCount > 0 ? allOptimalUseLateDot : false,
+    allOptimalUseWater: solutionCount > 0 ? allOptimalUseWater : false,
     allOptimalUseEthanol: solutionCount > 0 ? allOptimalUseEthanol : false,
-    allOptimalUseLongWash: solutionCount > 0 ? allOptimalUseLongWash : false,
     allOptimalUseWax: solutionCount > 0 ? allOptimalUseWax : false,
+    allOptimalUseUnwashed: solutionCount > 0 ? allOptimalUseUnwashed : false,
     anyOptimalUsesUnwashed: solutionCount > 0 ? anyOptimalUsesUnwashed : false,
     anyOptimalUsesEdgeClamp: solutionCount > 0 ? anyOptimalUsesEdgeClamp : false,
     validMultisetCount: validMultisets.length,
@@ -623,7 +628,10 @@ export function verifyCanonicalSolution(level: LevelDef): {
 }
 
 /**
- * Compute a calibrated difficulty estimate (1.0 - 10.0) for pacing analysis.
+ * Uncalibrated structural difficulty heuristic (1.0 - 10.0) for relative pacing checks.
+ * NOTE: Weights are hand-tuned structural priors (move depth, run count, mechanic stack),
+ * NOT empirically calibrated against player solve-time/hint telemetry. Treat as a pacing
+ * heuristic rather than a measured difficulty score.
  */
 export function estimateDifficulty(level: LevelDef, solve: SolveResult): number {
   if (!solve.solvable || solve.par === null || solve.minRunsAtPar === null) return 0;
@@ -651,9 +659,8 @@ export function estimateDifficulty(level: LevelDef, solve: SolveResult): number 
   // Pigment collisions
   if (hasReinforced) score += 0.55;
   if (hasMixed) score += 0.4;
-  // Long wash + multi-axis choice space
+  // Multi-ink + multi-axis choice space
   if (level.inks.length > 1) score += 0.25;
-  if (level.distances.length > 1 && solve.allOptimalUseLongWash) score += 0.25;
   if (level.directions.length > 1 && solve.minRunsAtPar >= 2) score += 0.35;
   // Preview hidden adds cognitive load
   if (!level.previewByDefault) score += 0.45;
@@ -670,5 +677,5 @@ export function formatActionShort(act: GameAction): string {
     return `${INK_META[act.ink].shortName}(${col}${act.y + 1})`;
   }
   const s = act.solvent === 'water' ? 'W' : 'E';
-  return `${s}${DIR_META[act.dir].arrow}${act.dist}`;
+  return `${s}${DIR_META[act.dir].arrow}`;
 }

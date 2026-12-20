@@ -2,13 +2,11 @@ export type Pigment = 'B' | 'P' | 'Y';
 export type InkId = 'K' | 'G' | 'V' | 'O';
 export type SolventId = 'water' | 'ethanol';
 export type Direction = 'E' | 'W' | 'S' | 'N';
-export type WashDistance = 4 | 8;
 
 export const PIGMENTS: readonly Pigment[] = ['B', 'P', 'Y'] as const;
 export const ALL_INKS: readonly InkId[] = ['K', 'G', 'V', 'O'] as const;
 export const ALL_SOLVENTS: readonly SolventId[] = ['water', 'ethanol'] as const;
 export const ALL_DIRECTIONS: readonly Direction[] = ['E', 'W', 'S', 'N'] as const;
-export const ALL_DISTANCES: readonly WashDistance[] = [4, 8] as const;
 
 export interface PigmentMeta {
   id: Pigment;
@@ -104,11 +102,11 @@ export const INK_META: Record<InkId, InkMeta> = {
 };
 
 /**
- * Rf values expressed in quarters (exact integers 1, 2, 3 -> 1/4, 2/4, 3/4).
- * Water order:   B (1/4) < P (1/2) < Y (3/4)
- * Ethanol order: Y (1/4) < B (1/2) < P (3/4)
+ * Exact integer pigment travel speeds (cells per wash).
+ * Water:   Blue ● 1 · Pink ◆ 2 · Yellow ▲ 3
+ * Ethanol: Yellow ▲ 1 · Blue ● 2 · Pink ◆ 3
  */
-export const RF_QUARTERS: Record<SolventId, Record<Pigment, number>> = {
+export const PIGMENT_SPEED: Record<SolventId, Record<Pigment, number>> = {
   water: { B: 1, P: 2, Y: 3 },
   ethanol: { Y: 1, B: 2, P: 3 },
 };
@@ -186,7 +184,6 @@ export type RunAction = {
   type: 'run';
   solvent: SolventId;
   dir: Direction;
-  dist: WashDistance;
 };
 
 export type GameAction = DotAction | RunAction;
@@ -234,12 +231,13 @@ export interface LevelDef {
   inks: InkId[];
   solvents: SolventId[];
   directions: Direction[];
-  distances: WashDistance[];
   previewByDefault: boolean;
   target: TargetCellSpec[];
   canonicalSolution: GameAction[];
   /** Optional chapter/level teaching whisper shown delicately below the title */
   teachingNote?: string;
+  /** Marks the standalone post-Timing interlude sheet (does not gate next chapter) */
+  isInterlude?: boolean;
 }
 
 export function formatCoord(x: number, y: number): string {
@@ -247,6 +245,6 @@ export function formatCoord(x: number, y: number): string {
   return `${col}${y + 1}`;
 }
 
-export function rfSteps(solvent: SolventId, pigment: Pigment, dist: WashDistance): number {
-  return (RF_QUARTERS[solvent][pigment] * dist) / 4;
+export function pigmentSpeed(solvent: SolventId, pigment: Pigment): number {
+  return PIGMENT_SPEED[solvent][pigment];
 }

@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'bun:test';
 import { CAMPAIGN_LEVELS } from '../levels/campaign';
-import { verifyCanonicalSolution } from '../engine/solver';
+import { solveLevel, verifyCanonicalSolution } from '../engine/solver';
 import { buildProgressiveHints, getHintBreakdown } from './hints';
 import {
   GUIDE_MECHANISMS,
   buildUnlockedShortcutsHtml,
   getHighestUnlockedChapter,
   isChapterUnlocked,
+  isLevelUnlocked,
   isPreviewLockedOff,
   requiredClearsForChapter,
 } from './progression';
@@ -22,9 +23,9 @@ function emptySave(): SaveState {
   };
 }
 
-describe('Progressive hints & solver arithmetic consistency', () => {
-  it('generates exact par, drop, and run counts matching canonical optimal solutions across all 36 levels', () => {
-    expect(CAMPAIGN_LEVELS.length).toBe(36);
+describe('Progressive hints & solver arithmetic consistency (37 single-wash levels)', () => {
+  it('generates exact par, drop, and run counts matching canonical optimal solutions across all 37 levels', () => {
+    expect(CAMPAIGN_LEVELS.length).toBe(37);
     for (const lvl of CAMPAIGN_LEVELS) {
       const canon = verifyCanonicalSolution(lvl);
       expect(canon.valid).toBe(true);
@@ -47,7 +48,41 @@ describe('Progressive hints & solver arithmetic consistency', () => {
       expect(Number(h2![1])).toBe(canon.runs);
 
       expect(hints[2].text.split(' · ').length).toBe(canon.moves);
+
+      // Ensure no legacy fractions or wash-length wording ever appear in hints
+      for (const h of hints) {
+        expect(h.text).not.toContain('cells');
+        expect(h.text).not.toMatch(/1\/4|1\/2|3\/4/);
+      }
     }
+  });
+
+  it('verifies the single post-Timing final-drop Interlude (6★ Leave It) and its non-spoiler hints', () => {
+    const interludes = CAMPAIGN_LEVELS.filter((l) => l.isInterlude);
+    expect(interludes.length).toBe(1);
+    const gimmick = interludes[0];
+    expect(gimmick.id).toBe('6★');
+    expect(gimmick.title).toBe('Leave It');
+
+    // Subtitle must not explain the trick
+    expect(gimmick.subtitle.toLowerCase()).not.toContain('wash');
+    expect(gimmick.subtitle.toLowerCase()).not.toContain('run');
+    expect(gimmick.subtitle.toLowerCase()).not.toContain('leave');
+
+    // Hint 1 must not spoil it; Hint 2 nudges "Not every sheet ends with a wash."
+    const hints = buildProgressiveHints(gimmick);
+    expect(hints[0].text.toLowerCase()).not.toContain('not every');
+    expect(hints[0].text.toLowerCase()).not.toContain('unwashed');
+    expect(hints[1].text).toContain('Not every sheet ends with a wash.');
+    expect(hints[2].text.split(' · ').length).toBe(4);
+
+    // Exhaustive solver check: forced unwashed at par 4, and 0 wash-ending solutions at par 4 or 5
+    const solved = solveLevel(gimmick, { maxRuns: 4, maxPar: 4 });
+    expect(solved.par).toBe(4);
+    expect(solved.allOptimalUseUnwashed).toBe(true);
+
+    const washOnly = solveLevel(gimmick, { maxRuns: 4, maxPar: 5, disallowUnwashed: true });
+    expect(washOnly.solvable).toBe(false);
   });
 
   it('specifically reports 3 drops and 4 solvent runs (par 7) on finale 9-4', () => {
@@ -59,37 +94,55 @@ describe('Progressive hints & solver arithmetic consistency', () => {
   });
 });
 
-describe('Campaign chapter gating, Field Guide spoilers, and Chapter 9 mastery preview lock', () => {
-  it('locks chapters 2-9 on a fresh save and unlocks sequentially after substantial completion', () => {
+describe('Campaign chapter gating, Field Guide integer-speed copy, and Chapter 9 mastery preview lock', () => {
+  it('locks chapters 2-9 and Interlude on a fresh save and unlocks sequentially', () => {
     const save = emptySave();
+    const interlude = CAMPAIGN_LEVELS.find((l) => l.isInterlude)!;
+
     expect(getHighestUnlockedChapter(save)).toBe(1);
     expect(isChapterUnlocked(save, 1)).toBe(true);
     expect(isChapterUnlocked(save, 2)).toBe(false);
     expect(isChapterUnlocked(save, 9)).toBe(false);
+    expect(isLevelUnlocked(save, interlude)).toBe(false);
 
-    // Solving 1 level in Ch.1 (needs 2/3) is not enough
     expect(requiredClearsForChapter(1)).toBe(2);
     save.levels['1-1'] = { completed: true, bestMoves: 2 };
     expect(isChapterUnlocked(save, 2)).toBe(false);
 
-    // Solving 2 levels in Ch.1 unlocks Ch.2, while Ch.3 stays locked
     save.levels['1-2'] = { completed: true, bestMoves: 3 };
     expect(isChapterUnlocked(save, 2)).toBe(true);
     expect(isChapterUnlocked(save, 3)).toBe(false);
     expect(getHighestUnlockedChapter(save)).toBe(2);
 
-    // Explicit Free Play unlocks all 9 chapters
     save.freePlayUnlocked = true;
     expect(getHighestUnlockedChapter(save)).toBe(9);
     expect(isChapterUnlocked(save, 9)).toBe(true);
+    expect(isLevelUnlocked(save, interlude)).toBe(true);
   });
 
-  it('keeps Chapter 1 Field Guide entry and shortcuts completely free of late-mechanic spoilers', () => {
+  it('keeps Field Guide completely free of fractions, wash lengths, and Ch.1 spoilers', () => {
     const ch1Guide = GUIDE_MECHANISMS.filter((m) => m.unlockChapter <= 1);
     expect(ch1Guide.length).toBe(1);
     const ch1Text = (ch1Guide[0].title + ' ' + ch1Guide[0].bodyHtml).toLowerCase();
-    for (const spoiler of ['ethanol', 'etoh', 'wax', 'deep dye', 'late', 'timing', '8-cell', 'green', 'purple', 'orange']) {
+    for (const spoiler of [
+      'ethanol',
+      'etoh',
+      'wax',
+      'deep dye',
+      'late',
+      'timing',
+      '8-cell',
+      'green',
+      'purple',
+      'orange',
+    ]) {
       expect(ch1Text).not.toContain(spoiler);
+    }
+
+    // Zero fractions or wash-length wording across ALL Field Guide entries
+    for (const entry of GUIDE_MECHANISMS) {
+      const full = (entry.title + ' ' + entry.bodyHtml).toLowerCase();
+      expect(full).not.toMatch(/1\/4|1\/2|3\/4|quarter-fraction|8-cell|short · 4|long · 8/);
     }
 
     const ch1Shortcuts = buildUnlockedShortcutsHtml(1).toLowerCase();

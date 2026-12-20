@@ -32,6 +32,12 @@ export interface DotRipple {
   durationMs: number;
 }
 
+export interface GhostPin {
+  ink: InkId;
+  x: number;
+  y: number;
+}
+
 export interface RenderOptions {
   board: BoardState;
   targetBoard: BoardState;
@@ -46,6 +52,16 @@ export interface RenderOptions {
   now: number;
   solvedPulseAt: number | null;
   isSolved: boolean;
+  /** Translucent non-committing ghost planning pin ("what if I drop here?") */
+  ghostPin?: GhostPin | null;
+  /** Predicted single-drop wash separation for the ghost pin (null when Mastery-locked) */
+  ghostWashResult?: WashResult | null;
+  /** True when user is in Ghost Pin placement mode */
+  ghostPinMode?: boolean;
+  /** Highlighted cell of a timeline dot node currently being edited */
+  editingDotCell?: { x: number; y: number; ink: InkId } | null;
+  /** True when timeline playhead is rewound earlier than the end of the program */
+  isRewound?: boolean;
 }
 
 export interface BoardGeometry {
@@ -1058,17 +1074,22 @@ export function renderPaperCanvas(
     }
   }
 
-  // 3. Coordinate axis labels (A-I across top, 1-9 down left)
-  const labelSize = Math.max(9, Math.min(11, Math.floor(cellSize * 0.24)));
-  ctx.fillStyle = 'rgba(104, 92, 74, 0.72)';
-  ctx.font = `500 ${labelSize}px "JetBrains Mono", monospace`;
+  // 3. Quiet coordinate axis labels (sharpen gently on hovered/pinned/edited column & row)
+  const focusCell = opts.hoverCell ?? opts.editingDotCell ?? opts.ghostPin ?? null;
+  const labelSize = Math.max(9, Math.min(11, Math.floor(cellSize * 0.23)));
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   for (let x = 0; x < cols; x++) {
+    const active = focusCell !== null && focusCell.x === x;
+    ctx.fillStyle = active ? 'rgba(54, 46, 36, 0.92)' : 'rgba(104, 92, 74, 0.44)';
+    ctx.font = `${active ? 700 : 500} ${labelSize}px "JetBrains Mono", monospace`;
     const colLabel = String.fromCharCode(65 + x);
     ctx.fillText(colLabel, gridX + (x + 0.5) * cellSize, gridY - Math.max(10, geom.marginTop * 0.45));
   }
   for (let y = 0; y < rows; y++) {
+    const active = focusCell !== null && focusCell.y === y;
+    ctx.fillStyle = active ? 'rgba(54, 46, 36, 0.92)' : 'rgba(104, 92, 74, 0.44)';
+    ctx.font = `${active ? 700 : 500} ${labelSize}px "JetBrains Mono", monospace`;
     ctx.fillText(
       String(y + 1),
       gridX - Math.max(10, geom.marginLeft * 0.45),
@@ -1126,6 +1147,38 @@ export function renderPaperCanvas(
     }
   }
 
+  // 7b. Translucent Ghost-Drop Planning Pin (never commits a move, never affects solve!)
+  if (!opts.animation && !opts.isSolved && opts.ghostPin) {
+    drawGhostPinOverlay(
+      ctx,
+      geom,
+      opts.ghostPin,
+      opts.previewRun,
+      opts.ghostWashResult ?? null,
+      opts.showLetterLabels
+    );
+  }
+
+  // 7c. Timeline dot edit highlight (amber focus frame around the dot being edited)
+  if (!opts.animation && !opts.isSolved && opts.editingDotCell) {
+    const { x, y } = opts.editingDotCell;
+    ctx.save();
+    ctx.strokeStyle = '#C47B17';
+    ctx.lineWidth = 2.4;
+    ctx.setLineDash([5, 3]);
+    roundRectPath(
+      ctx,
+      gridX + x * cellSize + 2,
+      gridY + y * cellSize + 2,
+      cellSize - 4,
+      cellSize - 4,
+      6
+    );
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+
   // 8. Dot placement ripples
   for (const rip of opts.ripples) {
     const t = (opts.now - rip.startTime) / rip.durationMs;
@@ -1163,22 +1216,37 @@ export function renderPaperCanvas(
       ctx.stroke();
     } else {
       const inkMeta = INK_META[opts.selectedInk];
-      ctx.fillStyle = inkMeta.swatchColor;
-      ctx.globalAlpha = 0.22;
+      const isPin = Boolean(opts.ghostPinMode);
+      const isEdit = Boolean(opts.editingDotCell);
+      ctx.fillStyle = isPin ? '#7A6340' : inkMeta.swatchColor;
+      ctx.globalAlpha = isPin ? 0.16 : 0.22;
       ctx.beginPath();
       ctx.arc(cx, cy, cellSize * 0.27, 0, Math.PI * 2);
       ctx.fill();
 
       ctx.globalAlpha = 0.78;
-      ctx.strokeStyle = inkMeta.swatchColor;
+      ctx.strokeStyle = isEdit ? '#C47B17' : isPin ? '#7A6340' : inkMeta.swatchColor;
       ctx.lineWidth = 1.6;
+      if (isPin || isEdit) ctx.setLineDash([4, 3]);
       ctx.strokeRect(
         gridX + x * cellSize + 1.5,
         gridY + y * cellSize + 1.5,
         cellSize - 3,
         cellSize - 3
       );
+      ctx.setLineDash([]);
     }
+    ctx.restore();
+  }
+
+  // 9b. Subtle top paper tint border when rewound in timeline
+  if (opts.isRewound && !opts.isSolved) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(196, 123, 23, 0.52)';
+    ctx.lineWidth = 2.5;
+    ctx.setLineDash([6, 4]);
+    ctx.strokeRect(gridX + 1.5, gridY + 1.5, gridW - 3, gridH - 3);
+    ctx.setLineDash([]);
     ctx.restore();
   }
 
@@ -1198,6 +1266,98 @@ export function renderPaperCanvas(
 
   ctx.restore();
   return geom;
+}
+
+/**
+ * Draw translucent ghost-drop planning pin ("what if I drop Ink here?") and
+ * faint predicted separation trajectories/spots for that single drop.
+ */
+function drawGhostPinOverlay(
+  ctx: CanvasRenderingContext2D,
+  geom: BoardGeometry,
+  pin: GhostPin,
+  previewRun: RunAction | null,
+  ghostWashResult: WashResult | null,
+  showLetterLabels: boolean
+) {
+  const { gridX, gridY, cellSize } = geom;
+  const px = gridX + (pin.x + 0.5) * cellSize;
+  const py = gridY + (pin.y + 0.5) * cellSize;
+  const inkMeta = INK_META[pin.ink];
+
+  ctx.save();
+
+  // 1. Faint predicted separation from this single ghost drop (Chapters 1–8)
+  if (ghostWashResult && previewRun) {
+    for (const m of ghostWashResult.motions) {
+      const meta = PIGMENT_META[m.pigment];
+      const x0 = gridX + (m.fromX + 0.5) * cellSize;
+      const y0 = gridY + (m.fromY + 0.5) * cellSize;
+      const x1 = gridX + (m.toX + 0.5) * cellSize;
+      const y1 = gridY + (m.toY + 0.5) * cellSize;
+
+      const perp = m.pigment === 'B' ? -2.5 : m.pigment === 'Y' ? 2.5 : 0;
+      const ox = previewRun.dir === 'S' || previewRun.dir === 'N' ? perp : 0;
+      const oy = previewRun.dir === 'E' || previewRun.dir === 'W' ? perp : 0;
+
+      if (m.actualSteps > 0) {
+        ctx.beginPath();
+        ctx.moveTo(x0 + ox, y0 + oy);
+        ctx.lineTo(x1 + ox, y1 + oy);
+        ctx.setLineDash([2, 3.5]);
+        ctx.strokeStyle = meta.color;
+        ctx.globalAlpha = 0.44;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
+
+      // Faint predicted landing ring for this ghost pigment
+      ctx.setLineDash([2.5, 2]);
+      ctx.beginPath();
+      ctx.arc(x1, y1, cellSize * 0.25, 0, Math.PI * 2);
+      ctx.fillStyle = meta.lightFill;
+      ctx.globalAlpha = 0.65;
+      ctx.fill();
+      ctx.strokeStyle = meta.color;
+      ctx.globalAlpha = 0.72;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      if (showLetterLabels && cellSize >= 20) {
+        ctx.globalAlpha = 0.85;
+        ctx.font = `700 ${Math.max(10, Math.round(cellSize * 0.28))}px "JetBrains Mono", monospace`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = meta.deepColor;
+        ctx.fillText(m.pigment, x1, y1 + 0.5);
+      } else {
+        ctx.globalAlpha = 0.78;
+        ctx.fillStyle = meta.color;
+        drawShape(ctx, meta.shape, x1, y1, cellSize * 0.085, 'fill');
+      }
+    }
+  }
+
+  // 2. Translucent ghost drop marker at origin cell (unmistakably un-committed)
+  ctx.setLineDash([3.5, 2.5]);
+  ctx.beginPath();
+  ctx.arc(px, py, cellSize * 0.34, 0, Math.PI * 2);
+  ctx.fillStyle = inkMeta.swatchColor;
+  ctx.globalAlpha = 0.22;
+  ctx.fill();
+  ctx.strokeStyle = inkMeta.swatchColor;
+  ctx.globalAlpha = 0.82;
+  ctx.lineWidth = 1.8;
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Small "PIN" corner tag so it can never be mistaken for real ink
+  if (cellSize >= 24) {
+    drawMultiplierBadge(ctx, px - cellSize * 0.29, py - cellSize * 0.29, '?', '#5C4D34', true);
+  }
+
+  ctx.restore();
 }
 
 /**

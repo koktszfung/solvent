@@ -319,6 +319,73 @@ button:focus-visible {
   letter-spacing: 0.04em;
 }
 
+/* On-demand Tools Popover (keeps secondary controls out of peripheral vision) */
+.tools-menu-wrap {
+  position: relative;
+}
+
+.tools-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 215px;
+  padding: 6px;
+  background: var(--paper-bg);
+  border: 1px solid rgba(96, 84, 66, 0.24);
+  border-radius: var(--radius-md);
+  box-shadow: 0 12px 28px rgba(32, 26, 18, 0.16);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  z-index: 60;
+}
+
+.menu-item-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 8px 10px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  font-size: 0.82rem;
+  font-weight: 500;
+  color: var(--ink-primary);
+  text-align: left;
+  transition: background 120ms ease;
+}
+
+.menu-item-btn:hover {
+  background: rgba(96, 84, 66, 0.09);
+}
+
+.menu-badge {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(96, 84, 66, 0.11);
+  color: var(--ink-muted);
+}
+
+.menu-badge.is-on {
+  background: rgba(39, 116, 166, 0.14);
+  color: #164b70;
+}
+
+.menu-divider {
+  height: 1px;
+  background: var(--panel-border);
+  margin: 4px 2px;
+}
+
+.menu-arrow {
+  color: var(--ink-muted);
+}
+
 /* =========================================================================
    MAIN WORKBENCH (2-COLUMN DESKTOP, CLEAN STACK MOBILE)
    ========================================================================= */
@@ -655,6 +722,14 @@ button:focus-visible {
     0 2px 6px rgba(45, 36, 24, 0.05);
 }
 
+.paper-sheet.is-pin-mode {
+  border-color: rgba(166, 109, 28, 0.56);
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.85) inset,
+    0 10px 28px rgba(166, 109, 28, 0.12),
+    0 2px 6px rgba(45, 36, 24, 0.06);
+}
+
 #paper-canvas {
   display: block;
   width: 100%;
@@ -667,7 +742,10 @@ button:focus-visible {
   cursor: default;
 }
 
-.paper-footer-strip {
+/* =========================================================================
+   PROGRAM TIMELINE, GHOST PIN & DISCOVERY LAB NOTES
+   ========================================================================= */
+.paper-lab-strip {
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -676,32 +754,82 @@ button:focus-visible {
   margin: 0 auto;
 }
 
-.cell-inspector {
-  font-family: var(--font-mono);
-  font-size: 0.76rem;
-  color: var(--ink-secondary);
-  padding: 6px 10px;
-  background: var(--panel-bg);
-  border: 1px solid var(--panel-border);
-  border-radius: var(--radius-sm);
-  min-height: 30px;
+.timeline-toolbar {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
+  min-height: 34px;
 }
 
-.history-ribbon {
+.timeline-main {
+  flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
-  gap: 5px;
-  flex-wrap: wrap;
-  min-height: 24px;
 }
 
-.history-chip {
+.timeline-empty-msg {
+  font-size: 0.76rem;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.timeline-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+}
+
+.tl-step-btn {
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
+  border-radius: 6px;
+  border: 1px solid var(--panel-border);
+  background: var(--panel-bg);
+  color: var(--ink-secondary);
+  font-size: 0.68rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 120ms ease;
+}
+
+.tl-step-btn:hover:not(:disabled) {
+  background: var(--paper-bg);
+  color: var(--ink-primary);
+}
+
+.tl-step-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.timeline-nodes {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 2px 1px;
+  flex: 1;
+  min-width: 0;
+}
+
+.timeline-nodes::-webkit-scrollbar {
+  display: none;
+}
+
+.tl-node {
   font-family: var(--font-mono);
-  font-size: 0.71rem;
-  padding: 3px 7px;
+  font-size: 0.69rem;
+  font-weight: 600;
+  padding: 4px 7px;
   border-radius: 6px;
   border: 1px solid var(--panel-border);
   background: var(--paper-bg);
@@ -709,25 +837,335 @@ button:focus-visible {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: border-color 120ms ease, background 120ms ease, opacity 120ms ease;
 }
 
-.history-chip.chip-run-water {
+.tl-node.tl-origin {
+  padding: 4px 6px;
+  color: var(--ink-muted);
+}
+
+.tl-node.tl-run-water {
   background: var(--water-soft);
   border-color: rgba(39, 116, 166, 0.28);
   color: #164b70;
 }
 
-.history-chip.chip-run-ethanol {
+.tl-node.tl-run-ethanol {
   background: var(--ethanol-soft);
   border-color: rgba(166, 109, 28, 0.32);
   color: #784b0d;
 }
 
-.history-dot-swatch {
+.tl-node.is-future {
+  opacity: 0.48;
+  border-style: dashed;
+}
+
+.tl-node.is-head {
+  box-shadow: 0 0 0 1.5px var(--ink-primary);
+  border-color: var(--ink-primary);
+  color: var(--ink-primary);
+}
+
+.tl-node.is-editing {
+  box-shadow: 0 0 0 2px #c47b17;
+  border-color: #c47b17;
+  background: #fdf4e3;
+  color: #6b4308;
+}
+
+.tl-swatch {
   width: 7px;
   height: 7px;
   border-radius: 50%;
   display: inline-block;
+  flex-shrink: 0;
+}
+
+.tl-note-pip {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #c47b17;
+  display: inline-block;
+}
+
+.lab-tool-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.lab-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--panel-border);
+  background: var(--panel-bg);
+  color: var(--ink-secondary);
+  font-size: 0.74rem;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background 130ms ease, border-color 130ms ease, color 130ms ease;
+}
+
+.lab-pill-btn:hover:not(:disabled) {
+  background: var(--paper-bg);
+  border-color: rgba(96, 84, 66, 0.34);
+  color: var(--ink-primary);
+}
+
+.lab-pill-btn.active {
+  background: #f8efd9;
+  border-color: rgba(166, 109, 28, 0.5);
+  color: #784b0d;
+}
+
+.lab-pill-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+/* Scrubber slider row (sits cleanly inline inside timeline-main next to Pin/Notes) */
+.timeline-scrubber-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  padding: 2px 6px;
+  background: rgba(245, 240, 229, 0.78);
+  border: 1px solid var(--panel-border);
+  border-radius: 999px;
+  height: 28px;
+}
+
+.scrubber-status {
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  font-weight: 600;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+.scrubber-status.is-rewound {
+  color: #9e6312;
+}
+
+.timeline-slider {
+  flex: 1;
+  min-width: 44px;
+  height: 4px;
+  accent-color: var(--ink-primary);
+  cursor: pointer;
+}
+
+/* Contextual Ghost-Pin & Node-Editor Strips */
+.context-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(166, 109, 28, 0.34);
+  background: #faf3e4;
+  font-size: 0.74rem;
+}
+
+.ghost-strip {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.context-copy {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: #6b4308;
+  white-space: nowrap;
+}
+
+.context-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.edit-strip-top {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: nowrap;
+}
+
+.edit-node-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-wrap: nowrap;
+  margin-right: auto;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.edit-choice-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 5px;
+  border-radius: 5px;
+  border: 1px solid rgba(166, 109, 28, 0.3);
+  background: var(--paper-bg);
+  font-family: var(--font-mono);
+  font-size: 0.67rem;
+  font-weight: 600;
+  color: var(--ink-primary);
+  white-space: nowrap;
+}
+
+.edit-choice-btn.active {
+  background: var(--ink-primary);
+  border-color: var(--ink-primary);
+  color: #faf7f0;
+}
+
+.edit-note-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+
+.edit-hint-inline {
+  font-size: 0.69rem;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.mini-text-btn {
+  padding: 3px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--panel-border);
+  background: var(--paper-bg);
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.mini-text-btn:hover {
+  background: #ffffff;
+  color: var(--ink-primary);
+}
+
+.mini-danger-btn {
+  padding: 3px 7px;
+  border-radius: 6px;
+  border: 1px solid rgba(176, 48, 48, 0.28);
+  background: rgba(176, 48, 48, 0.08);
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: #8f2222;
+}
+
+.mini-danger-btn:hover {
+  background: rgba(176, 48, 48, 0.14);
+}
+
+/* Discovery Notes Chips & Drawer */
+.notes-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 9px;
+  background: var(--panel-bg);
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius-sm);
+}
+
+.notes-chips-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.notes-chips-row:empty {
+  display: none;
+}
+
+.discovery-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 7px;
+  border-radius: 999px;
+  background: var(--paper-bg);
+  border: 1px solid rgba(96, 84, 66, 0.2);
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  color: var(--ink-primary);
+}
+
+.chip-remove-btn {
+  border: none;
+  background: transparent;
+  padding: 0 2px;
+  font-size: 0.9rem;
+  line-height: 1;
+  color: var(--ink-muted);
+}
+
+.chip-remove-btn:hover {
+  color: var(--ink-primary);
+}
+
+.notes-input-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.compact-note-input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(96, 84, 66, 0.24);
+  background: var(--paper-bg);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--ink-primary);
+}
+
+.compact-note-input:focus {
+  outline: none;
+  border-color: var(--water-accent);
+}
+
+.cell-inspector {
+  font-family: var(--font-mono);
+  font-size: 0.73rem;
+  color: var(--ink-secondary);
+  padding: 5px 9px;
+  background: rgba(245, 240, 229, 0.85);
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius-sm);
+  min-height: 26px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 /* =========================================================================
@@ -1023,12 +1461,43 @@ button:focus-visible {
 }
 
 /* =========================================================================
-   SOLVENT WASH CONSOLE
+   SINGLE-WASH SOLVENT CONSOLE (INTEGER SPEEDS ONLY)
    ========================================================================= */
-.wash-modifiers-row {
+.water-speed-strip {
   display: flex;
-  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
   gap: 8px;
+  padding: 6px 10px;
+  background: var(--paper-bg);
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius-sm);
+  font-size: 0.78rem;
+}
+
+.speed-strip-label {
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.speed-pips-inline,
+.seg-speeds {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+
+.sp-b {
+  color: var(--pigment-b-deep);
+}
+.sp-p {
+  color: var(--pigment-p-deep);
+}
+.sp-y {
+  color: var(--pigment-y-deep);
 }
 
 .control-block {
@@ -1040,7 +1509,7 @@ button:focus-visible {
 .segmented-control {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
+  gap: 5px;
   background: rgba(96, 84, 66, 0.08);
   padding: 4px;
   border-radius: var(--radius-sm);
@@ -1048,21 +1517,24 @@ button:focus-visible {
 
 .seg-btn {
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  padding: 7px 8px;
+  gap: 3px;
+  padding: 6px 8px;
   border: 1px solid transparent;
   border-radius: 6px;
   background: transparent;
-  font-size: 0.82rem;
+  font-size: 0.8rem;
   font-weight: 600;
   color: var(--ink-secondary);
   transition: background 150ms ease, color 150ms ease, box-shadow 150ms ease;
 }
 
-.seg-compact {
-  display: none;
+.seg-top {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
 }
 
 .seg-btn:hover:not(:disabled) {
@@ -1072,20 +1544,13 @@ button:focus-visible {
 .seg-btn.active {
   background: var(--paper-bg);
   color: var(--ink-primary);
-  border-color: rgba(96, 84, 66, 0.2);
+  border-color: rgba(96, 84, 66, 0.22);
   box-shadow: 0 1px 4px rgba(45, 36, 24, 0.08);
 }
 
-.seg-sub {
-  font-family: var(--font-mono);
-  font-size: 0.68rem;
-  font-weight: 500;
-  color: var(--ink-muted);
-}
-
 .seg-dot {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
 }
 
@@ -1095,56 +1560,6 @@ button:focus-visible {
 
 .seg-dot-ethanol {
   background: var(--ethanol-accent);
-}
-
-/* Live Rf Speed Ruler */
-.rf-ruler {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  padding: 8px 10px;
-  background: var(--paper-bg);
-  border: 1px solid var(--panel-border);
-  border-radius: var(--radius-sm);
-}
-
-.rf-ruler-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-family: var(--font-mono);
-  font-size: 0.69rem;
-  color: var(--ink-muted);
-}
-
-.rf-track-row {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 6px;
-}
-
-.rf-pill {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 4px 7px;
-  border-radius: 6px;
-  font-family: var(--font-mono);
-  font-size: 0.72rem;
-  font-weight: 600;
-}
-
-.rf-pill.rf-B {
-  background: rgba(29, 86, 168, 0.11);
-  color: var(--pigment-b-deep);
-}
-.rf-pill.rf-P {
-  background: rgba(200, 40, 107, 0.11);
-  color: var(--pigment-p-deep);
-}
-.rf-pill.rf-Y {
-  background: rgba(220, 144, 0, 0.17);
-  color: var(--pigment-y-deep);
 }
 
 /* Direction Pad + Commit Wash */
@@ -1597,16 +2012,26 @@ kbd {
 }
 
 /* =========================================================================
-   RESPONSIVE MOBILE-FIRST BREAKPOINTS & STICKY BOTTOM WORKBENCH DOCK
+   INTERLUDE ACCENT & RESPONSIVE MOBILE-FIRST BREAKPOINTS
    ========================================================================= */
+.interlude-group {
+  padding-top: 4px;
+  border-top: 1px dashed rgba(96, 84, 66, 0.2);
+}
+
+.level-tile.is-interlude {
+  background: #faf3e4;
+  border-color: rgba(166, 109, 28, 0.34);
+}
+
 @media (max-width: 900px) {
   .app-shell {
-    padding: 8px 10px 0;
-    gap: 8px;
+    padding: 6px 10px 0;
+    gap: 6px;
   }
 
   .topbar {
-    padding: 6px 9px;
+    padding: 6px 8px;
     gap: 5px;
   }
 
@@ -1640,23 +2065,32 @@ kbd {
     width: 100%;
   }
 
+  /* Single-row 5-button toolbar (Undo, Reset, Hint, Preview, ⋯) — replaces old 2-row 7-button grid */
   .tool-group {
     width: 100%;
-    display: grid;
-    grid-template-columns: repeat(12, minmax(0, 1fr));
+    display: flex;
+    align-items: center;
     gap: 5px;
+    flex-wrap: nowrap;
   }
 
-  .tool-group .icon-btn {
-    min-height: 36px;
+  .tool-group > .icon-btn {
+    flex: 1;
+    min-width: 0;
+    min-height: 34px;
     padding: 0 6px;
-    font-size: 0.75rem;
-    grid-column: span 3;
+    font-size: 0.74rem;
     white-space: nowrap;
   }
 
-  .tool-group .icon-btn:nth-child(n + 5) {
-    grid-column: span 4;
+  .tool-group > .tools-menu-wrap {
+    flex: 0 0 auto;
+  }
+
+  .tool-group > .tools-menu-wrap .icon-btn {
+    min-height: 34px;
+    min-width: 38px;
+    padding: 0 9px;
   }
 
   .workbench {
@@ -1665,7 +2099,7 @@ kbd {
   }
 
   .paper-column {
-    gap: 6px;
+    gap: 5px;
   }
 
   .target-card-desktop {
@@ -1677,44 +2111,61 @@ kbd {
   }
 
   .nav-arrow-btn {
-    width: 36px;
-    height: 36px;
+    width: 34px;
+    height: 34px;
   }
 
+  /* Filter paper commands center stage while leaving room for timeline, notes & dock on 390×844 */
   .paper-sheet {
-    max-width: min(100%, 344px, max(280px, calc(100dvh - 465px)));
+    max-width: min(100%, 342px, max(284px, calc(100dvh - 430px)));
   }
 
   .paper-sheet.is-solved {
-    max-width: min(100%, 390px);
+    max-width: min(100%, 380px);
   }
 
-  .paper-footer-strip {
+  .paper-lab-strip {
     max-width: min(100%, 400px);
+    gap: 4px;
+    padding-bottom: 4px;
+  }
+
+  .timeline-toolbar {
+    gap: 5px;
+  }
+
+  .lab-pill-btn {
+    height: 28px;
+    padding: 0 8px;
+    font-size: 0.71rem;
+  }
+
+  .tl-node {
+    font-size: 0.67rem;
+    padding: 4px 6px;
   }
 
   .cell-inspector {
-    font-size: 0.71rem;
-    padding: 5px 8px;
-    min-height: 26px;
+    font-size: 0.7rem;
+    padding: 4px 8px;
+    min-height: 24px;
   }
 
-  /* Sticky bottom control dock: keeps Ink + Run reachable without scrolling past the sheet */
+  /* Slim sticky bottom control dock */
   .controls-column {
     position: sticky;
     bottom: 0;
     z-index: 30;
     margin: 2px -10px 0;
-    padding: 7px 10px calc(8px + env(safe-area-inset-bottom, 0px));
+    padding: 6px 10px calc(7px + env(safe-area-inset-bottom, 0px));
     background: rgba(245, 240, 229, 0.96);
     backdrop-filter: blur(10px);
     -webkit-backdrop-filter: blur(10px);
     border-top: 1px solid rgba(96, 84, 66, 0.24);
     box-shadow: 0 -6px 20px rgba(37, 32, 27, 0.1);
-    gap: 6px;
+    gap: 5px;
   }
 
-  /* On solve, hide the mobile input dock so the completed chromatogram sits completely clean under the Win Banner */
   .controls-column.is-solved {
     display: none;
   }
@@ -1742,9 +2193,9 @@ kbd {
   }
 
   .ink-bottle-btn {
-    padding: 5px 5px;
+    padding: 5px 4px;
     gap: 4px;
-    min-height: 42px;
+    min-height: 40px;
     justify-content: center;
   }
 
@@ -1767,7 +2218,7 @@ kbd {
   }
 
   .bottle-name {
-    font-size: 0.75rem;
+    font-size: 0.74rem;
     line-height: 1.1;
   }
 
@@ -1778,60 +2229,33 @@ kbd {
   }
 
   .recipe-pip {
-    font-size: 0.61rem;
+    font-size: 0.62rem;
     padding: 1px 3px;
     gap: 1px;
   }
 
-  /* Compact wash modifiers row (Solvent + Length side-by-side when both unlocked) */
-  .wash-modifiers-row {
-    flex-direction: row;
-    align-items: stretch;
-    gap: 6px;
-  }
-
-  .wash-modifiers-row .control-block {
-    flex: 1;
-    min-width: 0;
+  /* Compact 1-line water speed strip & integrated solvent switcher */
+  .water-speed-strip {
+    padding: 3px 8px;
+    font-size: 0.71rem;
   }
 
   .segmented-control {
     padding: 3px;
-    gap: 3px;
-  }
-
-  .seg-btn {
-    padding: 4px 5px;
-    font-size: 0.73rem;
-    min-height: 30px;
     gap: 4px;
   }
 
-  .wash-modifiers-row.has-both .seg-sub {
-    display: none;
+  .seg-btn {
+    flex-direction: row;
+    padding: 4px 6px;
+    font-size: 0.72rem;
+    min-height: 29px;
+    gap: 6px;
   }
 
-  .wash-modifiers-row.has-both #distance-block .seg-name {
-    display: none;
-  }
-
-  .wash-modifiers-row.has-both #distance-block .seg-compact {
-    display: inline;
-  }
-
-  /* Compact 1-line Rf speed strip */
-  .rf-ruler {
-    padding: 3px 6px;
-    gap: 3px;
-  }
-
-  .rf-ruler-head {
-    display: none;
-  }
-
-  .rf-pill {
-    padding: 2px 5px;
+  .seg-speeds {
     font-size: 0.66rem;
+    gap: 4px;
   }
 
   /* Inline horizontal direction selector (← ↑ ↓ →) + Run CTA button */
@@ -1868,12 +2292,12 @@ kbd {
 
   .dir-btn {
     width: 36px;
-    height: 40px;
+    height: 38px;
     font-size: 1rem;
   }
 
   .run-wash-btn {
-    min-height: 40px;
+    min-height: 38px;
     padding: 6px 10px;
     gap: 1px;
   }
@@ -1903,35 +2327,35 @@ kbd {
   }
 
   .level-title {
-    font-size: 1.48rem;
+    font-size: 1.44rem;
   }
 
   .level-subtitle {
-    font-size: 0.78rem;
-    line-height: 1.28;
+    font-size: 0.77rem;
+    line-height: 1.26;
   }
 
   .teaching-note {
-    font-size: 0.73rem;
+    font-size: 0.72rem;
     padding: 4px 8px;
     margin-top: 4px;
   }
 
   .mobile-target-mini canvas {
-    width: 62px;
-    height: 62px;
+    width: 60px;
+    height: 60px;
   }
 
   .icon-btn {
-    min-height: 36px;
-    padding: 0 7px;
-    font-size: 0.74rem;
+    min-height: 34px;
+    padding: 0 5px;
+    font-size: 0.72rem;
     gap: 3px;
   }
 
   .dir-btn {
     width: 34px;
-    height: 40px;
+    height: 38px;
   }
 
   .chapter-levels-grid {

@@ -12,7 +12,7 @@ import {
   RunAction,
   TargetCellSpec,
   WashResult,
-  rfSteps,
+  pigmentSpeed,
 } from './types';
 
 export function emptyCell(): CellState {
@@ -105,7 +105,7 @@ export function applyDot(board: BoardState, ink: InkId, x: number, y: number): B
 
 /**
  * Deterministic simultaneous chromatography wash.
- * Every pigment unit advances step-by-step up to Rf * dist cells in `dir`,
+ * Every pigment unit advances step-by-step by its exact integer speed in `dir`,
  * stopping dead on the last open cell before a wax barrier or the paper edge.
  */
 export function simulateWash(board: BoardState, run: RunAction): WashResult {
@@ -126,7 +126,7 @@ export function simulateWash(board: BoardState, run: RunAction): WashResult {
         const count = cell[p];
         if (count === 0) continue;
 
-        const intendedSteps = rfSteps(run.solvent, p, run.dist);
+        const intendedSteps = pigmentSpeed(run.solvent, p);
         let cx = x;
         let cy = y;
         let actualSteps = 0;
