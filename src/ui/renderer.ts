@@ -45,6 +45,7 @@ export interface RenderOptions {
   ripples: DotRipple[];
   now: number;
   solvedPulseAt: number | null;
+  isSolved: boolean;
 }
 
 export interface BoardGeometry {
@@ -268,24 +269,29 @@ function drawTargetGhost(
     }
 
     ctx.setLineDash([]);
-    // Faint centered geometric emblem (colour-blind anchor)
-    ctx.globalAlpha = matched ? 0.28 : 0.42;
-    ctx.strokeStyle = count >= 2 ? meta.deepColor : meta.color;
-    ctx.lineWidth = 1.35;
-    drawShape(ctx, meta.shape, cx, cy, s * 0.135, 'stroke');
+    if (showLetterLabels && !matched && s >= 20) {
+      // Crisp centered B/P/Y letter for unmistakable colour-blind reading
+      const fontSize = Math.max(12, Math.round(s * 0.34));
+      ctx.globalAlpha = 0.96;
+      ctx.font = `700 ${fontSize}px "JetBrains Mono", monospace`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(250, 247, 240, 0.92)';
+      ctx.strokeText(p, cx, cy + 0.5);
+      ctx.fillStyle = meta.deepColor;
+      ctx.fillText(p, cx, cy + 0.5);
+    } else {
+      // Centered geometric emblem (colour-blind anchor)
+      ctx.globalAlpha = matched ? 0.28 : 0.48;
+      ctx.strokeStyle = count >= 2 ? meta.deepColor : meta.color;
+      ctx.lineWidth = 1.45;
+      drawShape(ctx, meta.shape, cx, cy, s * 0.14, 'stroke');
+    }
 
     // Explicit ×2 micro-badge on corner so reinforced targets are unmistakable
     if (count >= 2) {
       drawMultiplierBadge(ctx, cx + s * 0.3, cy - s * 0.3, `×${count}`, meta.deepColor, true);
-    }
-
-    if (showLetterLabels && !matched) {
-      ctx.globalAlpha = 0.72;
-      ctx.fillStyle = meta.deepColor;
-      ctx.font = `700 ${Math.max(9, Math.round(s * 0.2))}px "JetBrains Mono", monospace`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(p, cx, cy + s * 0.26);
     }
   } else {
     // Multi-pigment target cell: crisp segmented dashed arcs + constituent mini-shapes
@@ -297,9 +303,9 @@ function drawTargetGhost(
       ctx.beginPath();
       ctx.arc(cx, cy, rOuter, a0, a1);
       ctx.setLineDash([4, 2.5]);
-      ctx.lineWidth = 2.1;
+      ctx.lineWidth = 2.15;
       ctx.strokeStyle = target[p] >= 2 ? meta.deepColor : meta.color;
-      ctx.globalAlpha = matched ? 0.95 : 0.78;
+      ctx.globalAlpha = matched ? 0.95 : 0.84;
       ctx.stroke();
 
       if (target[p] >= 2) {
@@ -312,18 +318,32 @@ function drawTargetGhost(
     });
 
     ctx.setLineDash([]);
-    // Mini constituent ghost shapes cleanly spaced
-    const offset = s * 0.14;
-    present.forEach((p, idx) => {
-      const meta = PIGMENT_META[p];
-      const angle = -Math.PI / 2 + idx * ((Math.PI * 2) / present.length);
-      const px = cx + Math.cos(angle) * offset;
-      const py = cy + Math.sin(angle) * offset;
-      ctx.globalAlpha = matched ? 0.32 : 0.55;
-      ctx.strokeStyle = meta.deepColor;
-      ctx.lineWidth = 1.3;
-      drawShape(ctx, meta.shape, px, py, s * 0.085, 'stroke');
-    });
+    if (showLetterLabels && !matched && s >= 20) {
+      const code = present.join('');
+      const fontSize = Math.max(10, Math.round(s * (code.length >= 3 ? 0.22 : 0.27)));
+      ctx.globalAlpha = 0.96;
+      ctx.font = `700 ${fontSize}px "JetBrains Mono", monospace`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(250, 247, 240, 0.94)';
+      ctx.strokeText(code, cx, cy + 0.5);
+      ctx.fillStyle = '#25201B';
+      ctx.fillText(code, cx, cy + 0.5);
+    } else {
+      // Mini constituent ghost shapes cleanly spaced
+      const offset = s * 0.14;
+      present.forEach((p, idx) => {
+        const meta = PIGMENT_META[p];
+        const angle = -Math.PI / 2 + idx * ((Math.PI * 2) / present.length);
+        const px = cx + Math.cos(angle) * offset;
+        const py = cy + Math.sin(angle) * offset;
+        ctx.globalAlpha = matched ? 0.32 : 0.58;
+        ctx.strokeStyle = meta.deepColor;
+        ctx.lineWidth = 1.35;
+        drawShape(ctx, meta.shape, px, py, s * 0.085, 'stroke');
+      });
+    }
   }
 
   // Exact-match verification tick at bottom-right
@@ -436,20 +456,25 @@ function drawLiveCellSpot(
       ctx.stroke();
     }
 
-    // Crisp centered colour-blind glyph
-    ctx.fillStyle = '#FAF7F0';
-    drawShape(ctx, meta.shape, cx, cy, isDeep ? s * 0.115 : s * 0.105, 'fill');
-
-    if (isDeep && s >= 28) {
-      drawMultiplierBadge(ctx, cx + s * 0.3, cy - s * 0.3, `×${count}`, meta.deepColor, false);
-    }
-
-    if (showLetterLabels && s >= 28) {
-      ctx.fillStyle = '#FAF7F0';
-      ctx.font = `700 ${Math.max(8, Math.round(s * 0.18))}px "JetBrains Mono", monospace`;
+    if (showLetterLabels && s >= 20) {
+      // Crisp, large centered B/P/Y label with dark backing stroke for effortless contrast
+      const fontSize = Math.max(12, Math.round(s * 0.36));
+      ctx.font = `700 ${fontSize}px "JetBrains Mono", monospace`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(p, cx, cy + s * 0.21);
+      ctx.lineWidth = 2.6;
+      ctx.strokeStyle = meta.deepColor;
+      ctx.strokeText(p, cx, cy + 0.5);
+      ctx.fillStyle = '#FAF7F0';
+      ctx.fillText(p, cx, cy + 0.5);
+    } else {
+      // Crisp centered colour-blind glyph
+      ctx.fillStyle = '#FAF7F0';
+      drawShape(ctx, meta.shape, cx, cy, isDeep ? s * 0.115 : s * 0.105, 'fill');
+    }
+
+    if (isDeep && s >= 24) {
+      drawMultiplierBadge(ctx, cx + s * 0.3, cy - s * 0.3, `×${count}`, meta.deepColor, false);
     }
   } else {
     // Compound / mixed droplet: blended ink base + crisp individual pigment pips
@@ -473,40 +498,54 @@ function drawLiveCellSpot(
     ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
     ctx.fill();
 
-    // Unmistakable constituent pigment petals/pips arranged inside the droplet
-    const orbit = present.length === 2 ? s * 0.125 : s * 0.145;
-    const pipR = present.length === 2 ? s * 0.105 : s * 0.092;
-    present.forEach((p, idx) => {
-      const meta = PIGMENT_META[p];
-      const angle =
-        present.length === 2
-          ? idx === 0
-            ? Math.PI
-            : 0
-          : -Math.PI / 2 + idx * ((Math.PI * 2) / 3);
-      const px = cx + Math.cos(angle) * orbit;
-      const py = cy + Math.sin(angle) * orbit;
-
-      // Crisp cream backing ring so every pigment pip pops clearly on dark ink
-      ctx.beginPath();
-      ctx.arc(px, py, pipR + 1.5, 0, Math.PI * 2);
+    if (showLetterLabels && s >= 20) {
+      // Crisp high-contrast constituent letters (e.g. BY, BP, PY, BPY)
+      const code = present.join('');
+      const fontSize = Math.max(10, Math.round(s * (code.length >= 3 ? 0.22 : 0.27)));
+      ctx.font = `700 ${fontSize}px "JetBrains Mono", monospace`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineWidth = 2.6;
+      ctx.strokeStyle = 'rgba(24, 20, 26, 0.85)';
+      ctx.strokeText(code, cx, cy + 0.5);
       ctx.fillStyle = '#FAF7F0';
-      ctx.fill();
+      ctx.fillText(code, cx, cy + 0.5);
+    } else {
+      // Unmistakable constituent pigment petals/pips arranged inside the droplet
+      const orbit = present.length === 2 ? s * 0.125 : s * 0.145;
+      const pipR = present.length === 2 ? s * 0.105 : s * 0.092;
+      present.forEach((p, idx) => {
+        const meta = PIGMENT_META[p];
+        const angle =
+          present.length === 2
+            ? idx === 0
+              ? Math.PI
+              : 0
+            : -Math.PI / 2 + idx * ((Math.PI * 2) / 3);
+        const px = cx + Math.cos(angle) * orbit;
+        const py = cy + Math.sin(angle) * orbit;
 
-      ctx.fillStyle = cell[p] >= 2 ? meta.deepColor : meta.color;
-      drawShape(ctx, meta.shape, px, py, pipR * 0.92, 'fill');
-
-      if (cell[p] >= 2) {
-        ctx.strokeStyle = meta.deepColor;
-        ctx.lineWidth = 1.4;
+        // Crisp cream backing ring so every pigment pip pops clearly on dark ink
         ctx.beginPath();
-        ctx.arc(px, py, pipR + 2.8, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-    });
+        ctx.arc(px, py, pipR + 1.5, 0, Math.PI * 2);
+        ctx.fillStyle = '#FAF7F0';
+        ctx.fill();
+
+        ctx.fillStyle = cell[p] >= 2 ? meta.deepColor : meta.color;
+        drawShape(ctx, meta.shape, px, py, pipR * 0.92, 'fill');
+
+        if (cell[p] >= 2) {
+          ctx.strokeStyle = meta.deepColor;
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.arc(px, py, pipR + 2.8, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      });
+    }
 
     const maxCount = Math.max(cell.B, cell.P, cell.Y);
-    if (maxCount >= 2 && s >= 28) {
+    if (maxCount >= 2 && s >= 24) {
       drawMultiplierBadge(ctx, cx + s * 0.3, cy - s * 0.3, `×${maxCount}`, '#2A252C', false);
     }
   }
@@ -705,7 +744,47 @@ function easeOutCubic(t: number): number {
 }
 
 /**
- * Draw the animated solvent wavefront, blooming pigment separation, and dissolving trails.
+ * Draw the wet-paper solvent tint UNDER grid lines and target ghost rings
+ * so grid & target contrast stay razor-sharp throughout the wash sweep.
+ */
+function drawAnimatedWashTint(
+  ctx: CanvasRenderingContext2D,
+  geom: BoardGeometry,
+  anim: ActiveWashAnimation,
+  now: number
+) {
+  const { gridX, gridY, gridW, gridH } = geom;
+  const elapsed = Math.max(0, now - anim.startTime);
+  const sweepT = Math.min(1, elapsed / anim.sweepDurationMs);
+  const fadeT =
+    elapsed <= anim.sweepDurationMs
+      ? 0
+      : Math.min(1, (elapsed - anim.sweepDurationMs) / anim.fadeDurationMs);
+  const frontAlpha = (1 - fadeT) * 0.72;
+  if (frontAlpha <= 0.01) return;
+
+  const sMeta = SOLVENT_META[anim.run.solvent];
+  const frontEase = easeOutCubic(sweepT);
+
+  ctx.save();
+  ctx.globalAlpha = frontAlpha;
+  ctx.fillStyle = sMeta.tint;
+  if (anim.run.dir === 'E') {
+    ctx.fillRect(gridX, gridY, gridW * frontEase, gridH);
+  } else if (anim.run.dir === 'W') {
+    const w = gridW * frontEase;
+    ctx.fillRect(gridX + gridW - w, gridY, w, gridH);
+  } else if (anim.run.dir === 'S') {
+    ctx.fillRect(gridX, gridY, gridW, gridH * frontEase);
+  } else {
+    const h = gridH * frontEase;
+    ctx.fillRect(gridX, gridY + gridH - h, gridW, h);
+  }
+  ctx.restore();
+}
+
+/**
+ * Draw the animated solvent meniscus front, blooming pigment separation, and dissolving trails.
  */
 function drawAnimatedWash(
   ctx: CanvasRenderingContext2D,
@@ -726,20 +805,16 @@ function drawAnimatedWash(
   const cols = anim.nextBoard.width;
   const rows = anim.nextBoard.height;
 
-  // 1. Solvent wavefront sweeping visibly across the filter paper
+  // 1. Crisp meniscus front line sweeping visibly across the sheet
   ctx.save();
   const frontAlpha = 1 - fadeT;
   if (frontAlpha > 0.01) {
     const frontEase = easeOutCubic(sweepT);
-    ctx.globalAlpha = frontAlpha;
-    ctx.fillStyle = sMeta.tint;
     if (anim.run.dir === 'E') {
       const w = gridW * frontEase;
-      ctx.fillRect(gridX, gridY, w, gridH);
       drawMeniscusLine(ctx, gridX + w, gridY, gridX + w, gridY + gridH, sMeta.waveColor, frontAlpha);
     } else if (anim.run.dir === 'W') {
       const w = gridW * frontEase;
-      ctx.fillRect(gridX + gridW - w, gridY, w, gridH);
       drawMeniscusLine(
         ctx,
         gridX + gridW - w,
@@ -751,11 +826,9 @@ function drawAnimatedWash(
       );
     } else if (anim.run.dir === 'S') {
       const h = gridH * frontEase;
-      ctx.fillRect(gridX, gridY, gridW, h);
       drawMeniscusLine(ctx, gridX, gridY + h, gridX + gridW, gridY + h, sMeta.waveColor, frontAlpha);
     } else {
       const h = gridH * frontEase;
-      ctx.fillRect(gridX, gridY + gridH - h, gridW, h);
       drawMeniscusLine(
         ctx,
         gridX,
@@ -944,13 +1017,18 @@ export function renderPaperCanvas(
   ctx.fillStyle = paperGrad;
   ctx.fillRect(0, 0, cssW, cssH);
 
+  // 1b. Wet-paper solvent tint drawn UNDER grid lines and target rings so contrast stays crisp
+  if (opts.animation) {
+    drawAnimatedWashTint(ctx, geom, opts.animation, opts.now);
+  }
+
   // Subtle inner margin border framing the 9×9 test area
-  ctx.strokeStyle = 'rgba(130, 118, 98, 0.22)';
-  ctx.lineWidth = 1;
+  ctx.strokeStyle = opts.isSolved ? 'rgba(37, 121, 78, 0.42)' : 'rgba(116, 103, 82, 0.28)';
+  ctx.lineWidth = opts.isSolved ? 1.5 : 1;
   ctx.strokeRect(gridX + 0.5, gridY + 0.5, gridW - 1, gridH - 1);
 
-  // 2. Delicate woven cellulose grid lines & intersection ticks
-  ctx.strokeStyle = 'rgba(130, 118, 98, 0.11)';
+  // 2. Crisp woven cellulose grid lines & intersection ticks
+  ctx.strokeStyle = 'rgba(116, 103, 82, 0.16)';
   ctx.lineWidth = 1;
   for (let i = 1; i < cols; i++) {
     const x = gridX + i * cellSize + 0.5;
@@ -968,7 +1046,7 @@ export function renderPaperCanvas(
   }
 
   // Subtle center registration dots on empty cells for effortless visual alignment
-  ctx.fillStyle = 'rgba(130, 118, 98, 0.19)';
+  ctx.fillStyle = 'rgba(116, 103, 82, 0.23)';
   for (let y = 0; y < rows; y++) {
     for (let x = 0; x < cols; x++) {
       if (opts.board.wax[y * cols + x]) continue;
@@ -982,7 +1060,7 @@ export function renderPaperCanvas(
 
   // 3. Coordinate axis labels (A-I across top, 1-9 down left)
   const labelSize = Math.max(9, Math.min(11, Math.floor(cellSize * 0.24)));
-  ctx.fillStyle = 'rgba(110, 99, 82, 0.65)';
+  ctx.fillStyle = 'rgba(104, 92, 74, 0.72)';
   ctx.font = `500 ${labelSize}px "JetBrains Mono", monospace`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -1021,8 +1099,8 @@ export function renderPaperCanvas(
     }
   }
 
-  // 6. Wash preview overlay (when not animating)
-  if (!opts.animation && opts.previewRun) {
+  // 6. Wash preview overlay (never drawn while animating or once the sheet is solved!)
+  if (!opts.animation && !opts.isSolved && opts.previewRun) {
     drawWashPreview(
       ctx,
       geom,
@@ -1064,8 +1142,8 @@ export function renderPaperCanvas(
     ctx.restore();
   }
 
-  // 9. Hover placement reticle (desktop pointer)
-  if (!opts.animation && opts.hoverCell) {
+  // 9. Hover placement reticle (desktop pointer — disabled once solved)
+  if (!opts.animation && !opts.isSolved && opts.hoverCell) {
     const { x, y } = opts.hoverCell;
     const idx = y * cols + x;
     const cx = gridX + (x + 0.5) * cellSize;

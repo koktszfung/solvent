@@ -36,12 +36,19 @@
               <span class="mark-dot mark-y"></span>
             </span>
             <h1 class="brand-title">SOLVENT</h1>
+            <span class="map-pill">Map ▾</span>
           </button>
           <span class="level-crumb" id="level-crumb">1-1 · First Bloom</span>
+
+          <div class="moves-readout mobile-moves-slot" id="moves-readout-mobile" aria-live="polite">
+            <span class="moves-label">Moves</span>
+            <span class="moves-value" id="moves-value-mobile">0</span>
+            <span class="par-pill hidden" id="par-pill-mobile"></span>
+          </div>
         </div>
 
         <div class="topbar-actions">
-          <div class="moves-readout" id="moves-readout" aria-live="polite">
+          <div class="moves-readout desktop-moves-slot" id="moves-readout" aria-live="polite">
             <span class="moves-label">Moves</span>
             <span class="moves-value" id="moves-value">0</span>
             <span class="par-pill hidden" id="par-pill"></span>
@@ -67,8 +74,8 @@
               title="Toggle landing preview markers (P)"
               aria-pressed="true"
             >
-              <span class="toggle-dot" aria-hidden="true"></span>
-              <span class="btn-text">Preview</span>
+              <span class="toggle-dot" id="preview-toggle-dot" aria-hidden="true"></span>
+              <span class="btn-text" id="preview-toggle-label">Preview</span>
             </button>
             <button
               id="btn-labels-toggle"
@@ -88,15 +95,17 @@
               aria-label="Toggle sound"
             >
               <span id="sound-icon" aria-hidden="true">♪</span>
+              <span class="btn-text" id="sound-label">Sound</span>
             </button>
             <button
               id="btn-guide"
               class="icon-btn"
               type="button"
-              title="How chromatography works & credits"
-              aria-label="Guide and credits"
+              title="Field Guide & credits"
+              aria-label="Field Guide and credits"
             >
               <span aria-hidden="true">i</span>
+              <span class="btn-text">Guide</span>
             </button>
           </div>
         </div>
@@ -141,6 +150,7 @@
             <div class="mobile-target-mini" aria-label="Target preview">
               <span class="mini-label">Target</span>
               <canvas id="target-canvas-mobile" width="108" height="108"></canvas>
+              <div class="pigment-budget mini-budget" id="pigment-budget-mobile" aria-label="Target pigment counts"></div>
             </div>
           </div>
 
@@ -163,7 +173,7 @@
             </div>
           </div>
 
-          <!-- Win Banner (replaces guesswork with celebration & Par reveal!) -->
+          <!-- Win Banner (clean completion state & Par reveal) -->
           <div id="win-banner" class="win-banner hidden" role="status" aria-live="polite">
             <div class="win-banner-main">
               <span class="win-badge" id="win-badge">Sheet Matched</span>
@@ -178,7 +188,7 @@
             </div>
           </div>
 
-          <!-- Filter Paper Stage with subtle desktop edge-dip triggers -->
+          <!-- Filter Paper Stage -->
           <div class="paper-stage-frame">
             <div class="paper-sheet" id="paper-sheet">
               <canvas
@@ -191,14 +201,14 @@
           <!-- Visual Honesty Cell Readout + Action History Ribbon -->
           <div class="paper-footer-strip">
             <div class="cell-inspector" id="cell-inspector">
-              Tap or click any cell to drop ink · Hover to inspect pigments
+              Tap or click any open cell to drop ink · Hover to inspect pigments
             </div>
             <div class="history-ribbon" id="history-ribbon" aria-label="Move history"></div>
           </div>
         </section>
 
-        <!-- RIGHT / WORKBENCH CONTROLS: Target Reference, Ink Bottles, Wash Console -->
-        <aside class="controls-column" aria-label="Laboratory Controls">
+        <!-- RIGHT (DESKTOP) / STICKY BOTTOM DOCK (MOBILE): Target Reference, Ink Bottles, Wash Console -->
+        <aside class="controls-column" id="controls-column" aria-label="Laboratory Controls">
           <!-- Desktop Target Reference Card -->
           <section class="panel-card target-card-desktop" aria-label="Target pattern">
             <div class="panel-head">
@@ -242,7 +252,7 @@
           <section class="panel-card inks-card" aria-label="Ink bottles">
             <div class="panel-head">
               <h3 class="panel-title">1. Dot Ink</h3>
-              <span class="panel-hint" id="ink-panel-hint">Click paper to place</span>
+              <span class="panel-hint" id="ink-panel-hint">Tap or click paper to place</span>
             </div>
             <div class="ink-tray" id="ink-tray" role="radiogroup" aria-label="Ink selection"></div>
           </section>
@@ -251,83 +261,88 @@
           <section class="panel-card wash-card" aria-label="Solvent wash controls">
             <div class="panel-head">
               <h3 class="panel-title">2. Run Solvent</h3>
-              <span class="panel-hint" id="wash-preview-status">Previewing landing</span>
+              <span class="panel-hint" id="wash-preview-status">Landing preview ON</span>
             </div>
 
-            <!-- Solvent Switcher (shown once Ethanol unlocks) -->
-            <div class="control-block hidden" id="solvent-block">
-              <div class="segmented-control" id="solvent-selector" role="radiogroup" aria-label="Solvent">
-                <button
-                  id="btn-solvent-water"
-                  class="seg-btn active"
-                  type="button"
-                  data-solvent="water"
-                  aria-checked="true"
-                  role="radio"
-                >
-                  <span class="seg-dot seg-dot-water"></span>
-                  <span>Water</span>
-                  <span class="seg-sub">H₂O</span>
-                </button>
-                <button
-                  id="btn-solvent-ethanol"
-                  class="seg-btn"
-                  type="button"
-                  data-solvent="ethanol"
-                  aria-checked="false"
-                  role="radio"
-                >
-                  <span class="seg-dot seg-dot-ethanol"></span>
-                  <span>Ethanol</span>
-                  <span class="seg-sub">EtOH</span>
-                </button>
+            <!-- Solvent & Length Modifiers (stacked on desktop, side-by-side compact row on mobile) -->
+            <div class="wash-modifiers-row" id="wash-modifiers-row">
+              <!-- Solvent Switcher (shown once Ethanol unlocks) -->
+              <div class="control-block hidden" id="solvent-block">
+                <div class="segmented-control" id="solvent-selector" role="radiogroup" aria-label="Solvent">
+                  <button
+                    id="btn-solvent-water"
+                    class="seg-btn active"
+                    type="button"
+                    data-solvent="water"
+                    aria-checked="true"
+                    role="radio"
+                  >
+                    <span class="seg-dot seg-dot-water"></span>
+                    <span class="seg-name">Water</span>
+                    <span class="seg-sub">H₂O</span>
+                  </button>
+                  <button
+                    id="btn-solvent-ethanol"
+                    class="seg-btn"
+                    type="button"
+                    data-solvent="ethanol"
+                    aria-checked="false"
+                    role="radio"
+                  >
+                    <span class="seg-dot seg-dot-ethanol"></span>
+                    <span class="seg-name">Ethanol</span>
+                    <span class="seg-sub">EtOH</span>
+                  </button>
+                </div>
+              </div>
+
+              <!-- Wash Length Switcher (shown once 8-cell wash unlocks) -->
+              <div class="control-block hidden" id="distance-block">
+                <div class="segmented-control" id="distance-selector" role="radiogroup" aria-label="Wash distance">
+                  <button
+                    id="btn-dist-4"
+                    class="seg-btn active"
+                    type="button"
+                    data-dist="4"
+                    aria-checked="true"
+                    role="radio"
+                  >
+                    <span class="seg-name">Short · 4</span>
+                    <span class="seg-compact">4</span>
+                    <span class="seg-sub">+1 / +2 / +3</span>
+                  </button>
+                  <button
+                    id="btn-dist-8"
+                    class="seg-btn"
+                    type="button"
+                    data-dist="8"
+                    aria-checked="false"
+                    role="radio"
+                  >
+                    <span class="seg-name">Long · 8</span>
+                    <span class="seg-compact">8</span>
+                    <span class="seg-sub">+2 / +4 / +6</span>
+                  </button>
+                </div>
               </div>
             </div>
 
             <!-- Live Flipping Rf Ruler (always visible so players read solvent physics at a glance) -->
             <div class="rf-ruler" id="rf-ruler" aria-label="Pigment travel speeds"></div>
 
-            <!-- Wash Length Switcher (shown once 8-cell wash unlocks) -->
-            <div class="control-block hidden" id="distance-block">
-              <div class="segmented-control" id="distance-selector" role="radiogroup" aria-label="Wash distance">
-                <button
-                  id="btn-dist-4"
-                  class="seg-btn active"
-                  type="button"
-                  data-dist="4"
-                  aria-checked="true"
-                  role="radio"
-                >
-                  <span>Short · 4</span>
-                  <span class="seg-sub">+1 / +2 / +3</span>
-                </button>
-                <button
-                  id="btn-dist-8"
-                  class="seg-btn"
-                  type="button"
-                  data-dist="8"
-                  aria-checked="false"
-                  role="radio"
-                >
-                  <span>Long · 8</span>
-                  <span class="seg-sub">+2 / +4 / +6</span>
-                </button>
-              </div>
-            </div>
-
             <!-- Direction Pad + Commit Wash Action -->
             <div class="wash-action-row">
               <div class="dir-pad" id="dir-pad" role="radiogroup" aria-label="Wash direction">
-                <button id="btn-dir-N" class="dir-btn" type="button" data-dir="N" title="Wash Up (↑)">
+                <button id="btn-dir-N" class="dir-btn" type="button" data-dir="N" title="Wash Up (↑)" aria-label="Wash Up">
                   ↑
                 </button>
-                <button id="btn-dir-W" class="dir-btn" type="button" data-dir="W" title="Wash Left (←)">
+                <button id="btn-dir-W" class="dir-btn" type="button" data-dir="W" title="Wash Left (←)" aria-label="Wash Left">
                   ←
                 </button>
-                <button id="btn-dir-E" class="dir-btn active" type="button" data-dir="E" title="Wash Right (→)">
+                <button id="btn-dir-E" class="dir-btn active" type="button" data-dir="E" title="Wash Right (→)" aria-label="Wash Right">
                   →
                 </button>
-                <button id="btn-dir-S" class="dir-btn" type="button" data-dir="S" title="Wash Down (↓)">
+                <button id="btn-dir-S" class="dir-btn" type="button" data-dir="S" title="Wash Down (↓)" aria-label="Wash Down">
                   ↓
                 </button>
               </div>
@@ -363,73 +378,48 @@
           <button id="btn-close-levels" class="modal-close-btn" type="button" aria-label="Close">×</button>
         </div>
         <div class="levels-modal-body" id="levels-grid-container"></div>
+        <div class="modal-footer" id="levels-modal-footer">
+          <div class="freeplay-bar" id="freeplay-bar">
+            <button id="btn-freeplay-toggle" class="freeplay-link-btn" type="button">
+              Unlock all chapters (Free Play)
+            </button>
+            <div class="freeplay-confirm hidden" id="freeplay-confirm">
+              <span>Skip gradual progression and unlock all 9 chapters &amp; Field Guide entries?</span>
+              <div class="freeplay-confirm-actions">
+                <button id="btn-freeplay-confirm" class="mini-pill-btn" type="button">Confirm Unlock</button>
+                <button id="btn-freeplay-cancel" class="freeplay-link-btn" type="button">Cancel</button>
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
 
-    <!-- GUIDE & CREDITS MODAL -->
+    <!-- PROGRESS-GATED FIELD GUIDE & CREDITS MODAL -->
     <div id="guide-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="guide-modal-title">
       <div class="modal-card guide-modal-card">
         <div class="modal-header">
           <div>
             <h2 id="guide-modal-title" class="modal-title">Field Guide</h2>
-            <p class="modal-subtitle">Deterministic chromatography — no luck, exact solutions.</p>
+            <p class="modal-subtitle" id="guide-progress-summary">
+              1 of 8 mechanisms unlocked by progress
+            </p>
           </div>
           <button id="btn-close-guide" class="modal-close-btn" type="button" aria-label="Close">×</button>
         </div>
         <div class="guide-body">
-          <div class="guide-section">
-            <h4>Two Verbs</h4>
-            <p>
-              <strong>1. Dot</strong> — place a drop of compound ink on any open paper cell. Black hides
-              Blue, Pink, and Yellow; Green hides Blue + Yellow; Purple hides Blue + Pink; Orange hides
-              Pink + Yellow.
-            </p>
-            <p>
-              <strong>2. Run</strong> — let solvent soak across the paper from an edge for 4 or 8 cells.
-              Each pigment travels its exact fraction (R<sub>f</sub>) of the wash distance.
-            </p>
-          </div>
-          <div class="guide-section">
-            <h4>Solvent Speeds (R<sub>f</sub>)</h4>
-            <ul class="guide-list">
-              <li>
-                <strong>Water (H₂O):</strong> Blue ● <code>1/4</code> · Pink ◆ <code>1/2</code> · Yellow ▲
-                <code>3/4</code>
-              </li>
-              <li>
-                <strong>Ethanol (EtOH):</strong> Yellow ▲ <code>1/4</code> · Blue ● <code>1/2</code> · Pink ◆
-                <code>3/4</code>
-              </li>
-            </ul>
-          </div>
-          <div class="guide-section">
-            <h4>Timing, Deep Dye &amp; Wax</h4>
-            <ul class="guide-list">
-              <li>
-                <strong>Timing:</strong> A dot placed <em>after</em> a wash misses that separation completely.
-              </li>
-              <li>
-                <strong>Deep Dye (×2):</strong> Two pigments of the same colour on the same cell reinforce
-                into a concentrated double-ring spot.
-              </li>
-              <li>
-                <strong>Wax Barriers:</strong> Moving pigments cannot cross or enter wax — they stop dead on
-                the cell immediately before it.
-              </li>
-            </ul>
-          </div>
+          <p class="guide-intro">
+            Deterministic chromatography — no luck, exact solutions. New entries are recorded here as
+            you reach each chapter.
+          </p>
+          <div class="guide-entries" id="guide-entries-container"></div>
           <div class="guide-section">
             <h4>Keyboard Shortcuts</h4>
-            <p class="shortcut-row">
-              <kbd>1</kbd>–<kbd>4</kbd> Ink · <kbd>Arrows</kbd> Aim wash · <kbd>Space</kbd> Run wash ·
-              <kbd>D</kbd> 4/8 length · <kbd>W</kbd>/<kbd>E</kbd> Solvent · <kbd>P</kbd> Preview ·
-              <kbd>Z</kbd> Undo · <kbd>R</kbd> Reset · <kbd>H</kbd> Hint
-            </p>
+            <p class="shortcut-row" id="guide-shortcuts-row"></p>
           </div>
           <div class="guide-credits">
             <strong>Credits</strong><br />
-            Concept &amp; prototype: Muse · Playtesting &amp; design feedback: Don · Build: Gemini /
-            Antigravity
+            Concept: Muse · Playtest &amp; feedback: Don · Build: Gemini / Antigravity
           </div>
         </div>
       </div>

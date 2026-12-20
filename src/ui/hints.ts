@@ -6,16 +6,58 @@ export interface HintStage {
   text: string;
 }
 
+export interface HintBreakdown {
+  par: number;
+  dots: number;
+  runs: number;
+  inkCounts: Record<InkId, number>;
+  hasLateDot: boolean;
+}
+
 /**
- * Generate free, progressive 3-stage hints directly from the verified optimal solution:
- *  Stage 1: Which ink bottles are needed
- *  Stage 2: Which solvent washes (order, solvent, direction, length)
- *  Stage 3: Exact timing and placement of each drop
+ * Derive exact par, drop count, run count, and ink counts directly from the
+ * solver-verified canonical optimal solution so hint numbers can never drift.
+ */
+export function getHintBreakdown(level: LevelDef): HintBreakdown {
+  const sol = level.canonicalSolution;
+  const inkCounts: Record<InkId, number> = { K: 0, G: 0, V: 0, O: 0 };
+  let dots = 0;
+  let runs = 0;
+  let seenRun = false;
+  let hasLateDot = false;
+
+  for (const act of sol) {
+    if (act.type === 'dot') {
+      dots++;
+      inkCounts[act.ink]++;
+      if (seenRun) hasLateDot = true;
+    } else {
+      runs++;
+      seenRun = true;
+    }
+  }
+
+  return {
+    par: dots + runs,
+    dots,
+    runs,
+    inkCounts,
+    hasLateDot,
+  };
+}
+
+/**
+ * Generate free, progressive 3-stage hints directly from the solver-verified
+ * optimal solution:
+ *  Stage 1: Which ink bottles are needed + exact drop/run breakdown
+ *  Stage 2: Ordered solvent wash sequence with explicit wash lengths
+ *  Stage 3: Exact step-by-step timing and cell placement
  */
 export function buildProgressiveHints(level: LevelDef): HintStage[] {
   const sol = level.canonicalSolution;
+  const { dots, runs, hasLateDot } = getHintBreakdown(level);
 
-  // Stage 1: Ink recipe
+  // Preserve ink appearance order from the solution
   const inkCounts = new Map<InkId, number>();
   for (const act of sol) {
     if (act.type === 'dot') {
@@ -26,32 +68,28 @@ export function buildProgressiveHints(level: LevelDef): HintStage[] {
   for (const [ink, count] of inkCounts.entries()) {
     inkParts.push(`${count} ${INK_META[ink].name}`);
   }
-  const totalDots = Array.from(inkCounts.values()).reduce((a, b) => a + b, 0);
-  const stage1Text =
-    totalDots === 1
-      ? `You only need ${inkParts[0]} drop.`
-      : `Use ${inkParts.join(', ')} (${totalDots} drops total).`;
 
-  // Stage 2: Wash sequence
-  const runs = sol.filter((a) => a.type === 'run');
-  const runParts = runs.map((r) => {
+  const dropWord = dots === 1 ? 'drop' : 'drops';
+  const runWord = runs === 1 ? 'solvent run' : 'solvent runs';
+  const stage1Text =
+    dots === 1
+      ? `Use ${inkParts[0]} drop (${dots} ${dropWord}, ${runs} ${runWord}).`
+      : `Use ${inkParts.join(', ')} (${dots} ${dropWord}, ${runs} ${runWord}).`;
+
+  // Stage 2: Wash sequence (explicit "(N cells)" length avoids confusing wash length with run count)
+  const runActions = sol.filter((a) => a.type === 'run');
+  const runParts = runActions.map((r, idx) => {
     const sName = SOLVENT_META[r.solvent].name;
     const dMeta = DIR_META[r.dir];
-    return `${sName} ${dMeta.arrow} ${r.dist}`;
+    return runActions.length === 1
+      ? `${sName} ${dMeta.arrow} (${r.dist} cells)`
+      : `${idx + 1}) ${sName} ${dMeta.arrow} (${r.dist} cells)`;
   });
-  const hasLateDot = (() => {
-    let seenRun = false;
-    for (const a of sol) {
-      if (a.type === 'run') seenRun = true;
-      else if (seenRun) return true;
-    }
-    return false;
-  })();
 
   const stage2Text =
-    runParts.length === 1
-      ? `Run a single wash: ${runParts[0]}.`
-      : `Run ${runParts.length} washes in order: ${runParts.join(' → ')}.${
+    runActions.length === 1
+      ? `Run 1 wash: ${runParts[0]}.`
+      : `Run ${runActions.length} washes in order: ${runParts.join(' · ')}.${
           hasLateDot ? ' (Hold back at least one drop until after an earlier wash!)' : ''
         }`;
 
@@ -63,7 +101,7 @@ export function buildProgressiveHints(level: LevelDef): HintStage[] {
       timeline.push(`${beat}. Drop ${INK_META[act.ink].name} at ${formatCoord(act.x, act.y)}`);
     } else {
       timeline.push(
-        `${beat}. Wash ${SOLVENT_META[act.solvent].name} ${DIR_META[act.dir].arrow} ${act.dist}`
+        `${beat}. Wash ${SOLVENT_META[act.solvent].name} ${DIR_META[act.dir].arrow} (${act.dist} cells)`
       );
     }
     beat++;

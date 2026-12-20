@@ -37,12 +37,13 @@ This log records the deliberate design decisions made where the brief left creat
 
 ---
 
-## 4. Landing Preview Policy (Foundations vs. Intuition Mode)
+## 4. Landing Preview Policy (Guided → Intuition → Mastery)
 
-- **Foundations (Chapters 1–5, Levels 1–17):** Full **dotted landing previews** (dashed trajectories + landing ghost rings computed directly from `simulateWash()`) default **ON**. By level 17, players can read Water's `1/2/3` and `2/4/6` strides visually without counting.
-- **Mechanic Openers (`6-1`, `7-1`, `8-1`):** Each brand-new rule's single-concept opener turns landing preview back **ON** for one sheet so the player immediately sees the physical behavior of Late Dots, Ethanol's flipped Rf order, and Wax stopping pigments dead.
-- **Intuition Mode (Chapters 6–9 mastery levels: `6-2..6-6`, `7-2..7-5`, `8-2..8-4`, and all of Chapter 9):** Full landing previews default **OFF** — the canvas still shows the glowing solvent entry edge and directional chevrons, while hiding computed landing markers so the player predicts outcomes by intuition rather than dragging the cursor until ghosts align.
-- **Accessible escape hatch:** A prominent `Preview` toggle (`P`) in the top toolbar lets any player turn landing previews on or off at any moment with zero penalty.
+- **Foundations (Chapters 1–5, mostly ON):** Full **dotted landing previews** (dashed trajectories + landing ghost rings computed directly from `simulateWash()`) default **ON** while learning separation, recipes, 8-cell strides, Deep Dye, and crosswinds.
+- **Early Prediction Check (`1-3 Second Pass`):** Before leaving Chapter 1, `1-3` starts with landing preview **OFF** by default (with a clear note and free toggle) so new players practice predicting water's quarter-fractions by eye rather than only verifying via the preview.
+- **Mechanic Openers (`6-1`, `7-1`, `8-1`):** Each brand-new late rule's single-concept opener turns landing preview back **ON** for one sheet so the player immediately observes Late Dots, Ethanol's flipped Rf order, and Wax stopping pigments dead.
+- **Intuition Mode (Chapters 6–8 mastery sheets: `6-2..6-6`, `7-2..7-5`, `8-2..8-4`):** Full landing previews default **OFF** — the canvas still shows the glowing solvent entry edge and directional chevrons, while hiding computed landing markers so the player predicts outcomes by intuition. A prominent `Preview` toggle (`P`) remains available as a learning/accessibility assist.
+- **Mastery Lock (Chapter 9 `Synthesis`: `9-1..9-4`):** In Chapter 9, landing preview is **deliberately locked OFF** (non-toggleable — the toolbar button explicitly reads `🔒 Locked` and keyboard `P` is disabled). By Chapter 9 every mechanic has been taught and practiced; enforcing no-preview makes the 4-sheet finale a genuine intuition exam rather than an honour-system toggle, while keeping the live Rf ruler, flipping bottle recipes, pigment budget, and 3-stage Hints available so players are never forced to memorize.
 
 ---
 
@@ -57,16 +58,28 @@ This log records the deliberate design decisions made where the brief left creat
 
 ## 6. Controls, Touch Polish, and Colour-Blind Safety
 
-- **Mouse + Touch wash flow:** Aiming a direction button immediately updates the paper edge indicator (and landing preview when ON) without committing. Committing requires pressing the prominent **Run Wash** button (`Space` / `Enter`), eliminating accidental single-tap washes on touch screens while desktop users also get instant hover-previews over direction buttons and full keyboard control (`1–4` inks, `Arrows` aim, `D` 4/8 length, `W/E` solvent, `Space` run, `Z` undo, `R` reset, `H` hint).
-- **Colour-blind safety:** Every pigment is dual-coded everywhere (paper spots, ghost rings, target mini-sheet, bottle recipes, Rf ruler) by high-contrast colour **and** shape: **Blue ● Circle**, **Pink ◆ Diamond**, **Yellow ▲ Triangle** (using warm ochre-amber `#DC9000` instead of low-contrast lemon yellow on cream paper). An optional `BPY` toolbar toggle adds explicit letter overlays directly onto cells.
-- **Par & Progressive Hints:** Par is hidden until a sheet's first completion, then shown as `Best / Par ★`. Hints are free and 3-stage progressive (`1. Inks` → `2. Washes` → `3. Exact Timing`), auto-generated from each level's solver-verified optimal solution.
+- **Scroll-safe touch & drag discrimination:** Dot placement commits only on `pointerup` after verifying minimal movement (`≤ 8px`), unchanged page scroll coordinates, single-touch input, and matching start/end cell — paired with `touch-action: pan-y` on the paper sheet and canvas so vertical scrolling across the paper always scrolls cleanly and never places accidental ink.
+- **Sticky mobile workbench dock:** On phone/narrow viewports (`≤ 900px`), ink selection, unlocked solvent/length switches, Rf strip, inline direction buttons, and the **Run** CTA live in a compact sticky bottom dock so core controls remain immediately reachable without scrolling past the paper.
+- **Mouse + Touch wash flow:** Aiming a direction button immediately updates the paper edge indicator (and landing preview when ON) without committing. Committing requires pressing **Run** (`Space` / `Enter`), eliminating accidental washes on touch screens while desktop keeps full hover-previews and keyboard shortcuts.
+- **Clean solved state:** On solve, landing previews, meniscus bars, directional chevrons, and placement reticles clear immediately; dot placement and **Run** lock cleanly while **Undo**, **Reset**, **Replay**, and **Next Level** remain active.
+- **Colour-blind safety & contrast:** Every pigment is dual-coded everywhere (paper spots, ghost rings, target mini-sheet, bottle recipes, Rf ruler) by high-contrast colour **and** shape: **Blue ● Circle**, **Pink ◆ Diamond**, **Yellow ▲ Triangle** (using warm ochre-amber `#DC9000` on cream paper). Toggling **BPY** swaps in large, bold, halo-outlined `B`/`P`/`Y` (and compound `BP`/`BY`/`PY`/`BPY`) letters on both live spots and target rings. During wash animations, the wet-paper solvent tint renders *under* grid lines and target rings so contrast stays crisp throughout.
+- **Par & Solver-Derived Hints:** Par is hidden until a sheet's first completion, then shown as `Best / Par ★`. Hints are free and 3-stage progressive (`1. Inks` → `2. Washes` → `3. Exact Timing`), auto-generated directly from each level's solver-verified optimal solution and automatically audited against the exhaustive solver's `(par, dots, runs)` breakdown in `tools/audit.ts` and unit tests so hint arithmetic can never drift.
 
 ---
 
-## 7. Campaign Pacing & Solver Audit Highlights
+## 7. Campaign Progression & Progress-Gated Field Guide
 
-- **36 hand-crafted levels across 9 chapters**, exhaustively verified in ~830ms total by `tools/audit.ts` using exact pigment conservation + suffix run-sequence decomposition (cross-verified against independent brute-force BFS in `src/engine/engine.test.ts`).
+- **Chapter unlock gating:** Only Chapter 1 is unlocked on a fresh save. Each subsequent chapter unlocks once at least two-thirds of the previous chapter is solved (`2/3`, `2/3`, `2/3`, `3/4`, `3/4`, `4/6`, `4/5`, `3/4`), ensuring mechanics are learned in order without hard-blocking a player on a single tricky sheet. Locked chapters hide their mechanic names and sheet titles to prevent spoilers.
+- **Deliberate Free Play escape hatch:** A quiet, two-step confirmation action (`Unlock all chapters (Free Play)`) sits in the Campaign Map modal footer for playtesters or returning players who want immediate access to all 36 sheets, without exposing late chapters on the default map.
+- **Progress-gated Field Guide:** The Field Guide starts at `1 of 8 mechanisms unlocked by progress` and reveals each entry (and its corresponding keyboard shortcuts) only as its chapter is reached. Intro copy and credits deliberately avoid naming later mechanics.
+
+---
+
+## 8. Campaign Pacing & Solver Audit Highlights
+
+- **36 hand-crafted levels across 9 chapters**, exhaustively verified in ~810ms total by `tools/audit.ts` using exact pigment conservation + suffix run-sequence decomposition (cross-verified against independent brute-force BFS in `src/engine/engine.test.ts`), plus automated 36/36 hint-arithmetic verification.
 - **Real shortcuts caught & fixed by the solver:**
   - Early `8-3` and `8-4` allowed late-dot bypasses of wax (`WAX_NOT_REQ`) — redesigned using multi-pigment compression invariants so every optimal solution hits wax.
   - Early `9-4` finale had a 6-move shortcut skipping Run 1 and skipping long washes — redesigned into the 7-move (3 dots, 4 runs) **Chromatograph** finale where all 10 optimal solutions share the exact clockwise 4-run architecture (`E→ · W↓8 · Org(H7) · W←4 · E↑4`), strictly requiring every single taught mechanic including two Deep (`×2`) spots, both solvents, both lengths, all 4 directions, late dot timing, and two wax barriers.
-  - Pacing spikes caught on `6-5` and `7-2` were eliminated by adding bridging intuition levels (`6-5 Cross-Time` and `7-2 Alcohol Drift`), yielding **0 hard errors and 0 pacing flags** across all 36 levels.
+  - Pacing spikes caught on `6-5` and `7-2` were eliminated by adding bridging intuition levels (`6-5 Cross-Time` and `7-2 Alcohol Drift`), yielding **0 hint mismatches, 0 hard errors, and 0 pacing flags** across all 36 levels.
+

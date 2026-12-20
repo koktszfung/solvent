@@ -10,6 +10,7 @@ export interface SaveState {
   lastLevelId: string;
   soundEnabled: boolean;
   showLetterLabels: boolean;
+  freePlayUnlocked: boolean;
 }
 
 const DEFAULT_SAVE: SaveState = {
@@ -17,6 +18,7 @@ const DEFAULT_SAVE: SaveState = {
   lastLevelId: '1-1',
   soundEnabled: true,
   showLetterLabels: false,
+  freePlayUnlocked: false,
 };
 
 export function loadSave(): SaveState {
@@ -29,6 +31,7 @@ export function loadSave(): SaveState {
       lastLevelId: parsed.lastLevelId ?? '1-1',
       soundEnabled: parsed.soundEnabled ?? true,
       showLetterLabels: parsed.showLetterLabels ?? false,
+      freePlayUnlocked: parsed.freePlayUnlocked ?? false,
     };
   } catch {
     return { ...DEFAULT_SAVE, levels: {} };

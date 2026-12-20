@@ -38,6 +38,17 @@ import {
   renderTargetMiniCanvas,
 } from './ui/renderer';
 import { HintStage, buildProgressiveHints } from './ui/hints';
+import {
+  GUIDE_MECHANISMS,
+  buildUnlockedShortcutsHtml,
+  getChapterLevels,
+  getChapterSolvedCount,
+  getHighestUnlockedChapter,
+  isChapterUnlocked,
+  isLevelUnlocked,
+  isPreviewLockedOff,
+  requiredClearsForChapter,
+} from './ui/progression';
 import { loadSave, recordCompletion, writeSave } from './ui/storage';
 import { sound } from './ui/sound';
 
@@ -50,9 +61,11 @@ const $ = <T extends HTMLElement>(id: string): T => {
   return el as T;
 };
 
+const paperSheetEl = $('paper-sheet');
 const paperCanvas = $<HTMLCanvasElement>('paper-canvas');
 const targetCanvasDesktop = $<HTMLCanvasElement>('target-canvas-desktop');
 const targetCanvasMobile = $<HTMLCanvasElement>('target-canvas-mobile');
+const controlsColumnEl = $('controls-column');
 
 const levelCrumbEl = $('level-crumb');
 const chapterKickerEl = $('chapter-kicker');
@@ -62,14 +75,18 @@ const teachingNoteEl = $('teaching-note');
 
 const movesValueEl = $('moves-value');
 const parPillEl = $('par-pill');
+const movesValueMobileEl = $('moves-value-mobile');
+const parPillMobileEl = $('par-pill-mobile');
 
 const btnUndo = $<HTMLButtonElement>('btn-undo');
 const btnReset = $<HTMLButtonElement>('btn-reset');
 const btnHint = $<HTMLButtonElement>('btn-hint');
 const btnPreviewToggle = $<HTMLButtonElement>('btn-preview-toggle');
+const previewToggleLabelEl = $('preview-toggle-label');
 const btnLabelsToggle = $<HTMLButtonElement>('btn-labels-toggle');
 const btnSoundToggle = $<HTMLButtonElement>('btn-sound-toggle');
 const soundIconEl = $('sound-icon');
+const soundLabelEl = $('sound-label');
 const btnGuide = $<HTMLButtonElement>('btn-guide');
 const btnLevels = $<HTMLButtonElement>('btn-levels');
 const btnPrevLevel = $<HTMLButtonElement>('btn-prev-level');
@@ -92,6 +109,7 @@ const cellInspectorEl = $('cell-inspector');
 const historyRibbonEl = $('history-ribbon');
 
 const pigmentBudgetEl = $('pigment-budget');
+const pigmentBudgetMobileEl = $('pigment-budget-mobile');
 const legendRfB = $('legend-rf-B');
 const legendRfP = $('legend-rf-P');
 const legendRfY = $('legend-rf-Y');
@@ -100,7 +118,9 @@ const legendDeepNote = $('legend-deep-note');
 const legendWaxNote = $('legend-wax-note');
 
 const inkTrayEl = $('ink-tray');
+const inkPanelHintEl = $('ink-panel-hint');
 const washCardEl = document.querySelector<HTMLElement>('.wash-card')!;
+const washModifiersRowEl = $('wash-modifiers-row');
 const washPreviewStatusEl = $('wash-preview-status');
 const solventBlockEl = $('solvent-block');
 const btnSolventWater = $<HTMLButtonElement>('btn-solvent-water');
@@ -118,9 +138,16 @@ const levelsModal = $('levels-modal');
 const btnCloseLevels = $<HTMLButtonElement>('btn-close-levels');
 const levelsGridContainer = $('levels-grid-container');
 const campaignProgressSummary = $('campaign-progress-summary');
+const btnFreeplayToggle = $<HTMLButtonElement>('btn-freeplay-toggle');
+const freeplayConfirmEl = $('freeplay-confirm');
+const btnFreeplayConfirm = $<HTMLButtonElement>('btn-freeplay-confirm');
+const btnFreeplayCancel = $<HTMLButtonElement>('btn-freeplay-cancel');
 
 const guideModal = $('guide-modal');
 const btnCloseGuide = $<HTMLButtonElement>('btn-close-guide');
+const guideProgressSummaryEl = $('guide-progress-summary');
+const guideEntriesContainerEl = $('guide-entries-container');
+const guideShortcutsRowEl = $('guide-shortcuts-row');
 
 // ============================================================================
 // APPLICATION STATE
@@ -132,6 +159,19 @@ interface Snapshot {
   board: BoardState;
   actions: GameAction[];
 }
+
+interface PendingDotTap {
+  pointerId: number;
+  pointerType: string;
+  startX: number;
+  startY: number;
+  startScrollX: number;
+  startScrollY: number;
+  cell: { x: number; y: number };
+  canceled: boolean;
+}
+
+const TAP_MOVE_THRESHOLD_PX = 8;
 
 let currentLevelIndex = 0;
 let currentLevel: LevelDef = CAMPAIGN_LEVELS[0];
@@ -159,11 +199,16 @@ let levelHints: HintStage[] = [];
 let revealedHintStage = 0; // 0 = hidden, 1..3 = visible stage
 let solvedCurrentRun = false;
 let solvedPulseAt: number | null = null;
+let lastUnlockedChapterNotice: number | null = null;
 
 let activeAnimation: ActiveWashAnimation | null = null;
 let ripples: DotRipple[] = [];
 let lastGeom: BoardGeometry | null = null;
 let rafId: number | null = null;
+
+let pendingDotTap: PendingDotTap | null = null;
+const activePointerIds = new Set<number>();
+let lastScrollAt = 0;
 
 // ============================================================================
 // RENDER LOOP & VISUALS
@@ -220,26 +265,27 @@ function renderFrame(now: number): void {
     }
   }
 
-  const previewRun = getEffectivePreviewRun();
+  const lockedOff = isPreviewLockedOff(currentLevel);
+  const effectivePreviewOn = !lockedOff && showFullLandingPreview;
+  const previewRun = !activeAnimation && !solvedCurrentRun ? getEffectivePreviewRun() : null;
   const hasPigment = boardHasAnyPigment(board);
   const previewResult =
-    !activeAnimation && showFullLandingPreview && hasPigment
-      ? simulateWash(board, previewRun)
-      : null;
+    previewRun && effectivePreviewOn && hasPigment ? simulateWash(board, previewRun) : null;
 
   lastGeom = renderPaperCanvas(paperCanvas, {
     board,
     targetBoard,
-    hoverCell,
+    hoverCell: solvedCurrentRun ? null : hoverCell,
     selectedInk,
-    previewRun: !activeAnimation ? previewRun : null,
+    previewRun,
     previewResult,
-    showFullLandingPreview,
+    showFullLandingPreview: effectivePreviewOn,
     showLetterLabels,
     animation: activeAnimation,
     ripples,
     now,
     solvedPulseAt,
+    isSolved: solvedCurrentRun,
   });
 
   if (needsMoreFrames) {
@@ -253,23 +299,51 @@ function renderTargetPanels(): void {
 }
 
 // ============================================================================
-// LEVEL LIFECYCLE
+// LEVEL LIFECYCLE & NAVIGATION
 // ============================================================================
 function resolveInitialLevelIndex(): number {
   const params = new URLSearchParams(window.location.search);
   const queryId = params.get('level');
   if (queryId) {
     const byId = CAMPAIGN_LEVELS.findIndex((l) => l.id === queryId || String(l.index) === queryId);
-    if (byId >= 0) return byId;
+    if (byId >= 0 && isLevelUnlocked(saveState, CAMPAIGN_LEVELS[byId])) {
+      return byId;
+    }
   }
   const savedIdx = CAMPAIGN_LEVELS.findIndex((l) => l.id === saveState.lastLevelId);
-  return savedIdx >= 0 ? savedIdx : 0;
+  if (savedIdx >= 0 && isLevelUnlocked(saveState, CAMPAIGN_LEVELS[savedIdx])) {
+    return savedIdx;
+  }
+  return 0;
+}
+
+function findNextPlayableLevelIndex(): number | null {
+  if (currentLevelIndex < CAMPAIGN_LEVELS.length - 1) {
+    const nextLvl = CAMPAIGN_LEVELS[currentLevelIndex + 1];
+    if (isLevelUnlocked(saveState, nextLvl)) {
+      return currentLevelIndex + 1;
+    }
+    // Current chapter isn't sufficiently solved yet to unlock the next chapter —
+    // guide player to the first unsolved sheet in the current chapter.
+    const sameChapterUnsolved = getChapterLevels(currentLevel.chapter).find(
+      (l) => l.id !== currentLevel.id && !saveState.levels[l.id]?.completed
+    );
+    if (sameChapterUnsolved) {
+      return sameChapterUnsolved.index - 1;
+    }
+  }
+  return null;
 }
 
 function loadLevel(index: number, updateUrl = false): void {
   const clamped = Math.max(0, Math.min(CAMPAIGN_LEVELS.length - 1, index));
+  const candidate = CAMPAIGN_LEVELS[clamped];
+  if (!isLevelUnlocked(saveState, candidate)) {
+    return;
+  }
+
   currentLevelIndex = clamped;
-  currentLevel = CAMPAIGN_LEVELS[clamped];
+  currentLevel = candidate;
 
   saveState.lastLevelId = currentLevel.id;
   writeSave(saveState);
@@ -293,8 +367,10 @@ function loadLevel(index: number, updateUrl = false): void {
   ripples = [];
   solvedCurrentRun = false;
   solvedPulseAt = null;
+  lastUnlockedChapterNotice = null;
   hoverCell = null;
   hoveredDir = null;
+  pendingDotTap = null;
 
   // Reset tool selections cleanly to unlocked options for this level
   if (!currentLevel.inks.includes(selectedInk)) {
@@ -310,7 +386,7 @@ function loadLevel(index: number, updateUrl = false): void {
     selectedDist = currentLevel.distances[0];
   }
 
-  showFullLandingPreview = currentLevel.previewByDefault;
+  showFullLandingPreview = isPreviewLockedOff(currentLevel) ? false : currentLevel.previewByDefault;
   levelHints = buildProgressiveHints(currentLevel);
   revealedHintStage = 0;
 
@@ -328,7 +404,9 @@ function resetLevel(): void {
   actionHistory = [];
   solvedCurrentRun = false;
   solvedPulseAt = null;
+  lastUnlockedChapterNotice = null;
   ripples = [];
+  pendingDotTap = null;
   winBanner.classList.add('hidden');
   syncDynamicUI();
   scheduleRender();
@@ -353,7 +431,7 @@ function undoMove(): void {
 // GAME ACTIONS
 // ============================================================================
 function performDot(x: number, y: number): void {
-  if (activeAnimation) return;
+  if (activeAnimation || solvedCurrentRun) return;
   if (board.wax[y * board.width + x]) return;
 
   undoStack.push({
@@ -385,13 +463,14 @@ function performDot(x: number, y: number): void {
 }
 
 function performWash(dirOverride?: Direction): void {
-  if (activeAnimation) return;
+  if (activeAnimation || solvedCurrentRun) return;
   const dir = dirOverride ?? selectedDir;
   if (!currentLevel.directions.includes(dir)) return;
   selectedDir = dir;
 
   if (!boardHasAnyPigment(board)) {
-    cellInspectorEl.textContent = 'Place at least one drop of ink on the paper before running solvent.';
+    cellInspectorEl.textContent =
+      'Place at least one drop of ink on the paper before running solvent.';
     return;
   }
 
@@ -428,26 +507,49 @@ function performWash(dirOverride?: Direction): void {
 function afterBoardSettled(): void {
   const solved = isLevelSolved(board, currentLevel);
   if (solved && !solvedCurrentRun) {
+    const prevHighestChapter = getHighestUnlockedChapter(saveState);
     solvedCurrentRun = true;
     solvedPulseAt = performance.now();
+    hoverCell = null;
+    hoveredDir = null;
+    pendingDotTap = null;
+    hintBanner.classList.add('hidden');
+
     const moves = actionHistory.length;
     const par = currentLevel.canonicalSolution.length;
     recordCompletion(saveState, currentLevel.id, moves);
+
+    const newHighestChapter = getHighestUnlockedChapter(saveState);
+    lastUnlockedChapterNotice =
+      newHighestChapter > prevHighestChapter ? newHighestChapter : null;
+
     sound.playWin();
 
     winHeadline.textContent = `Solved in ${moves} ${moves === 1 ? 'move' : 'moves'}`;
+    const unlockSuffix = lastUnlockedChapterNotice
+      ? ` · Chapter ${lastUnlockedChapterNotice} & Field Guide unlocked!`
+      : '';
     if (moves <= par) {
       winBadge.textContent = 'Optimal ★';
-      winSubline.textContent = `Par ${par} ★ · Clean separation`;
+      winSubline.textContent = `Par ${par} ★ · Clean separation${unlockSuffix}`;
     } else {
       winBadge.textContent = 'Sheet Matched';
       winSubline.textContent = `Par ${par} · You can trim ${moves - par} ${
         moves - par === 1 ? 'move' : 'moves'
-      }`;
+      }${unlockSuffix}`;
     }
 
     const isLast = currentLevelIndex === CAMPAIGN_LEVELS.length - 1;
-    btnNextLevel.textContent = isLast ? 'Campaign Complete ★' : 'Next Level →';
+    const nextIdx = findNextPlayableLevelIndex();
+    if (isLast) {
+      btnNextLevel.textContent = 'Campaign Complete ★';
+    } else if (nextIdx !== null && nextIdx === currentLevelIndex + 1) {
+      btnNextLevel.textContent = 'Next Level →';
+    } else if (nextIdx !== null) {
+      btnNextLevel.textContent = `Continue Ch.${currentLevel.chapter} →`;
+    } else {
+      btnNextLevel.textContent = 'Open Map';
+    }
     winBanner.classList.remove('hidden');
   } else if (!solved) {
     solvedCurrentRun = false;
@@ -487,8 +589,9 @@ function renderInkTray(): void {
     btn.className = `ink-bottle-btn${isActive ? ' active' : ''}`;
     btn.setAttribute('role', 'radio');
     btn.setAttribute('aria-checked', String(isActive));
+    btn.disabled = solvedCurrentRun || activeAnimation !== null;
 
-    // Order pigment pips by the active solvent's speed order so players feel the flip immediately!
+    // Order pigment pips by the active solvent's speed order so players feel the flip immediately
     const orderedPigments = solventOrder.filter((p) => meta.pigments.includes(p));
     const pipsHtml = orderedPigments
       .map((p) => {
@@ -502,7 +605,10 @@ function renderInkTray(): void {
       ${buildBottleSVG(meta.bottleColor, isActive)}
       <div class="bottle-info">
         <div class="bottle-top-row">
-          <span class="bottle-name">${meta.name}</span>
+          <span class="bottle-name-wrap">
+            <span class="bottle-swatch-dot" style="background:${meta.bottleColor}" aria-hidden="true"></span>
+            <span class="bottle-name">${meta.name}</span>
+          </span>
           <span class="bottle-key">${meta.keyHint}</span>
         </div>
         <div class="bottle-recipe">${pipsHtml}</div>
@@ -510,8 +616,10 @@ function renderInkTray(): void {
     `;
 
     btn.addEventListener('click', () => {
+      if (solvedCurrentRun || activeAnimation) return;
       selectedInk = inkId;
       renderInkTray();
+      updateCellInspector();
       scheduleRender();
     });
 
@@ -555,6 +663,7 @@ function renderPigmentBudget(): void {
     )
     .join('');
   pigmentBudgetEl.innerHTML = items;
+  pigmentBudgetMobileEl.innerHTML = items;
 }
 
 function renderHistoryRibbon(): void {
@@ -585,13 +694,31 @@ function describeCellState(c: CellState): string {
 }
 
 function updateCellInspector(): void {
+  const total = currentLevel.target.length;
+
+  if (solvedCurrentRun) {
+    if (hoverCell) {
+      const { x, y } = hoverCell;
+      const idx = y * board.width + x;
+      const coord = formatCoord(x, y);
+      if (board.wax[idx]) {
+        cellInspectorEl.textContent = `${coord} · Wax barrier`;
+        return;
+      }
+      const live = board.cells[idx];
+      cellInspectorEl.textContent = `${coord} · Matched sheet: ${describeCellState(live)}`;
+      return;
+    }
+    cellInspectorEl.textContent = `Sheet complete · ${total} / ${total} target spots matched · Undo to revise, or Replay / Next`;
+    return;
+  }
+
   if (!hoverCell) {
     const matched = currentLevel.target.filter((t) => {
       const idx = t.y * board.width + t.x;
       return cellsEqual(board.cells[idx], targetBoard.cells[idx]);
     }).length;
-    const total = currentLevel.target.length;
-    cellInspectorEl.textContent = `Target spots matched: ${matched} / ${total} · Click any open cell to drop ${INK_META[selectedInk].name} ink`;
+    cellInspectorEl.textContent = `Target spots matched: ${matched} / ${total} · Tap or click an open cell to drop ${INK_META[selectedInk].name} ink`;
     return;
   }
 
@@ -615,40 +742,97 @@ function updateCellInspector(): void {
   }
 }
 
-function syncDynamicUI(): void {
-  movesValueEl.textContent = String(actionHistory.length);
+function updateLevelNavButtons(): void {
+  btnPrevLevel.disabled = currentLevelIndex === 0;
+  if (currentLevelIndex >= CAMPAIGN_LEVELS.length - 1) {
+    btnNextLevelTop.disabled = true;
+    btnNextLevelTop.title = 'Final sheet';
+    return;
+  }
+  const nextLvl = CAMPAIGN_LEVELS[currentLevelIndex + 1];
+  const unlocked = isLevelUnlocked(saveState, nextLvl);
+  btnNextLevelTop.disabled = !unlocked;
+  if (unlocked) {
+    btnNextLevelTop.title = `Next level (${nextLvl.id})`;
+  } else {
+    const req = requiredClearsForChapter(currentLevel.chapter);
+    const solved = getChapterSolvedCount(saveState, currentLevel.chapter);
+    btnNextLevelTop.title = `Solve ${req} sheets in Chapter ${currentLevel.chapter} (${solved}/${req}) to unlock Chapter ${nextLvl.chapter}`;
+  }
+}
 
-  // Par policy: hide par until first completion!
+function syncDynamicUI(): void {
+  const movesStr = String(actionHistory.length);
+  movesValueEl.textContent = movesStr;
+  movesValueMobileEl.textContent = movesStr;
+
+  // Par policy: hide par until first completion
   const prog = saveState.levels[currentLevel.id];
   const par = currentLevel.canonicalSolution.length;
   if (prog?.completed) {
+    const parText = `Best ${prog.bestMoves} · Par ${par}${prog.bestMoves <= par ? ' ★' : ''}`;
     parPillEl.classList.remove('hidden');
-    parPillEl.textContent = `Best ${prog.bestMoves} · Par ${par}${prog.bestMoves <= par ? ' ★' : ''}`;
+    parPillEl.textContent = parText;
+    parPillMobileEl.classList.remove('hidden');
+    parPillMobileEl.textContent = `Par ${par}${prog.bestMoves <= par ? ' ★' : ''}`;
   } else {
     parPillEl.classList.add('hidden');
+    parPillMobileEl.classList.add('hidden');
   }
+
+  paperSheetEl.classList.toggle('is-solved', solvedCurrentRun);
+  controlsColumnEl.classList.toggle('is-solved', solvedCurrentRun);
 
   btnUndo.disabled = undoStack.length === 0 || activeAnimation !== null;
   btnReset.disabled = actionHistory.length === 0 || activeAnimation !== null;
+  updateLevelNavButtons();
 
-  // Preview button state
-  btnPreviewToggle.setAttribute('aria-pressed', String(showFullLandingPreview));
-  washPreviewStatusEl.textContent = showFullLandingPreview
-    ? 'Landing preview ON'
-    : 'Intuition mode (preview OFF)';
+  // Preview button state (locked off in Chapter 9 Mastery)
+  const previewLocked = isPreviewLockedOff(currentLevel);
+  btnPreviewToggle.disabled = previewLocked;
+  btnPreviewToggle.classList.toggle('is-locked', previewLocked);
+  btnPreviewToggle.setAttribute(
+    'aria-pressed',
+    String(!previewLocked && showFullLandingPreview)
+  );
+  if (previewLocked) {
+    previewToggleLabelEl.textContent = 'Locked';
+    btnPreviewToggle.title = 'Landing preview is locked off during Chapter 9 Mastery';
+  } else {
+    previewToggleLabelEl.textContent = 'Preview';
+    btnPreviewToggle.title = 'Toggle landing preview markers (P)';
+  }
 
-  // Solvent styling
+  if (solvedCurrentRun) {
+    inkPanelHintEl.textContent = 'Sheet complete';
+    washPreviewStatusEl.textContent = 'Sheet complete';
+  } else {
+    inkPanelHintEl.textContent = 'Tap or click paper to place';
+    washPreviewStatusEl.textContent = previewLocked
+      ? 'Mastery · Preview locked off'
+      : showFullLandingPreview
+        ? 'Landing preview ON'
+        : 'Intuition mode (preview OFF)';
+  }
+
+  const controlsDisabled = solvedCurrentRun || activeAnimation !== null;
+
+  // Solvent styling & disabled state
   washCardEl.classList.toggle('is-ethanol', selectedSolvent === 'ethanol');
   btnSolventWater.classList.toggle('active', selectedSolvent === 'water');
   btnSolventWater.setAttribute('aria-checked', String(selectedSolvent === 'water'));
+  btnSolventWater.disabled = controlsDisabled;
   btnSolventEthanol.classList.toggle('active', selectedSolvent === 'ethanol');
   btnSolventEthanol.setAttribute('aria-checked', String(selectedSolvent === 'ethanol'));
+  btnSolventEthanol.disabled = controlsDisabled;
 
   // Distance buttons
   btnDist4.classList.toggle('active', selectedDist === 4);
   btnDist4.setAttribute('aria-checked', String(selectedDist === 4));
+  btnDist4.disabled = controlsDisabled;
   btnDist8.classList.toggle('active', selectedDist === 8);
   btnDist8.setAttribute('aria-checked', String(selectedDist === 8));
+  btnDist8.disabled = controlsDisabled;
 
   // Direction buttons
   const dirButtons: Direction[] = ['N', 'W', 'E', 'S'];
@@ -660,14 +844,21 @@ function syncDynamicUI(): void {
     b.classList.toggle('hidden', !unlocked);
     b.classList.toggle('active', d === selectedDir);
     b.setAttribute('aria-checked', String(d === selectedDir));
+    b.disabled = controlsDisabled;
   }
 
   // Run wash CTA button
   const sMeta = SOLVENT_META[selectedSolvent];
   const dMeta = DIR_META[selectedDir];
-  runWashLabelEl.textContent = `Run ${sMeta.name} ${dMeta.arrow} ${selectedDist}`;
-  runWashSubEl.textContent = `Soak from ${dMeta.fromEdge} edge · Space`;
-  btnRunWash.disabled = activeAnimation !== null || !boardHasAnyPigment(board);
+  if (solvedCurrentRun) {
+    runWashLabelEl.textContent = 'Sheet Matched ✓';
+    runWashSubEl.textContent = 'Use Undo to revise or Next Level';
+    btnRunWash.disabled = true;
+  } else {
+    runWashLabelEl.textContent = `Run ${sMeta.name} ${dMeta.arrow} ${selectedDist}`;
+    runWashSubEl.textContent = `Soak from ${dMeta.fromEdge} edge · Space`;
+    btnRunWash.disabled = activeAnimation !== null || !boardHasAnyPigment(board);
+  }
 
   renderInkTray();
   renderRfRuler();
@@ -688,12 +879,14 @@ function syncAllUI(): void {
     teachingNoteEl.classList.add('hidden');
   }
 
-  btnPrevLevel.disabled = currentLevelIndex === 0;
-  btnNextLevelTop.disabled = currentLevelIndex === CAMPAIGN_LEVELS.length - 1;
-
   // Progressive control disclosure per chapter
-  solventBlockEl.classList.toggle('hidden', currentLevel.solvents.length <= 1);
-  distanceBlockEl.classList.toggle('hidden', currentLevel.distances.length <= 1);
+  const showSolvent = currentLevel.solvents.length > 1;
+  const showDistance = currentLevel.distances.length > 1;
+  solventBlockEl.classList.toggle('hidden', !showSolvent);
+  distanceBlockEl.classList.toggle('hidden', !showDistance);
+  washModifiersRowEl.classList.toggle('hidden', !showSolvent && !showDistance);
+  washModifiersRowEl.classList.toggle('has-both', showSolvent && showDistance);
+
   const hasDeepInChapter =
     currentLevel.chapter >= 4 ||
     currentLevel.target.some((t) => (t.B ?? 0) >= 2 || (t.P ?? 0) >= 2 || (t.Y ?? 0) >= 2);
@@ -710,6 +903,7 @@ function syncAllUI(): void {
   btnLabelsToggle.setAttribute('aria-pressed', String(showLetterLabels));
   btnSoundToggle.setAttribute('aria-pressed', String(sound.enabled));
   soundIconEl.textContent = sound.enabled ? '♪' : '✕';
+  soundLabelEl.textContent = sound.enabled ? 'Sound' : 'Muted';
 
   renderPigmentBudget();
   syncDynamicUI();
@@ -729,11 +923,14 @@ function showHintStage(stage: number): void {
 }
 
 // ============================================================================
-// CAMPAIGN LEVEL MAP MODAL
+// CAMPAIGN LEVEL MAP MODAL (CHAPTER-GATED + DELIBERATE FREE PLAY UNLOCK)
 // ============================================================================
-function openLevelsModal(): void {
+function renderLevelsModal(): void {
   const solvedCount = CAMPAIGN_LEVELS.filter((l) => saveState.levels[l.id]?.completed).length;
-  campaignProgressSummary.textContent = `${solvedCount} / ${CAMPAIGN_LEVELS.length} sheets matched`;
+  const highestCh = getHighestUnlockedChapter(saveState);
+  campaignProgressSummary.textContent = `${solvedCount} / ${CAMPAIGN_LEVELS.length} sheets matched · ${highestCh} / 9 chapters unlocked${
+    saveState.freePlayUnlocked ? ' (Free Play)' : ''
+  }`;
 
   levelsGridContainer.innerHTML = '';
   const chapters = new Map<number, LevelDef[]>();
@@ -744,12 +941,22 @@ function openLevelsModal(): void {
   }
 
   for (const [chNum, levels] of chapters.entries()) {
+    const unlocked = isChapterUnlocked(saveState, chNum);
     const group = document.createElement('div');
+    group.className = `chapter-group${unlocked ? '' : ' is-locked'}`;
     const solvedInCh = levels.filter((l) => saveState.levels[l.id]?.completed).length;
 
     const title = document.createElement('h3');
     title.className = 'chapter-group-title';
-    title.innerHTML = `<span>Chapter ${chNum} · ${levels[0].chapterTitle}</span><span>${solvedInCh}/${levels.length}</span>`;
+    if (unlocked) {
+      const masteryTag = chNum === 9 ? ' · Preview Locked' : '';
+      title.innerHTML = `<span>Chapter ${chNum} · ${levels[0].chapterTitle}${masteryTag}</span><span>${solvedInCh}/${levels.length}</span>`;
+    } else {
+      const prevReq = requiredClearsForChapter(chNum - 1);
+      const prevSolved = getChapterSolvedCount(saveState, chNum - 1);
+      const prevTotal = getChapterLevels(chNum - 1).length;
+      title.innerHTML = `<span>🔒 Chapter ${chNum} · Locked</span><span class="lock-req">Solve ${prevReq}/${prevTotal} in Ch.${chNum - 1} (${prevSolved}/${prevReq})</span>`;
+    }
     group.appendChild(title);
 
     const grid = document.createElement('div');
@@ -760,20 +967,30 @@ function openLevelsModal(): void {
       const par = lvl.canonicalSolution.length;
       const tile = document.createElement('button');
       tile.type = 'button';
-      tile.className = `level-tile${lvl.id === currentLevel.id ? ' current' : ''}${
-        prog?.completed ? ' solved' : ''
-      }`;
-      const statusHtml = prog?.completed
-        ? `<span class="tile-status">${prog.bestMoves}/${par}${prog.bestMoves <= par ? ' ★' : ' ✓'}</span>`
-        : `<span></span>`;
-      tile.innerHTML = `
-        <div class="tile-top"><span>${lvl.id}</span>${statusHtml}</div>
-        <div class="tile-title">${lvl.title}</div>
-      `;
-      tile.addEventListener('click', () => {
-        closeLevelsModal();
-        loadLevel(lvl.index - 1, true);
-      });
+
+      if (unlocked) {
+        tile.className = `level-tile${lvl.id === currentLevel.id ? ' current' : ''}${
+          prog?.completed ? ' solved' : ''
+        }`;
+        const statusHtml = prog?.completed
+          ? `<span class="tile-status">${prog.bestMoves}/${par}${prog.bestMoves <= par ? ' ★' : ' ✓'}</span>`
+          : `<span></span>`;
+        tile.innerHTML = `
+          <div class="tile-top"><span>${lvl.id}</span>${statusHtml}</div>
+          <div class="tile-title">${lvl.title}</div>
+        `;
+        tile.addEventListener('click', () => {
+          closeLevelsModal();
+          loadLevel(lvl.index - 1, true);
+        });
+      } else {
+        tile.className = 'level-tile locked';
+        tile.disabled = true;
+        tile.innerHTML = `
+          <div class="tile-top"><span>${lvl.id}</span><span class="tile-lock-icon" aria-hidden="true">🔒</span></div>
+          <div class="tile-title">Locked</div>
+        `;
+      }
       grid.appendChild(tile);
     }
 
@@ -781,15 +998,62 @@ function openLevelsModal(): void {
     levelsGridContainer.appendChild(group);
   }
 
+  // Deliberate Free Play unlock control in modal footer
+  freeplayConfirmEl.classList.add('hidden');
+  btnFreeplayToggle.classList.remove('hidden');
+  btnFreeplayToggle.textContent = saveState.freePlayUnlocked
+    ? 'Restore chapter progression lock'
+    : 'Unlock all chapters (Free Play)';
+}
+
+function openLevelsModal(): void {
+  renderLevelsModal();
   levelsModal.classList.remove('hidden');
 }
 
 function closeLevelsModal(): void {
+  freeplayConfirmEl.classList.add('hidden');
   levelsModal.classList.add('hidden');
 }
 
 // ============================================================================
-// EVENT LISTENERS (MOUSE, TOUCH & KEYBOARD)
+// PROGRESS-GATED FIELD GUIDE MODAL
+// ============================================================================
+function openGuideModal(): void {
+  const highestCh = getHighestUnlockedChapter(saveState);
+  const unlockedCount = GUIDE_MECHANISMS.filter((m) => m.unlockChapter <= highestCh).length;
+
+  guideProgressSummaryEl.textContent = `${unlockedCount} of ${GUIDE_MECHANISMS.length} mechanisms unlocked by progress`;
+  guideEntriesContainerEl.innerHTML = '';
+
+  for (const entry of GUIDE_MECHANISMS) {
+    const unlocked = entry.unlockChapter <= highestCh;
+    const sec = document.createElement('div');
+    sec.className = `guide-section${unlocked ? '' : ' guide-section-locked'}`;
+    if (unlocked) {
+      sec.innerHTML = `
+        <h4>Chapter ${entry.unlockChapter} · ${entry.title}</h4>
+        ${entry.bodyHtml}
+      `;
+    } else {
+      sec.innerHTML = `
+        <h4>🔒 Chapter ${entry.unlockChapter} · Locked</h4>
+        <p class="guide-locked-copy">Reach Chapter ${entry.unlockChapter} to unlock this mechanism in the Field Guide.</p>
+      `;
+    }
+    guideEntriesContainerEl.appendChild(sec);
+  }
+
+  guideShortcutsRowEl.innerHTML = buildUnlockedShortcutsHtml(highestCh);
+  guideModal.classList.remove('hidden');
+}
+
+function closeGuideModal(): void {
+  guideModal.classList.add('hidden');
+}
+
+// ============================================================================
+// EVENT LISTENERS (SCROLL-SAFE TOUCH, MOUSE & KEYBOARD)
 // ============================================================================
 function getCanvasCellFromPointer(ev: PointerEvent): { x: number; y: number } | null {
   if (!lastGeom) return null;
@@ -799,15 +1063,112 @@ function getCanvasCellFromPointer(ev: PointerEvent): { x: number; y: number } | 
   return pixelToCell(px, py, lastGeom, board.width, board.height);
 }
 
+window.addEventListener(
+  'scroll',
+  () => {
+    lastScrollAt = performance.now();
+    if (pendingDotTap) {
+      pendingDotTap.canceled = true;
+    }
+  },
+  { passive: true }
+);
+
+paperCanvas.addEventListener('pointerdown', (ev) => {
+  if (ev.button !== 0 && ev.pointerType === 'mouse') return;
+  if (solvedCurrentRun || activeAnimation) return;
+
+  activePointerIds.add(ev.pointerId);
+  if (activePointerIds.size > 1) {
+    // Multi-touch gesture (e.g. pinch) — never place ink
+    if (pendingDotTap) pendingDotTap.canceled = true;
+    pendingDotTap = null;
+    return;
+  }
+
+  const cell = getCanvasCellFromPointer(ev);
+  if (!cell || board.wax[cell.y * board.width + cell.x]) {
+    pendingDotTap = null;
+    return;
+  }
+
+  pendingDotTap = {
+    pointerId: ev.pointerId,
+    pointerType: ev.pointerType,
+    startX: ev.clientX,
+    startY: ev.clientY,
+    startScrollX: window.scrollX,
+    startScrollY: window.scrollY,
+    cell,
+    canceled: false,
+  };
+});
+
 paperCanvas.addEventListener('pointermove', (ev) => {
+  if (pendingDotTap && ev.pointerId === pendingDotTap.pointerId && !pendingDotTap.canceled) {
+    const movedPx = Math.hypot(
+      ev.clientX - pendingDotTap.startX,
+      ev.clientY - pendingDotTap.startY
+    );
+    const scrolled =
+      Math.abs(window.scrollX - pendingDotTap.startScrollX) > 1 ||
+      Math.abs(window.scrollY - pendingDotTap.startScrollY) > 1;
+    if (movedPx > TAP_MOVE_THRESHOLD_PX || scrolled) {
+      pendingDotTap.canceled = true;
+    }
+  }
+
   if (ev.pointerType === 'touch') return;
   const cell = getCanvasCellFromPointer(ev);
-  const changed =
-    cell?.x !== hoverCell?.x || cell?.y !== hoverCell?.y;
+  const changed = cell?.x !== hoverCell?.x || cell?.y !== hoverCell?.y;
   if (changed) {
     hoverCell = cell;
     updateCellInspector();
     scheduleRender();
+  }
+});
+
+paperCanvas.addEventListener('pointercancel', (ev) => {
+  activePointerIds.delete(ev.pointerId);
+  if (pendingDotTap?.pointerId === ev.pointerId) {
+    pendingDotTap = null;
+  }
+});
+
+paperCanvas.addEventListener('pointerup', (ev) => {
+  activePointerIds.delete(ev.pointerId);
+  if (!pendingDotTap || pendingDotTap.pointerId !== ev.pointerId) return;
+
+  const tap = pendingDotTap;
+  pendingDotTap = null;
+
+  if (tap.canceled || solvedCurrentRun || activeAnimation) return;
+
+  const movedPx = Math.hypot(ev.clientX - tap.startX, ev.clientY - tap.startY);
+  const scrolled =
+    Math.abs(window.scrollX - tap.startScrollX) > 1 ||
+    Math.abs(window.scrollY - tap.startScrollY) > 1;
+  const recentScroll = performance.now() - lastScrollAt < 120;
+  if (movedPx > TAP_MOVE_THRESHOLD_PX || scrolled || recentScroll) return;
+
+  const endCell = getCanvasCellFromPointer(ev);
+  if (!endCell || endCell.x !== tap.cell.x || endCell.y !== tap.cell.y) return;
+
+  hoverCell = ev.pointerType === 'mouse' ? endCell : null;
+  performDot(endCell.x, endCell.y);
+});
+
+window.addEventListener('pointerup', (ev) => {
+  activePointerIds.delete(ev.pointerId);
+  if (pendingDotTap?.pointerId === ev.pointerId) {
+    pendingDotTap = null;
+  }
+});
+
+window.addEventListener('pointercancel', (ev) => {
+  activePointerIds.delete(ev.pointerId);
+  if (pendingDotTap?.pointerId === ev.pointerId) {
+    pendingDotTap = null;
   }
 });
 
@@ -819,22 +1180,16 @@ paperCanvas.addEventListener('pointerleave', () => {
   }
 });
 
-paperCanvas.addEventListener('pointerdown', (ev) => {
-  if (ev.button !== 0 && ev.pointerType === 'mouse') return;
-  const cell = getCanvasCellFromPointer(ev);
-  if (!cell) return;
-  hoverCell = ev.pointerType === 'mouse' ? cell : null;
-  performDot(cell.x, cell.y);
-});
-
 // Solvent switching
 btnSolventWater.addEventListener('click', () => {
+  if (solvedCurrentRun || activeAnimation) return;
   selectedSolvent = 'water';
   syncDynamicUI();
   scheduleRender();
 });
 
 btnSolventEthanol.addEventListener('click', () => {
+  if (solvedCurrentRun || activeAnimation) return;
   if (!currentLevel.solvents.includes('ethanol')) return;
   selectedSolvent = 'ethanol';
   syncDynamicUI();
@@ -843,23 +1198,25 @@ btnSolventEthanol.addEventListener('click', () => {
 
 // Distance switching
 btnDist4.addEventListener('click', () => {
+  if (solvedCurrentRun || activeAnimation) return;
   selectedDist = 4;
   syncDynamicUI();
   scheduleRender();
 });
 
 btnDist8.addEventListener('click', () => {
+  if (solvedCurrentRun || activeAnimation) return;
   if (!currentLevel.distances.includes(8)) return;
   selectedDist = 8;
   syncDynamicUI();
   scheduleRender();
 });
 
-// Direction buttons: aim & preview on hover/tap; double-tap or click Run Wash to commit
+// Direction buttons: aim & preview on hover/tap; click Run Wash to commit
 for (const dir of ['N', 'W', 'E', 'S'] as Direction[]) {
   const btn = $<HTMLButtonElement>(`btn-dir-${dir}`);
   btn.addEventListener('pointerenter', (ev) => {
-    if (ev.pointerType === 'mouse') {
+    if (ev.pointerType === 'mouse' && !solvedCurrentRun) {
       hoveredDir = dir;
       scheduleRender();
     }
@@ -871,6 +1228,7 @@ for (const dir of ['N', 'W', 'E', 'S'] as Direction[]) {
     }
   });
   btn.addEventListener('click', () => {
+    if (solvedCurrentRun || activeAnimation) return;
     if (!currentLevel.directions.includes(dir)) return;
     selectedDir = dir;
     hoveredDir = null;
@@ -906,6 +1264,10 @@ btnCloseHint.addEventListener('click', () => {
 });
 
 btnPreviewToggle.addEventListener('click', () => {
+  if (isPreviewLockedOff(currentLevel)) {
+    cellInspectorEl.textContent = 'Landing preview is locked off during Chapter 9 Mastery.';
+    return;
+  }
   showFullLandingPreview = !showFullLandingPreview;
   syncDynamicUI();
   scheduleRender();
@@ -926,6 +1288,7 @@ btnSoundToggle.addEventListener('click', () => {
   writeSave(saveState);
   btnSoundToggle.setAttribute('aria-pressed', String(sound.enabled));
   soundIconEl.textContent = sound.enabled ? '♪' : '✕';
+  soundLabelEl.textContent = sound.enabled ? 'Sound' : 'Muted';
 });
 
 btnPrevLevel.addEventListener('click', () => {
@@ -933,13 +1296,16 @@ btnPrevLevel.addEventListener('click', () => {
 });
 
 btnNextLevelTop.addEventListener('click', () => {
-  if (currentLevelIndex < CAMPAIGN_LEVELS.length - 1) loadLevel(currentLevelIndex + 1, true);
+  if (currentLevelIndex < CAMPAIGN_LEVELS.length - 1) {
+    loadLevel(currentLevelIndex + 1, true);
+  }
 });
 
 btnReplayLevel.addEventListener('click', () => loadLevel(currentLevelIndex, false));
 btnNextLevel.addEventListener('click', () => {
-  if (currentLevelIndex < CAMPAIGN_LEVELS.length - 1) {
-    loadLevel(currentLevelIndex + 1, true);
+  const nextIdx = findNextPlayableLevelIndex();
+  if (nextIdx !== null) {
+    loadLevel(nextIdx, true);
   } else {
     openLevelsModal();
   }
@@ -951,10 +1317,38 @@ levelsModal.addEventListener('click', (ev) => {
   if (ev.target === levelsModal) closeLevelsModal();
 });
 
-btnGuide.addEventListener('click', () => guideModal.classList.remove('hidden'));
-btnCloseGuide.addEventListener('click', () => guideModal.classList.add('hidden'));
+btnFreeplayToggle.addEventListener('click', () => {
+  if (saveState.freePlayUnlocked) {
+    saveState.freePlayUnlocked = false;
+    writeSave(saveState);
+    if (!isLevelUnlocked(saveState, currentLevel)) {
+      loadLevel(0, true);
+    } else {
+      updateLevelNavButtons();
+    }
+    renderLevelsModal();
+  } else {
+    btnFreeplayToggle.classList.add('hidden');
+    freeplayConfirmEl.classList.remove('hidden');
+  }
+});
+
+btnFreeplayConfirm.addEventListener('click', () => {
+  saveState.freePlayUnlocked = true;
+  writeSave(saveState);
+  updateLevelNavButtons();
+  renderLevelsModal();
+});
+
+btnFreeplayCancel.addEventListener('click', () => {
+  freeplayConfirmEl.classList.add('hidden');
+  btnFreeplayToggle.classList.remove('hidden');
+});
+
+btnGuide.addEventListener('click', openGuideModal);
+btnCloseGuide.addEventListener('click', closeGuideModal);
 guideModal.addEventListener('click', (ev) => {
-  if (ev.target === guideModal) guideModal.classList.add('hidden');
+  if (ev.target === guideModal) closeGuideModal();
 });
 
 // Keyboard shortcuts
@@ -965,7 +1359,7 @@ window.addEventListener('keydown', (ev) => {
 
   if (ev.key === 'Escape') {
     closeLevelsModal();
-    guideModal.classList.add('hidden');
+    closeGuideModal();
     return;
   }
   if (!levelsModal.classList.contains('hidden') || !guideModal.classList.contains('hidden')) {
@@ -984,7 +1378,13 @@ window.addEventListener('keydown', (ev) => {
     btnHint.click();
   } else if (key === 'p') {
     ev.preventDefault();
+    if (isPreviewLockedOff(currentLevel)) {
+      cellInspectorEl.textContent = 'Landing preview is locked off during Chapter 9 Mastery.';
+      return;
+    }
     btnPreviewToggle.click();
+  } else if (solvedCurrentRun || activeAnimation) {
+    return;
   } else if (key === '1' && currentLevel.inks.includes('K')) {
     selectedInk = 'K';
     syncDynamicUI();

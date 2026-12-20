@@ -49,17 +49,23 @@ Work backwards from the separated target sheet to deduce **which ink**, **where*
 ### Grand Finale (`9-4 · Chromatograph`)
 ![Finale Level](screenshots/03-finale.png)
 
-### Mobile Layout (`390×844`)
+### Mobile Mid-Level with Sticky Dock (`390×844`)
 ![Mobile Layout](screenshots/04-mobile.png)
+
+### Mobile Solved State (`390×844`)
+![Mobile Solved](screenshots/05-mobile-solved.png)
+
+### Progress-Gated Field Guide (`390×844`)
+![Mobile Gated Guide](screenshots/06-mobile-gated-guide.png)
 
 ---
 
 ## Campaign & Verification
 
-- **36 curated levels** across **9 chapters**: *Black Isn't Black*, *Recipes*, *Long Reach*, *Deep Dye*, *Crosswinds*, *Timing*, *Ethanol*, *Wax*, and *Synthesis*.
-- **Exhaustively audited** via exact pigment-conservation + suffix run-sequence decomposition (`tools/audit.ts`), cross-verified against brute-force BFS (`src/engine/engine.test.ts`): **0 hard errors, 0 pacing flags, 0 mechanic bypasses**.
+- **36 curated levels** across **9 chapters**: *Black Isn't Black*, *Recipes*, *Long Reach*, *Deep Dye*, *Crosswinds*, *Timing*, *Ethanol*, *Wax*, and *Synthesis* (with chapter unlock gating, progress-gated Field Guide, and locked-off Mastery preview in Chapter 9).
+- **Exhaustively audited** via exact pigment-conservation + suffix run-sequence decomposition (`tools/audit.ts`), cross-verified against brute-force BFS (`src/engine/engine.test.ts`), plus automated 36/36 hint-arithmetic verification: **0 hint mismatches, 0 hard errors, 0 pacing flags, 0 mechanic bypasses**.
 - Full level-by-level audit table (true par, dots, runs, solution count, difficulty curve, mechanics): [`docs/AUDIT.md`](docs/AUDIT.md)
-- Design decisions log (landing preview policy, wax stop-dead rule, reinforced `×2` spots, solver-driven finale tuning): [`docs/DESIGN_LOG.md`](docs/DESIGN_LOG.md)
+- Design decisions log (3-tier preview policy, chapter/guide gating, scroll-safe touch controls, wax stop-dead rule, reinforced `×2` spots, solver-driven finale tuning): [`docs/DESIGN_LOG.md`](docs/DESIGN_LOG.md)
 
 ---
 

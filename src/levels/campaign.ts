@@ -69,11 +69,13 @@ const BLUEPRINTS: LevelBlueprint[] = [
     chapterTitle: "Black Isn't Black",
     title: 'Second Pass',
     subtitle: 'Washes accumulate — separated spots keep travelling.',
+    teachingNote:
+      'Try predicting this one by eye — landing preview starts off here (toggle Preview anytime to check).',
     inks: ['K'],
     solvents: ['water'],
     directions: ['E'],
     distances: [4],
-    previewByDefault: true,
+    previewByDefault: false,
     solution: [dot('K', 1, 4), run('water', 'E', 4), run('water', 'E', 4)],
   },
 
@@ -550,6 +552,8 @@ const BLUEPRINTS: LevelBlueprint[] = [
     chapterTitle: 'Synthesis',
     title: 'Cornerstone',
     subtitle: 'A single drop, two solvents, and one wax wall.',
+    teachingNote:
+      'Chapter 9 Mastery — landing previews are locked off here. Read the sheet using your intuition and the Rf ruler.',
     wax: [[5, 3]],
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water', 'ethanol'],
