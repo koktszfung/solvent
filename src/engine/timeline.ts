@@ -1,239 +1,512 @@
 import {
   BoardState,
+  CORNER_INK_ORDER,
+  DIR_META,
   Direction,
   GameAction,
+  INK_META,
   InkId,
   LevelDef,
+  Pigment,
   SolventId,
+  pigmentSpeed,
 } from './types';
 import { createBoardFromLevel, isLevelSolved, replayActions } from './simulator';
 
-export interface TimelineNode {
+export interface ProgramDrop {
   id: number;
-  action: GameAction;
-  note?: string;
+  ink: InkId;
+  x: number;
+  y: number;
+  /** Timing turn index in [0 .. washes.length]: 0 = before wash 0, k = after wash k-1 */
+  turn: number;
 }
 
-export interface TimelineState {
-  nodes: TimelineNode[];
-  /** Playhead in [0..nodes.length]: board shows state after nodes[0..playhead-1] */
-  playhead: number;
+export interface ProgramWash {
+  id: number;
+  solvent: SolventId;
+  dir: Direction;
+}
+
+export interface ProgramState {
+  drops: ProgramDrop[];
+  washes: ProgramWash[];
   nextId: number;
 }
 
-export function createInitialTimeline(): TimelineState {
+export interface DropTraceSegment {
+  washIndex: number;
+  solvent: SolventId;
+  dir: Direction;
+  pigment: Pigment;
+  fromX: number;
+  fromY: number;
+  toX: number;
+  toY: number;
+  hitWax: boolean;
+  hitEdge: boolean;
+  actualSteps: number;
+}
+
+export interface DropTrace {
+  drop: ProgramDrop;
+  segments: DropTraceSegment[];
+  finalPositions: Array<{ pigment: Pigment; x: number; y: number }>;
+}
+
+export function createInitialProgram(): ProgramState {
   return {
-    nodes: [],
-    playhead: 0,
+    drops: [],
+    washes: [],
     nextId: 1,
   };
 }
 
-export function cloneTimeline(state: TimelineState): TimelineState {
+export function cloneProgram(state: ProgramState): ProgramState {
   return {
-    nodes: state.nodes.map((n) => ({
-      id: n.id,
-      action: { ...n.action },
-      ...(n.note !== undefined ? { note: n.note } : {}),
-    })),
-    playhead: state.playhead,
+    drops: state.drops.map((d) => ({ ...d })),
+    washes: state.washes.map((w) => ({ ...w })),
     nextId: state.nextId,
   };
 }
 
+/** Par / move count = drops + washes. Turns are free structural slots between washes. */
+export function getProgramMoveCount(state: ProgramState): number {
+  return state.drops.length + state.washes.length;
+}
+
+/** Number of timing turns = washes + 1 (turn 0 .. washes.length). */
+export function getTurnCount(state: ProgramState): number {
+  return state.washes.length + 1;
+}
+
 /**
- * Pure board derivation from the timeline program up to `playhead`.
- * The board can NEVER desync from the move list because it is always derived from `nodes`.
+ * Enforces the same-ink-same-cell rule: returns true if another drop of the same ink
+ * already occupies (x, y) in ANY turn of the programme.
  */
-export function deriveBoardAt(
+export function hasSameInkAtCell(
+  state: ProgramState,
+  ink: InkId,
+  x: number,
+  y: number,
+  excludeDropId?: number
+): boolean {
+  return state.drops.some(
+    (d) => d.id !== excludeDropId && d.ink === ink && d.x === x && d.y === y
+  );
+}
+
+/**
+ * All drops originating at cell (x, y), sorted in fixed canonical corner order (G, V, O, K).
+ */
+export function getDropsAtCell(state: ProgramState, x: number, y: number): ProgramDrop[] {
+  const found = state.drops.filter((d) => d.x === x && d.y === y);
+  found.sort(
+    (a, b) => CORNER_INK_ORDER.indexOf(a.ink) - CORNER_INK_ORDER.indexOf(b.ink)
+  );
+  return found;
+}
+
+/**
+ * Convert the programme into canonical turn-by-turn GameActions up to `upToTurn` (inclusive).
+ * Order of drops within the same turn does not affect simulation; we sort deterministically.
+ */
+export function programToActions(state: ProgramState, upToTurn?: number): GameAction[] {
+  const maxTurn =
+    upToTurn === undefined
+      ? state.washes.length
+      : Math.max(0, Math.min(state.washes.length, upToTurn));
+
+  const actions: GameAction[] = [];
+  for (let t = 0; t <= maxTurn; t++) {
+    const turnDrops = state.drops
+      .filter((d) => d.turn === t)
+      .sort(
+        (a, b) =>
+          a.y - b.y ||
+          a.x - b.x ||
+          CORNER_INK_ORDER.indexOf(a.ink) - CORNER_INK_ORDER.indexOf(b.ink)
+      );
+    for (const d of turnDrops) {
+      actions.push({ type: 'dot', ink: d.ink, x: d.x, y: d.y });
+    }
+    if (t < maxTurn) {
+      const w = state.washes[t];
+      actions.push({ type: 'run', solvent: w.solvent, dir: w.dir });
+    }
+  }
+  return actions;
+}
+
+/**
+ * Pure board derivation from the programme up to `upToTurn` (default: final end-of-programme board).
+ * The board can NEVER desync from the programme because it is always derived purely.
+ */
+export function deriveBoardAtTurn(
   level: Pick<LevelDef, 'width' | 'height' | 'wax'>,
-  nodes: readonly TimelineNode[],
-  playhead: number
+  state: ProgramState,
+  upToTurn?: number
 ): BoardState {
-  const clamped = Math.max(0, Math.min(nodes.length, playhead));
-  if (clamped === 0) {
+  if (state.drops.length === 0 && state.washes.length === 0) {
     return createBoardFromLevel(level as LevelDef);
   }
-  const actions = nodes.slice(0, clamped).map((n) => n.action);
+  const actions = programToActions(state, upToTurn);
   return replayActions(level, actions);
 }
 
 /**
- * Derive the final end-of-program board state (used for exact solve detection & move count).
+ * Pure solved check derived directly from the programme at `upToTurn` (default: end of programme).
  */
-export function deriveFinalBoard(
-  level: Pick<LevelDef, 'width' | 'height' | 'wax'>,
-  nodes: readonly TimelineNode[]
-): BoardState {
-  return deriveBoardAt(level, nodes, nodes.length);
-}
-
-export function isTimelineSolved(level: LevelDef, state: TimelineState): boolean {
-  if (state.nodes.length === 0) return false;
-  return isLevelSolved(deriveFinalBoard(level, state.nodes), level);
+export function isProgramSolved(
+  level: LevelDef,
+  state: ProgramState,
+  upToTurn?: number
+): boolean {
+  if (getProgramMoveCount(state) === 0) return false;
+  return isLevelSolved(deriveBoardAtTurn(level, state, upToTurn), level);
 }
 
 /**
- * Insert an action at the current playhead.
- * - When at the end (playhead === nodes.length), appends normally and advances playhead.
- * - When rewound (playhead < nodes.length), inserts at playhead and optionally jumps to end
- *   so later washes immediately re-simulate.
+ * Add a new ink drop to the programme at (x, y) in `turn` (defaults to the latest turn).
+ * Rejects same-ink-same-cell across ALL turns so every drop row is uniquely (ink, cell).
  */
-export function insertActionAtPlayhead(
-  state: TimelineState,
-  action: GameAction,
-  jumpToEndOnMiddleInsert = true
-): { next: TimelineState; insertedIndex: number; reSimulatedCount: number } {
-  const idx = Math.max(0, Math.min(state.nodes.length, state.playhead));
-  const node: TimelineNode = { id: state.nextId, action: { ...action } };
-  const nextNodes = [
-    ...state.nodes.slice(0, idx),
-    node,
-    ...state.nodes.slice(idx),
-  ];
-  const reSimulatedCount = state.nodes.length - idx;
-  const nextPlayhead =
-    reSimulatedCount > 0 && jumpToEndOnMiddleInsert ? nextNodes.length : idx + 1;
-
+export function addDrop(
+  state: ProgramState,
+  ink: InkId,
+  x: number,
+  y: number,
+  turn?: number
+): { next: ProgramState; drop: ProgramDrop | null; rejectedReason?: 'same-ink-same-cell' } {
+  if (hasSameInkAtCell(state, ink, x, y)) {
+    return { next: state, drop: null, rejectedReason: 'same-ink-same-cell' };
+  }
+  const targetTurn =
+    turn === undefined
+      ? state.washes.length
+      : Math.max(0, Math.min(state.washes.length, Math.round(turn)));
+  const drop: ProgramDrop = {
+    id: state.nextId,
+    ink,
+    x,
+    y,
+    turn: targetTurn,
+  };
   return {
     next: {
-      nodes: nextNodes,
-      playhead: nextPlayhead,
+      drops: [...state.drops, drop],
+      washes: state.washes.map((w) => ({ ...w })),
       nextId: state.nextId + 1,
     },
+    drop,
+  };
+}
+
+/**
+ * Move an existing drop to a new cell (x, y) on the board (preserves its turn & ink).
+ * Rejects moves that would collide with another drop of the same ink at (x, y).
+ */
+export function moveDropCell(
+  state: ProgramState,
+  dropId: number,
+  x: number,
+  y: number
+): { next: ProgramState; changed: boolean; rejectedReason?: 'same-ink-same-cell' } {
+  const idx = state.drops.findIndex((d) => d.id === dropId);
+  if (idx < 0) return { next: state, changed: false };
+  const target = state.drops[idx];
+  if (target.x === x && target.y === y) return { next: state, changed: false };
+  if (hasSameInkAtCell(state, target.ink, x, y, dropId)) {
+    return { next: state, changed: false, rejectedReason: 'same-ink-same-cell' };
+  }
+  const nextDrops = state.drops.map((d) => (d.id === dropId ? { ...d, x, y } : { ...d }));
+  return {
+    next: {
+      drops: nextDrops,
+      washes: state.washes.map((w) => ({ ...w })),
+      nextId: state.nextId,
+    },
+    changed: true,
+  };
+}
+
+/**
+ * Shift an existing drop horizontally across wash boundaries to `targetTurn`.
+ */
+export function moveDropTurn(
+  state: ProgramState,
+  dropId: number,
+  targetTurn: number
+): { next: ProgramState; changed: boolean } {
+  const idx = state.drops.findIndex((d) => d.id === dropId);
+  if (idx < 0) return { next: state, changed: false };
+  const clamped = Math.max(0, Math.min(state.washes.length, Math.round(targetTurn)));
+  if (state.drops[idx].turn === clamped) return { next: state, changed: false };
+  const nextDrops = state.drops.map((d) =>
+    d.id === dropId ? { ...d, turn: clamped } : { ...d }
+  );
+  return {
+    next: {
+      drops: nextDrops,
+      washes: state.washes.map((w) => ({ ...w })),
+      nextId: state.nextId,
+    },
+    changed: true,
+  };
+}
+
+/**
+ * Change a drop's ink bottle in-place (rejects same-ink-same-cell collision).
+ */
+export function changeDropInk(
+  state: ProgramState,
+  dropId: number,
+  newInk: InkId
+): { next: ProgramState; changed: boolean; rejectedReason?: 'same-ink-same-cell' } {
+  const idx = state.drops.findIndex((d) => d.id === dropId);
+  if (idx < 0) return { next: state, changed: false };
+  const target = state.drops[idx];
+  if (target.ink === newInk) return { next: state, changed: false };
+  if (hasSameInkAtCell(state, newInk, target.x, target.y, dropId)) {
+    return { next: state, changed: false, rejectedReason: 'same-ink-same-cell' };
+  }
+  const nextDrops = state.drops.map((d) =>
+    d.id === dropId ? { ...d, ink: newInk } : { ...d }
+  );
+  return {
+    next: {
+      drops: nextDrops,
+      washes: state.washes.map((w) => ({ ...w })),
+      nextId: state.nextId,
+    },
+    changed: true,
+  };
+}
+
+/**
+ * Remove a drop row from the programme.
+ */
+export function deleteDrop(
+  state: ProgramState,
+  dropId: number
+): { next: ProgramState; removed: boolean } {
+  const nextDrops = state.drops.filter((d) => d.id !== dropId).map((d) => ({ ...d }));
+  if (nextDrops.length === state.drops.length) return { next: state, removed: false };
+  return {
+    next: {
+      drops: nextDrops,
+      washes: state.washes.map((w) => ({ ...w })),
+      nextId: state.nextId,
+    },
+    removed: true,
+  };
+}
+
+/**
+ * Insert a solvent wash immediately after `afterTurn` (defaults to appending at the end).
+ * Drops placed in turns > afterTurn shift right by +1 so they remain after the new wash.
+ */
+export function addWash(
+  state: ProgramState,
+  solvent: SolventId,
+  dir: Direction,
+  afterTurn?: number
+): { next: ProgramState; wash: ProgramWash; insertedIndex: number } {
+  const idx =
+    afterTurn === undefined
+      ? state.washes.length
+      : Math.max(0, Math.min(state.washes.length, Math.round(afterTurn)));
+  const wash: ProgramWash = {
+    id: state.nextId,
+    solvent,
+    dir,
+  };
+  const nextWashes = [
+    ...state.washes.slice(0, idx).map((w) => ({ ...w })),
+    wash,
+    ...state.washes.slice(idx).map((w) => ({ ...w })),
+  ];
+  const nextDrops = state.drops.map((d) => ({
+    ...d,
+    turn: d.turn > idx ? d.turn + 1 : d.turn,
+  }));
+  return {
+    next: {
+      drops: nextDrops,
+      washes: nextWashes,
+      nextId: state.nextId + 1,
+    },
+    wash,
     insertedIndex: idx,
-    reSimulatedCount,
   };
 }
 
 /**
- * Edit an existing dot node in-place (cell and/or ink) without changing node ordering.
- * Later washes automatically re-simulate when deriving the board.
+ * Update a wash divider's solvent and/or direction in-place.
  */
-export function updateDotNode(
-  state: TimelineState,
-  index: number,
-  patch: { ink?: InkId; x?: number; y?: number },
-  jumpToEnd = true
-): { next: TimelineState; reSimulatedCount: number } {
-  if (index < 0 || index >= state.nodes.length) {
-    return { next: state, reSimulatedCount: 0 };
+export function updateWash(
+  state: ProgramState,
+  washId: number,
+  patch: { solvent?: SolventId; dir?: Direction }
+): { next: ProgramState; changed: boolean } {
+  const idx = state.washes.findIndex((w) => w.id === washId);
+  if (idx < 0) return { next: state, changed: false };
+  const target = state.washes[idx];
+  const nextSolvent = patch.solvent ?? target.solvent;
+  const nextDir = patch.dir ?? target.dir;
+  if (nextSolvent === target.solvent && nextDir === target.dir) {
+    return { next: state, changed: false };
   }
-  const target = state.nodes[index];
-  if (target.action.type !== 'dot') {
-    return { next: state, reSimulatedCount: 0 };
-  }
-  const updated: TimelineNode = {
-    ...target,
-    action: {
-      type: 'dot',
-      ink: patch.ink ?? target.action.ink,
-      x: patch.x ?? target.action.x,
-      y: patch.y ?? target.action.y,
-    },
-  };
-  const nextNodes = state.nodes.slice();
-  nextNodes[index] = updated;
-  const reSimulatedCount = nextNodes.length - 1 - index;
+  const nextWashes = state.washes.map((w) =>
+    w.id === washId ? { ...w, solvent: nextSolvent, dir: nextDir } : { ...w }
+  );
   return {
     next: {
-      nodes: nextNodes,
-      playhead: jumpToEnd ? nextNodes.length : index + 1,
+      drops: state.drops.map((d) => ({ ...d })),
+      washes: nextWashes,
       nextId: state.nextId,
     },
-    reSimulatedCount,
+    changed: true,
   };
 }
 
 /**
- * Edit an existing wash node in-place (solvent and/or direction).
- * Later moves automatically re-simulate when deriving the board.
+ * Swap two washes in-place (keeps drops anchored to their turn indices).
  */
-export function updateRunNode(
-  state: TimelineState,
-  index: number,
-  patch: { solvent?: SolventId; dir?: Direction },
-  jumpToEnd = true
-): { next: TimelineState; reSimulatedCount: number } {
-  if (index < 0 || index >= state.nodes.length) {
-    return { next: state, reSimulatedCount: 0 };
+export function swapWashes(
+  state: ProgramState,
+  indexA: number,
+  indexB: number
+): { next: ProgramState; changed: boolean } {
+  if (
+    indexA === indexB ||
+    indexA < 0 ||
+    indexB < 0 ||
+    indexA >= state.washes.length ||
+    indexB >= state.washes.length
+  ) {
+    return { next: state, changed: false };
   }
-  const target = state.nodes[index];
-  if (target.action.type !== 'run') {
-    return { next: state, reSimulatedCount: 0 };
-  }
-  const updated: TimelineNode = {
-    ...target,
-    action: {
-      type: 'run',
-      solvent: patch.solvent ?? target.action.solvent,
-      dir: patch.dir ?? target.action.dir,
-    },
-  };
-  const nextNodes = state.nodes.slice();
-  nextNodes[index] = updated;
-  const reSimulatedCount = nextNodes.length - 1 - index;
+  const nextWashes = state.washes.map((w) => ({ ...w }));
+  const tmp = nextWashes[indexA];
+  nextWashes[indexA] = nextWashes[indexB];
+  nextWashes[indexB] = tmp;
   return {
     next: {
-      nodes: nextNodes,
-      playhead: jumpToEnd ? nextNodes.length : index + 1,
+      drops: state.drops.map((d) => ({ ...d })),
+      washes: nextWashes,
       nextId: state.nextId,
     },
-    reSimulatedCount,
+    changed: true,
   };
 }
 
 /**
- * Delete a node at `index`, re-simulating all remaining moves cleanly.
+ * Remove a solvent wash divider, cleanly merging the turn after it into the turn before it.
+ * Safe against duplicates because same-ink-same-cell is banned across all turns.
  */
-export function deleteTimelineNode(
-  state: TimelineState,
-  index: number
-): { next: TimelineState; reSimulatedCount: number } {
-  if (index < 0 || index >= state.nodes.length) {
-    return { next: state, reSimulatedCount: 0 };
-  }
-  const nextNodes = [...state.nodes.slice(0, index), ...state.nodes.slice(index + 1)];
-  const reSimulatedCount = Math.max(0, nextNodes.length - index);
+export function deleteWash(
+  state: ProgramState,
+  washId: number
+): { next: ProgramState; removed: boolean } {
+  const idx = state.washes.findIndex((w) => w.id === washId);
+  if (idx < 0) return { next: state, removed: false };
+  const nextWashes = [
+    ...state.washes.slice(0, idx).map((w) => ({ ...w })),
+    ...state.washes.slice(idx + 1).map((w) => ({ ...w })),
+  ];
+  const nextDrops = state.drops.map((d) => ({
+    ...d,
+    turn: d.turn > idx ? d.turn - 1 : d.turn,
+  }));
   return {
     next: {
-      nodes: nextNodes,
-      playhead: nextNodes.length,
+      drops: nextDrops,
+      washes: nextWashes,
       nextId: state.nextId,
     },
-    reSimulatedCount,
+    removed: true,
   };
 }
 
 /**
- * Attach or clear a short player annotation on a timeline node (never affects board/par).
+ * Trace a single drop's constituent pigments from its origin cell across every wash
+ * that occurs after its entry turn (up to `upToTurn`, default end of programme).
+ * Powers live pigment-trail previews when selecting or dragging a drop.
  */
-export function annotateTimelineNode(
-  state: TimelineState,
-  index: number,
-  note: string
-): TimelineState {
-  if (index < 0 || index >= state.nodes.length) return state;
-  const trimmed = note.trim().slice(0, 48);
-  const nextNodes = state.nodes.slice();
-  const prev = nextNodes[index];
-  nextNodes[index] = trimmed
-    ? { ...prev, note: trimmed }
-    : { id: prev.id, action: { ...prev.action } };
-  return {
-    ...state,
-    nodes: nextNodes,
-  };
-}
+export function traceDropThroughProgram(
+  level: Pick<LevelDef, 'width' | 'height' | 'wax'>,
+  state: ProgramState,
+  dropId: number,
+  upToTurn?: number
+): DropTrace | null {
+  const drop = state.drops.find((d) => d.id === dropId);
+  if (!drop) return null;
 
-/**
- * Scrub the playhead to any index in [0..nodes.length] without mutating the move list.
- */
-export function scrubPlayhead(state: TimelineState, playhead: number): TimelineState {
-  const clamped = Math.max(0, Math.min(state.nodes.length, Math.round(playhead)));
-  if (clamped === state.playhead) return state;
-  return {
-    ...state,
-    playhead: clamped,
-  };
+  const maxTurn =
+    upToTurn === undefined
+      ? state.washes.length
+      : Math.max(0, Math.min(state.washes.length, upToTurn));
+
+  if (drop.turn > maxTurn) return null;
+
+  const { width, height } = level;
+  const wax = new Uint8Array(width * height);
+  for (const [wx, wy] of level.wax) {
+    if (wx >= 0 && wx < width && wy >= 0 && wy < height) {
+      wax[wy * width + wx] = 1;
+    }
+  }
+
+  const segments: DropTraceSegment[] = [];
+  const finalPositions: Array<{ pigment: Pigment; x: number; y: number }> = [];
+
+  for (const pigment of INK_META[drop.ink].pigments) {
+    let cx = drop.x;
+    let cy = drop.y;
+
+    for (let wIdx = drop.turn; wIdx < maxTurn; wIdx++) {
+      const w = state.washes[wIdx];
+      const { dx, dy } = DIR_META[w.dir];
+      const steps = pigmentSpeed(w.solvent, pigment);
+      const fromX = cx;
+      const fromY = cy;
+      let actualSteps = 0;
+      let hitWax = false;
+      let hitEdge = false;
+
+      for (let s = 0; s < steps; s++) {
+        const nx = cx + dx;
+        const ny = cy + dy;
+        if (nx < 0 || nx >= width || ny < 0 || ny >= height) {
+          hitEdge = true;
+          break;
+        }
+        if (wax[ny * width + nx]) {
+          hitWax = true;
+          break;
+        }
+        cx = nx;
+        cy = ny;
+        actualSteps++;
+      }
+
+      segments.push({
+        washIndex: wIdx,
+        solvent: w.solvent,
+        dir: w.dir,
+        pigment,
+        fromX,
+        fromY,
+        toX: cx,
+        toY: cy,
+        hitWax,
+        hitEdge,
+        actualSteps,
+      });
+    }
+
+    finalPositions.push({ pigment, x: cx, y: cy });
+  }
+
+  return { drop, segments, finalPositions };
 }

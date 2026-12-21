@@ -1,94 +1,143 @@
 import { describe, expect, it } from 'bun:test';
 import { CAMPAIGN_LEVELS } from '../levels/campaign';
 import {
-  annotateTimelineNode,
-  createInitialTimeline,
-  deleteTimelineNode,
-  deriveBoardAt,
-  insertActionAtPlayhead,
-  isTimelineSolved,
-  scrubPlayhead,
-  updateDotNode,
-  updateRunNode,
+  addDrop,
+  addWash,
+  changeDropInk,
+  createInitialProgram,
+  deleteDrop,
+  deleteWash,
+  deriveBoardAtTurn,
+  getDropsAtCell,
+  getProgramMoveCount,
+  getTurnCount,
+  isProgramSolved,
+  moveDropCell,
+  moveDropTurn,
+  swapWashes,
+  traceDropThroughProgram,
+  updateWash,
 } from './timeline';
 
-describe('Editable timeline state engine', () => {
-  const lvl51 = CAMPAIGN_LEVELS.find((l) => l.id === '5-1')!; // Diagonal: Blk(2,2) · W→ · W↓
+describe('Opus Magnum programme timeline engine (drops × turns + washes)', () => {
+  const lvl41 = CAMPAIGN_LEVELS.find((l) => l.id === '4-1')!; // Grn(2,4) + Prp(2,4) + W→
+  const lvl61 = CAMPAIGN_LEVELS.find((l) => l.id === '6-1')!; // Blk(1,2) · W→ · Blk(6,2) · W↓
+  const lvl94 = CAMPAIGN_LEVELS.find((l) => l.id === '9-4')!; // Finale
 
-  it('rewinds paper cleanly when scrubbing playhead back and forth', () => {
-    let tl = createInitialTimeline();
-    tl = insertActionAtPlayhead(tl, { type: 'dot', ink: 'K', x: 2, y: 2 }).next;
-    tl = insertActionAtPlayhead(tl, { type: 'run', solvent: 'water', dir: 'E' }).next;
-    tl = insertActionAtPlayhead(tl, { type: 'run', solvent: 'water', dir: 'S' }).next;
+  it('bans same-ink-same-cell across all turns while allowing stacked different inks in corner order', () => {
+    let prog = createInitialProgram();
+    const d1 = addDrop(prog, 'V', 2, 4);
+    expect(d1.drop).not.toBeNull();
+    prog = d1.next;
 
-    expect(tl.nodes.length).toBe(3);
-    expect(tl.playhead).toBe(3);
-    expect(isTimelineSolved(lvl51, tl)).toBe(true);
+    // Same ink on same cell in turn 0 is rejected
+    const dupSameTurn = addDrop(prog, 'V', 2, 4);
+    expect(dupSameTurn.drop).toBeNull();
+    expect(dupSameTurn.rejectedReason).toBe('same-ink-same-cell');
 
-    // Scrub back 2 steps -> spots un-separate back to the single unwashed Black dot at (2,2)
-    const rewound = scrubPlayhead(tl, 1);
-    expect(rewound.playhead).toBe(1);
-    const b1 = deriveBoardAt(lvl51, rewound.nodes, rewound.playhead);
-    expect(b1.cells[2 * 9 + 2]).toEqual({ B: 1, P: 1, Y: 1 });
-    expect(b1.cells[3 * 9 + 3]).toEqual({ B: 0, P: 0, Y: 0 });
+    // Different ink on same cell is legal
+    const d2 = addDrop(prog, 'G', 2, 4);
+    expect(d2.drop).not.toBeNull();
+    prog = d2.next;
 
-    // Scrub to 0 -> blank sheet
-    const blank = scrubPlayhead(tl, 0);
-    const b0 = deriveBoardAt(lvl51, blank.nodes, blank.playhead);
-    expect(b0.cells[2 * 9 + 2]).toEqual({ B: 0, P: 0, Y: 0 });
+    // Corner order is strictly G (TL) -> V (TR) -> O (BL) -> K (BR)
+    const stacked = getDropsAtCell(prog, 2, 4);
+    expect(stacked.map((d) => d.ink)).toEqual(['G', 'V']);
+
+    // Adding a wash still forbids same-ink-same-cell in turn 1
+    prog = addWash(prog, 'water', 'E').next;
+    expect(getTurnCount(prog)).toBe(2);
+    const dupLaterTurn = addDrop(prog, 'G', 2, 4, 1);
+    expect(dupLaterTurn.drop).toBeNull();
+    expect(dupLaterTurn.rejectedReason).toBe('same-ink-same-cell');
+
+    // Solving 4-1 with stacked G + V in turn 0 + W→
+    expect(getProgramMoveCount(prog)).toBe(3);
+    expect(isProgramSolved(lvl41, prog)).toBe(true);
   });
 
-  it('re-simulates all later washes when editing an earlier drop cell or ink', () => {
-    // Start with a wrong drop at (1,2) followed by two washes W→, W↓
-    let tl = createInitialTimeline();
-    tl = insertActionAtPlayhead(tl, { type: 'dot', ink: 'G', x: 1, y: 2 }).next;
-    tl = insertActionAtPlayhead(tl, { type: 'run', solvent: 'water', dir: 'E' }).next;
-    tl = insertActionAtPlayhead(tl, { type: 'run', solvent: 'water', dir: 'S' }).next;
-    expect(isTimelineSolved(lvl51, tl)).toBe(false);
+  it('shifts drops horizontally across wash boundaries and re-simulates immediately', () => {
+    // Build 6-1 with BOTH Black drops accidentally placed in Turn 0
+    let prog = createInitialProgram();
+    const b1 = addDrop(prog, 'K', 1, 2, 0);
+    prog = b1.next;
+    const b2 = addDrop(prog, 'K', 6, 2, 0);
+    prog = b2.next;
+    prog = addWash(prog, 'water', 'E').next;
+    prog = addWash(prog, 'water', 'S').next;
 
-    // Jump back two moves and change step #1's cell to (2,2) and ink to Black
-    const moved = updateDotNode(tl, 0, { x: 2, y: 2 }, true);
-    expect(moved.reSimulatedCount).toBe(2);
-    expect(moved.next.playhead).toBe(3);
-    expect(isTimelineSolved(lvl51, moved.next)).toBe(false); // still Green
+    expect(getProgramMoveCount(prog)).toBe(4);
+    expect(isProgramSolved(lvl61, prog)).toBe(false);
 
-    const swapped = updateDotNode(moved.next, 0, { ink: 'K' }, true);
-    expect(swapped.reSimulatedCount).toBe(2);
-    expect(isTimelineSolved(lvl51, swapped.next)).toBe(true);
-    const finalBoard = deriveBoardAt(lvl51, swapped.next.nodes, swapped.next.playhead);
-    expect(finalBoard.cells[3 * 9 + 3]).toEqual({ B: 1, P: 0, Y: 0 });
-    expect(finalBoard.cells[4 * 9 + 4]).toEqual({ B: 0, P: 1, Y: 0 });
-    expect(finalBoard.cells[5 * 9 + 5]).toEqual({ B: 0, P: 0, Y: 1 });
+    // Drag drop #2 horizontally across W→ from Turn 0 into Turn 1
+    const shifted = moveDropTurn(prog, b2.drop!.id, 1);
+    expect(shifted.changed).toBe(true);
+    prog = shifted.next;
+    expect(isProgramSolved(lvl61, prog)).toBe(true);
+
+    // Drag drop #2 past W↓ into Turn 2 -> immediately unsolves (derived from programme!)
+    const unwashed = moveDropTurn(prog, b2.drop!.id, 2);
+    expect(isProgramSolved(lvl61, unwashed.next)).toBe(false);
+
+    // Inspecting intermediate Turn 0 shows only the first drop unwashed
+    const boardAtT0 = deriveBoardAtTurn(lvl61, prog, 0);
+    expect(boardAtT0.cells[2 * 9 + 1]).toEqual({ B: 1, P: 1, Y: 1 });
+    expect(boardAtT0.cells[2 * 9 + 6]).toEqual({ B: 0, P: 0, Y: 0 });
+    expect(isProgramSolved(lvl61, prog, 0)).toBe(false);
   });
 
-  it('supports editing washes, mid-program insertion, deletion, and non-gameplay annotations', () => {
-    const lvl61 = CAMPAIGN_LEVELS.find((l) => l.id === '6-1')!; // Blk(1,2) · W→ · Blk(6,2) · W↓
-    let tl = createInitialTimeline();
-    tl = insertActionAtPlayhead(tl, { type: 'dot', ink: 'K', x: 1, y: 2 }).next;
-    tl = insertActionAtPlayhead(tl, { type: 'run', solvent: 'water', dir: 'E' }).next;
-    tl = insertActionAtPlayhead(tl, { type: 'run', solvent: 'water', dir: 'N' }).next; // wrong dir & missing late dot
+  it('moves drops on the board, edits/swaps/deletes washes, and traces multi-wash pigment trails', () => {
+    let prog = createInitialProgram();
+    const k = addDrop(prog, 'K', 2, 2, 0);
+    prog = k.next;
+    const w0 = addWash(prog, 'ethanol', 'E');
+    prog = w0.next;
+    const g = addDrop(prog, 'G', 4, 2, 1);
+    prog = g.next;
+    const w1 = addWash(prog, 'water', 'S');
+    prog = w1.next;
+    const o = addDrop(prog, 'O', 6, 7, 2);
+    prog = o.next;
+    const w2 = addWash(prog, 'water', 'W');
+    prog = w2.next;
+    const w3 = addWash(prog, 'ethanol', 'S'); // wrong final dir (should be N)
+    prog = w3.next;
 
-    // Scrub between W→ and W↑ and insert late Black at (6,2)
-    tl = scrubPlayhead(tl, 2);
-    const ins = insertActionAtPlayhead(tl, { type: 'dot', ink: 'K', x: 6, y: 2 }, true);
-    expect(ins.insertedIndex).toBe(2);
-    expect(ins.reSimulatedCount).toBe(1);
-    tl = ins.next;
+    expect(isProgramSolved(lvl94, prog)).toBe(false);
 
-    // Fix the final wash direction from N to S in-place
-    const fixed = updateRunNode(tl, 3, { dir: 'S' }, true);
-    tl = fixed.next;
-    expect(isTimelineSolved(lvl61, tl)).toBe(true);
+    // Move Black from (2,2) -> (3,2) and fix final wash S -> N
+    const moved = moveDropCell(prog, k.drop!.id, 3, 2);
+    expect(moved.changed).toBe(true);
+    prog = moved.next;
+    prog = updateWash(prog, w3.wash.id, { dir: 'N' }).next;
+    expect(isProgramSolved(lvl94, prog)).toBe(true);
 
-    // Annotate node #3 without affecting solve or move count
-    tl = annotateTimelineNode(tl, 2, 'Late drop after right wash');
-    expect(tl.nodes[2].note).toBe('Late drop after right wash');
-    expect(tl.nodes.length).toBe(4);
-    expect(isTimelineSolved(lvl61, tl)).toBe(true);
+    // Trace Orange (enters turn 2 -> experiences washes 2 and 3)
+    const trace = traceDropThroughProgram(lvl94, prog, o.drop!.id);
+    expect(trace).not.toBeNull();
+    expect(trace!.segments.length).toBe(4); // 2 pigments (P, Y) × 2 washes
+    const pFinal = trace!.finalPositions.find((f) => f.pigment === 'P')!;
+    const yFinal = trace!.finalPositions.find((f) => f.pigment === 'Y')!;
+    // O(6,7) -> W← -> P(4,7), Y(3,7); E↑ -> P stops dead under wax(4,4) at (4,5), Y moves 1 to (3,6)
+    expect({ x: pFinal.x, y: pFinal.y }).toEqual({ x: 4, y: 5 });
+    expect({ x: yFinal.x, y: yFinal.y }).toEqual({ x: 3, y: 6 });
 
-    // Delete node #3 -> no longer solved, remaining wash still re-simulates cleanly
-    const del = deleteTimelineNode(tl, 2);
-    expect(del.next.nodes.length).toBe(3);
-    expect(isTimelineSolved(lvl61, del.next)).toBe(false);
+    // Moving K to an occupied K cell is impossible, changing G to K on another cell works
+    expect(changeDropInk(prog, g.drop!.id, 'V').changed).toBe(true);
+
+    // Deleting wash 0 merges turn 1 drops into turn 0 safely
+    const delW = deleteWash(prog, w0.wash.id);
+    expect(delW.removed).toBe(true);
+    expect(delW.next.washes.length).toBe(3);
+    expect(delW.next.drops.find((d) => d.id === g.drop!.id)?.turn).toBe(0);
+
+    // Swapping washes & deleting drops work cleanly
+    const swapped = swapWashes(prog, 0, 1);
+    expect(swapped.changed).toBe(true);
+    expect(swapped.next.washes[0].id).toBe(w1.wash.id);
+
+    const delD = deleteDrop(prog, o.drop!.id);
+    expect(delD.removed).toBe(true);
+    expect(delD.next.drops.length).toBe(2);
   });
 });

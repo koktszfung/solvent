@@ -81,6 +81,17 @@ export function isChapterNameRevealed(save: SaveState, chapter: number): boolean
   return isChapterNaturallyUnlocked(save, chapter);
 }
 
+/**
+ * Determines whether an individual level's title (e.g. "New Solvent", "The Dam", "Leave It")
+ * should be revealed in the Campaign Map. Stays hidden in Free Play until its chapter is
+ * naturally unlocked, the sheet is completed, or spoilers are explicitly revealed.
+ */
+export function isLevelNameRevealed(save: SaveState, level: LevelDef): boolean {
+  const gateChapter = level.isInterlude ? level.chapter + 1 : level.chapter;
+  if (isChapterNameRevealed(save, gateChapter)) return true;
+  return Boolean(save.levels[level.id]?.completed);
+}
+
 export function getGuideUnlockedChapter(save: SaveState): number {
   if (save.freePlaySpoilersUnlocked) return TOTAL_CHAPTERS;
   return getNaturalHighestUnlockedChapter(save);
@@ -128,35 +139,44 @@ export const GUIDE_MECHANISMS: readonly GuideMechanism[] = [
   {
     id: 'separation',
     unlockChapter: 1,
-    title: 'Separation & Water (H₂O)',
+    title: 'Separation, Water (H₂O) & Programme Timeline',
     bodyHtml: `
       <p>
-        <strong>1. Dot</strong> — tap or click any open cell on the paper to drop ink. Black ink looks
+        <strong>1. Dot</strong> — tap any open cell on the paper to place ink. Black ink looks
         like one colour, but hides three primary pigments: <strong>Blue ●</strong>, <strong>Pink ◆</strong>,
-        and <strong>Yellow ▲</strong>.
+        and <strong>Yellow ▲</strong>. You cannot drop the same ink on the same cell twice.
       </p>
       <p>
         <strong>2. Run</strong> — let <strong>Water (H₂O)</strong> soak across the sheet. Each wash
         moves every pigment by its exact speed:
         Blue ● <code>1</code> · Pink ◆ <code>2</code> · Yellow ▲ <code>3</code> cells.
       </p>
+      <p>
+        <strong>3. Programme Timeline</strong> — each drop appears as its own row, and each wash
+        slices the timeline into turns. Tap a row or a drop on the sheet to inspect its pigment
+        trails, drag any drop on the sheet to reposition it, or tap a wash gate to change or remove it.
+      </p>
     `,
   },
   {
     id: 'recipes',
     unlockChapter: 2,
-    title: 'Compound Ink Recipes',
+    title: 'Compound Ink Recipes & Cell Corners',
     bodyHtml: `
       <p>
         Each bottle hides a fixed subset of primary pigments. Read which pigments are missing from a
         target group to identify the bottle:
       </p>
       <ul class="guide-list">
-        <li><strong>Black</strong> = Blue ● + Pink ◆ + Yellow ▲</li>
-        <li><strong>Green</strong> = Blue ● + Yellow ▲</li>
-        <li><strong>Purple</strong> = Blue ● + Pink ◆</li>
-        <li><strong>Orange</strong> = Pink ◆ + Yellow ▲</li>
+        <li><strong>Black</strong> = Blue ● + Pink ◆ + Yellow ▲ <em>(Bottom-Right corner)</em></li>
+        <li><strong>Green</strong> = Blue ● + Yellow ▲ <em>(Top-Left corner)</em></li>
+        <li><strong>Purple</strong> = Blue ● + Pink ◆ <em>(Top-Right corner)</em></li>
+        <li><strong>Orange</strong> = Pink ◆ + Yellow ▲ <em>(Bottom-Left corner)</em></li>
       </ul>
+      <p>
+        Every placed drop leaves a fixed coloured corner marker on its origin cell so you always see
+        where each bottle entered the paper — even after washes carry its pigments away.
+      </p>
     `,
   },
   {
@@ -174,13 +194,20 @@ export const GUIDE_MECHANISMS: readonly GuideMechanism[] = [
   {
     id: 'deep-dye',
     unlockChapter: 4,
-    title: 'Deep Dye (×2) & Collisions',
+    title: 'Deep Dye (×2) & Stacked Cell Selection',
     bodyHtml: `
       <p>
         When two pigments of the <strong>same colour</strong> land on the same cell, they reinforce
         into a concentrated <strong>Deep (×2)</strong> spot marked with a bold double ring and a
-        pigment-coloured <code>×2</code> badge. Different pigments landing together combine cleanly
-        on that cell.
+        pigment-coloured <code>×2</code> badge. You can stack <strong>different inks</strong> on the
+        same cell (never the same ink twice).
+      </p>
+      <p>
+        <strong>Selecting stacked cells:</strong> each ink keeps its permanent corner
+        (<strong>Green</strong> TL · <strong>Purple</strong> TR · <strong>Orange</strong> BL ·
+        <strong>Black</strong> BR). <strong>Tap</strong> a stacked cell to cycle through its drops, or
+        <strong>press and hold</strong> to expand the corners into quadrants — slide to a colour and
+        release to select it directly (release in an empty corner or centre to cancel).
       </p>
     `,
   },
@@ -201,8 +228,10 @@ export const GUIDE_MECHANISMS: readonly GuideMechanism[] = [
     title: 'Timing & Late Drops',
     bodyHtml: `
       <p>
-        A drop placed <em>after</em> a wash misses that separation completely. The same ink produces
-        a different pattern depending on <strong>when</strong> it hits the paper.
+        A drop placed <em>after</em> a wash misses that separation completely. In the timeline, washes
+        divide time into turns — drops in the same turn column share a turn (order within a turn does
+        not matter). <strong>Drag any drop horizontally across a wash divider</strong> to shift which
+        turn it enters and watch the sheet re-simulate live.
       </p>
       <p>
         <strong>Intuition mode:</strong> from Chapter 6 onward, landing previews start off by
@@ -255,7 +284,7 @@ export const GUIDE_MECHANISMS: readonly GuideMechanism[] = [
       <p>
         <strong>Mastery lock:</strong> landing preview is locked off across all Chapter 9 sheets.
         Rely on your intuition, the solvent speed bar, the Ghost Pin spatial marker, Lab Notes, and
-        the editable timeline.
+        the programme timeline.
       </p>
     `,
   },
@@ -265,6 +294,7 @@ export function buildUnlockedShortcutsHtml(highestChapter: number): string {
   const parts: string[] = [];
   if (highestChapter >= 2) {
     parts.push('<kbd>1</kbd>–<kbd>4</kbd> Ink');
+    parts.push('<kbd>S</kbd> Select mode');
   }
   if (highestChapter >= 3) {
     parts.push('<kbd>Arrows</kbd> Aim wash');
@@ -273,7 +303,7 @@ export function buildUnlockedShortcutsHtml(highestChapter: number): string {
   if (highestChapter >= 7) {
     parts.push('<kbd>W</kbd>/<kbd>E</kbd> Solvent');
   }
-  parts.push('<kbd>[</kbd>/<kbd>]</kbd> Scrub timeline');
+  parts.push('<kbd>Del</kbd> Remove selected drop');
   parts.push('<kbd>N</kbd> Ghost pin');
   parts.push('<kbd>L</kbd> Notes');
   parts.push('<kbd>P</kbd> Preview');

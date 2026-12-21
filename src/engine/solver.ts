@@ -9,7 +9,14 @@ import {
   RunAction,
   pigmentSpeed,
 } from './types';
-import { applyAction, boardsMatch, createEmptyBoard, createTargetBoard, simulateWash } from './simulator';
+import {
+  applyAction,
+  boardsMatch,
+  createEmptyBoard,
+  createTargetBoard,
+  hasSameInkSameCell,
+  simulateWash,
+} from './simulator';
 
 export interface InkMultiset {
   K: number;
@@ -484,6 +491,13 @@ export function solveLevel(level: LevelDef, options: SolveOptions = {}): SolveRe
         const rem = need.slice();
         const chosenDots: ViableDot[] = new Array(reqInks.length);
         const totalDots = reqInks.length;
+        // Same-ink-same-cell ban across ALL timing turns (same cell, different inks stays legal)
+        const usedInkCell: Uint8Array[] = [
+          new Uint8Array(numCells),
+          new Uint8Array(numCells),
+          new Uint8Array(numCells),
+          new Uint8Array(numCells),
+        ];
 
         const backtrack = (depth: number, prevChoiceIdx: number, hasSlotZero: boolean) => {
           if (depth === totalDots) {
@@ -516,7 +530,7 @@ export function solveLevel(level: LevelDef, options: SolveOptions = {}): SolveRe
           const ii = reqInks[depth];
           const optionsList = pooledByInk[ii];
           const sameAsPrev = depth > 0 && reqInks[depth - 1] === ii;
-          const startIdx = sameAsPrev ? prevChoiceIdx : 0;
+          const startIdx = sameAsPrev ? prevChoiceIdx + 1 : 0;
 
           // If this is the last dot and k > 0 and !hasSlotZero, we MUST pick a slot 0 placement
           const mustPickSlotZero = k > 0 && !hasSlotZero && depth === totalDots - 1;
@@ -527,6 +541,7 @@ export function solveLevel(level: LevelDef, options: SolveOptions = {}): SolveRe
               // pooledByInk is ordered by slot ascending, so once slot > 0 we can break!
               break;
             }
+            if (usedInkCell[ii][opt.cell]) continue;
 
             // Check capacity
             const slots = opt.slots;
@@ -539,10 +554,12 @@ export function solveLevel(level: LevelDef, options: SolveOptions = {}): SolveRe
             }
             if (!ok) continue;
 
+            usedInkCell[ii][opt.cell] = 1;
             for (let j = 0; j < slots.length; j++) rem[slots[j]]--;
             chosenDots[depth] = opt;
             backtrack(depth + 1, idx, hasSlotZero || opt.slot === 0);
             for (let j = 0; j < slots.length; j++) rem[slots[j]]++;
+            usedInkCell[ii][opt.cell] = 0;
           }
         };
 
@@ -602,7 +619,8 @@ export function solveLevel(level: LevelDef, options: SolveOptions = {}): SolveRe
 }
 
 /**
- * Verify that a level's canonicalSolution actually produces the exact target board.
+ * Verify that a level's canonicalSolution actually produces the exact target board
+ * and obeys the same-ink-same-cell ban.
  */
 export function verifyCanonicalSolution(level: LevelDef): {
   valid: boolean;
@@ -616,7 +634,8 @@ export function verifyCanonicalSolution(level: LevelDef): {
     board = applyAction(board, act);
   }
   const targetBoard = createTargetBoard(level.width, level.height, level.target, level.wax);
-  const valid = boardsMatch(board, targetBoard);
+  const valid =
+    boardsMatch(board, targetBoard) && !hasSameInkSameCell(level.canonicalSolution);
   const details = inspectSolution(level, level.canonicalSolution);
   return {
     valid,

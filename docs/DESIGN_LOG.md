@@ -101,3 +101,61 @@ Re-running the exhaustive solver over all 37 single-wash sheets (`144ms` total) 
 - Every chapter climbs smoothly within itself (strictly monotonic in Ch. 1, 2, 3, 5, 6, 7, 8, and 9; Ch. 4 steady `4.1 → 4.0 → 5.0 → 5.6`).
 - Every chapter opener breathes relative to the previous chapter finale (`-1.4, -1.7, 0.0, -1.3, -0.7, -3.4, -1.6, -4.3, -1.0`) — **zero** openers harder than the prior finale.
 - Only three existing levels increased in par under the single-wash rule (`5-3 Slant`: `4→5`, `5-4 Crossfire`: `5→6`, `6-4 Counter-Current`: `4→5`), and in each case the extra wash creates genuinely readable geometry (2:1 slopes and 2-right/1-left counterflow) rather than rote length bookkeeping.
+
+---
+
+## 7. Opus Magnum Timeline Redesign, Corner Selection & Subtraction (Don's Redesign)
+
+Following tall-phone playtesting, Don's verdict was direct: the previous linear chip timeline + scrub slider + step-edit drawer + inline ghost-pin bar + inline notes drawer was overdesigned — **five stacked chrome panels** competing with the filter paper and shrinking cells down to `24–28px`. The next leap was **subtraction**: replacing five panels with one spatial-temporal diagram that matches how both the player and the solver actually think.
+
+### A. Opus Magnum Timeline Model (`src/engine/timeline.ts`, `src/ui/timelineView.ts`)
+- **Two axes matching the engine:**
+  - **X axis = time (Turns separated by vertical Solvent Wash dividers).** Washes partition time into turns (`T1 | W→ | T2 | W↓ | T3`). Drops in the same turn share a column because order within a turn does not matter.
+  - **Y axis = ink drops, one row per drop.** Each row shows its ink swatch, coordinate (`C5`), and a single horizontal track of turn slots.
+- **Direct spatial + temporal manipulation:**
+  - **Drag horizontally across wash dividers** (or tap another turn slot) to change *when* a drop enters the paper. The board re-simulates live on every turn boundary crossing, including cleanly unsolving and restoring editing if a solved programme is perturbed.
+  - **Select a row (or tap the drop on paper)** to cross-highlight both views and trace that drop's full multi-wash pigment trajectories directly on the board.
+  - **Drag the selected drop on the filter paper** to move its origin cell with grid snapping and live pigment-trail preview (and immediate rejection feedback on wax or same-ink collisions).
+  - **Wash gates are first-class vertical dividers:** tapping a wash gate opens a zero-shift floating popover to flip direction, switch solvent (`H₂O` / `EtOH`), swap order with a neighbour wash, or delete the wash.
+  - **Par & move accounting:** `Moves = drops + washes`. Turns are free structural columns.
+
+### B. Rule Change: Ban Same-Ink-Same-Cell (UI + Solver)
+- **Rule:** Dropping the same ink onto the same cell twice is forbidden across all turns (same cell, *different* inks remains legal for Deep `×2` stacking in `4-1`, `4-3`, `4-4`, `5-4`).
+- **Why:** Exhaustive solver verification confirmed **0 / 37** optimal solutions ever drop the same ink on the same cell twice. Enforcing it in both `src/engine/solver.ts` (`usedInkCell[4][81]`), `src/engine/simulator.ts` (`hasSameInkSameCell`), `tools/audit.ts` (`ERR:SAME_INK_SAME_CELL`), and the UI costs **zero par or solution-count changes** across all 37 sheets (`114ms` audit, 0 errors, 0 hint mismatches) while guaranteeing every drop row is uniquely identified by `(ink, cell)`.
+
+### C. Spatial + Row Selection & Fixed Ink Corner Model (`src/engine/types.ts`, `src/ui/renderer.ts`)
+Coordinates in a timeline row (`C5`) are not spatial information; the player thinks on the filter paper relative to targets, wax, and pigment paths.
+- **Consistent fixed corner assignment per ink across the entire game** (documented in the Field Guide):
+  - **Green** → **Top-Left (`TL`)**
+  - **Purple** → **Top-Right (`TR`)**
+  - **Orange** → **Bottom-Left (`BL`)**
+  - **Black** → **Bottom-Right (`BR`)**
+- Every drop paints its corner marker on its origin cell (even after washes carry its pigments away), so stacked cells advertise at a glance which inks live inside them.
+- **Bidirectional selection:** tapping a row highlights the origin cell + full multi-wash pigment trails on the paper; tapping a drop's cell highlights its row.
+- **Stacked-cell gestures (`2–4` inks on one cell):**
+  - **Tap** cycles selection through the cell's drops in canonical corner order (`G → V → O → K`). When an ink bottle is active, tapping a cell that does *not* hold that ink stacks it cleanly; tapping a cell that already holds that ink (or whose drop is already selected, or using the compact `↖` Select toggle) cycles selection.
+  - **Press-and-hold (`350ms`):** a radial charging ring fills smoothly around the cell, then expands into **four colour-coded quadrants** positioned at their fixed corners (`TL/TR/BL/BR`). Sliding into a populated quadrant and releasing selects that drop directly; releasing in an **empty quadrant** (or the **centre cancel zone** when all four corners are filled) cancels cleanly without changing selection.
+  - **Mobile touch hygiene:** implemented on Pointer Events with `touch-action: none`, `-webkit-touch-callout: none`, `user-select: none`, suppressed `contextmenu`, and a `7px` movement threshold that cancels a pending hold and transitions straight into a board drag.
+
+### D. Hard Constraint: Zero Page Scroll & Comfortable Cells
+- **Fixed `100dvh` viewport shell (`overflow: hidden` during play):** dragging and scrolling cannot coexist on touch screens, so page scroll is eliminated completely during active play.
+- On a tall phone (`390×844`), locking the Opus Magnum timeline strip to a steady `142px` frame preserves **`37×37px` board cells** across empty sheets, mid-solve sheets, 4-drop stacks, active Hints, and solved sheets — eliminating the previous `24–28px` board shrinkage and vertical board jitter.
+- **Overlay sheets for secondary surfaces:** Campaign Map, Field Guide, and Lab Notes open as modal overlay sheets that scroll internally while board/timeline dragging is inactive.
+
+### E. What Was Subtracted — and Why
+One spatial-temporal diagram replaced five stacked panels:
+
+| Former Panel / Feature | Disposition | Rationale |
+|---|---|---|
+| **Chip Timeline ribbon** | **Deleted** | Replaced completely by the Opus Magnum `Drops × Turns` matrix, where wash timing is visually obvious at a glance rather than encoded in sequential badges. |
+| **Timeline Scrub Slider & `◀/▶` bar** | **Deleted** | Redundant once every Turn column header (`T1`, `T2`, `T3`) is directly tappable to inspect the board after any wash (with a single `▶ Live` pill when viewing an earlier turn). |
+| **Inline Step-Edit Panel** | **Deleted** | Replaced by direct manipulation: drag drop horizontally to re-time, drag drop on paper to move cell, tap row swatch/× to swap ink or delete, tap wash divider to edit/swap/delete wash. |
+| **Inline Ghost-Pin Bar** | **Subtracted to zero-panel toggle** | Kept as a lightweight decision tool (`⌖` button on the control row, `N` shortcut) because testing hypothetical drops without committing moves is genuinely useful on late chapters — but stripped of its permanent panel; while placed, a tiny floating pill (`Pin: Blk C5 · ×`) sits inside the canvas frame with zero layout shift. |
+| **Inline Lab Notes Drawer** | **Moved off playfield into overlay modal** | Free-text notes never earn permanent vertical pixels during play, yet persistent observations help multi-session solvers. Moving Notes to a topbar `✎` button (keeping `localStorage` global + per-sheet persistence and the live count badge) preserves zero-cost utility while reclaiming the playfield. |
+
+### F. Part A Polish Fixes
+1. **Field Guide `"Reveal all entries (spoilers)"`:** Moved into a sticky `.modal-footer` (`#guide-spoilers-bar`) with explicit inline confirmation (`Confirm Spoilers`), unlocking all 9 entries immediately and persisting across reloads (`freePlaySpoilersUnlocked`), plus a `"Hide unreached spoilers"` toggle.
+2. **Free Play hidden level names:** Unreached sheets in Free Play now display neutral IDs (`Sheet 7-1`, `Sheet 8-1`, `Sheet 6★`) alongside neutral chapter titles (`Part VII`, `Part VIII`) until naturally reached, solved, or explicitly spoiler-revealed — eliminating `"New Solvent"`, `"The Dam"`, and `"Leave It"` title leaks.
+3. **Map scroll affordance:** Added top/bottom scroll-shadow gradients and an interactive `↓ More chapters` pill inside `.levels-scroll-wrap` that disappears once scrolled to the bottom.
+4. **Cosmetics:** Fixed keyboard shortcut suppression inside text inputs so spaces in Lab Notes are never dropped; ensured opening Hint on `9-4` never enables `Reset` at `0` moves (`canReset = totalMoves > 0`); placed `#win-banner` cleanly in the bottom controls slot so the top-right `⋯` More-options popover can never overlap solved banner text.
+

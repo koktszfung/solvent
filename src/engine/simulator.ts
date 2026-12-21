@@ -204,6 +204,21 @@ export function replayActions(
   return board;
 }
 
+/**
+ * Rule check: same ink cannot be dropped in the same cell twice across a programme.
+ * Different inks in the same cell remain legal (stacked cells / Deep spots).
+ */
+export function hasSameInkSameCell(actions: readonly GameAction[]): boolean {
+  const seen = new Set<string>();
+  for (const act of actions) {
+    if (act.type !== 'dot') continue;
+    const key = `${act.ink}:${act.x},${act.y}`;
+    if (seen.has(key)) return true;
+    seen.add(key);
+  }
+  return false;
+}
+
 export function boardsMatch(a: BoardState, b: BoardState): boolean {
   if (a.width !== b.width || a.height !== b.height) return false;
   for (let i = 0; i < a.cells.length; i++) {

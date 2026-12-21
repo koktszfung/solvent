@@ -132,4 +132,56 @@ describe('SOLVENT core simulator & exhaustive solver (single-wash integer speeds
     expect(solved.par).toBe(bf);
     expect(solved.allOptimalUseLateDot).toBe(true);
   });
+
+  it('bans same-ink-same-cell in the solver while keeping same-cell different-inks legal', () => {
+    // Target requiring two identical Green dots in (1,2) washed right with ONLY Green available
+    const impossibleTarget = replayActions({ width: 6, height: 5, wax: [] }, [
+      { type: 'dot', ink: 'G', x: 1, y: 2 },
+      { type: 'dot', ink: 'G', x: 1, y: 2 },
+      { type: 'run', solvent: 'water', dir: 'E' },
+    ]);
+    const bannedLevel: LevelDef = {
+      id: 'test-same-ink-ban',
+      index: 0,
+      chapter: 0,
+      chapterTitle: 'Test',
+      title: 'Banned',
+      subtitle: '',
+      width: 6,
+      height: 5,
+      wax: [],
+      inks: ['G'],
+      solvents: ['water'],
+      directions: ['E'],
+      previewByDefault: true,
+      target: boardToTargetSpecs(impossibleTarget),
+      canonicalSolution: [
+        { type: 'dot', ink: 'G', x: 1, y: 2 },
+        { type: 'dot', ink: 'G', x: 1, y: 2 },
+        { type: 'run', solvent: 'water', dir: 'E' },
+      ],
+    };
+
+    expect(verifyCanonicalSolution(bannedLevel).valid).toBe(false);
+    expect(solveLevel(bannedLevel, { maxRuns: 2 }).solvable).toBe(false);
+
+    // Same cell with DIFFERENT inks (Green + Purple on (1,2)) remains completely legal
+    const stackedActions: GameAction[] = [
+      { type: 'dot', ink: 'G', x: 1, y: 2 },
+      { type: 'dot', ink: 'V', x: 1, y: 2 },
+      { type: 'run', solvent: 'water', dir: 'E' },
+    ];
+    const stackedTarget = replayActions({ width: 6, height: 5, wax: [] }, stackedActions);
+    const legalStacked: LevelDef = {
+      ...bannedLevel,
+      id: 'test-diff-ink-stack',
+      inks: ['G', 'V'],
+      target: boardToTargetSpecs(stackedTarget),
+      canonicalSolution: stackedActions,
+    };
+    expect(verifyCanonicalSolution(legalStacked).valid).toBe(true);
+    const solved = solveLevel(legalStacked, { maxRuns: 2 });
+    expect(solved.solvable).toBe(true);
+    expect(solved.par).toBe(3);
+  });
 });

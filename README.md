@@ -34,36 +34,40 @@ Work backwards from the separated target sheet to deduce **which ink**, **where*
 
 - **Deep Dye (`×2`):** Matching pigments landing on the same cell reinforce into a concentrated double-ring spot.
 - **Wax Barriers:** Moving pigments cannot enter or cross wax — they stop dead on the cell immediately before it.
-- **Lab Notebook & Editable Timeline:** Test drops without committing using the **Ghost-Drop Planning Pin**, save **persistent Discovery Notes** (`localStorage`, global notebook + per-sheet scope, badged count), and scrub or edit any drop or wash on the **Zachtronics-style program timeline** (including rewinding solved sheets) to re-simulate later moves automatically.
+- **Opus Magnum Timeline & Fixed-Corner Selection:**
+  - **X axis = time (Turns cut by vertical Solvent Wash dividers); Y axis = ink drops (one row per drop).** Drops in the same turn share a column; **drag any drop horizontally across wash dividers** to change its timing and re-simulate live.
+  - **Spatial + row selection:** Every ink owns a fixed corner on its origin cell across the entire game (**Green** top-left · **Purple** top-right · **Orange** bottom-left · **Black** bottom-right). Selecting a row highlights its drop and live multi-wash pigment trails on the paper; drag on the paper to relocate the drop with grid snapping. On stacked cells (`2–4` inks), **tap** cycles drops and **press-and-hold** expands the four quadrants to slide-select directly (release in an empty corner or centre to cancel).
+  - **Same-ink-same-cell banned** across all turns in UI and solver (multi-ink stacking stays legal for Deep Dye), guaranteeing every drop row is uniquely `(ink, cell)`.
+  - **Fixed-viewport play (`100dvh`, zero page scroll):** Ghost Pin stays as a zero-panel `⌖` toggle; Lab Notes (`localStorage`, global + per-sheet scope, persistent count badge), Campaign Map (with scroll fade/cue and spoiler-safe Free Play), and Field Guide open cleanly as overlay sheets.
 - **No luck, no timer, no lives:** Every one of the **37 hand-crafted sheets (36 across 9 chapters + 1 post-Timing Interlude)** has a solver-verified exact solution and true minimum par (hidden until first completion).
 
 ---
 
-## Screenshots (Tall Phone Viewport `390×844`)
+## Screenshots
 
-### Grand Finale with Full Hint 3 Open (`9-4 · Chromatograph`)
-![Finale with Hint 3 Open](screenshots/13-phone-finale-hint.png)
+### Stacked-Cell Press-and-Hold Corner Expansion (`390×844` · `4-1 Double Dose`)
+![Hold-Expand Corner Selection](screenshots/19-phone-hold-expand-corners.png)
 
-### Finale Editable Timeline & Overflow Affordance (`9-4 · Chromatograph`)
-![Finale Timeline Edit](screenshots/14-phone-finale-timeline-edit.png)
+### Opus Magnum Timeline Horizontal Drag Across Wash Divider (`390×844` · `6-1 Second Drop`)
+![Opus Magnum Timeline Drag](screenshots/20-phone-opus-timeline-drag.png)
 
-### Persistent Discovery Notes After Reload (`1-2 · Parallel Strips`)
-![Persistent Notes After Reload](screenshots/15-phone-notes-after-reload.png)
+### Grand Finale Solved on Fixed-Viewport Tall Phone (`390×844` · `9-4 Chromatograph`)
+![Finale Solved Opus Timeline](screenshots/21-phone-9-4-finale-opus.png)
 
-### Rewound Solved Sheet with Restored Controls & Editing (`1-1 · First Bloom`)
-![Rewound Solved Sheet](screenshots/16-phone-rewound-solved.png)
+### Campaign Map Scroll Affordance & Spoiler-Safe Free Play (`390×844`)
+![Map Scroll Cue](screenshots/22-phone-map-scroll-cue.png)
 
-### High-Contrast Solved Finale & Distinct Target/Deep Grammar (`9-4 · Chromatograph`)
-![Finale Solved](screenshots/18-phone-finale-solved.png)
+### Desktop Opus Magnum Timeline & Multi-Wash Pigment Trails (`1280×840` · `9-4 Chromatograph`)
+![Desktop Opus Finale](screenshots/23-desktop-opus-finale.png)
 
 ---
 
 ## Campaign & Verification
 
-- **37 curated levels** across **9 chapters + 1 post-Timing Interlude**: *Black Isn't Black*, *Recipes*, *Bearings*, *Deep Dye*, *Crosswinds*, *Timing*, *Interlude (`6★ Leave It`)*, *Ethanol*, *Wax*, and *Synthesis* (with spoiler-safe Free Play, 9-chapter progress-gated Field Guide, Intuition Mode defaulting OFF from Chapter 6 onward, and locked-off Mastery preview in Chapter 9).
-- **Exhaustively audited** via exact pigment-conservation + suffix run-sequence decomposition (`tools/audit.ts`, ~130ms total), cross-verified against brute-force BFS (`src/engine/engine.test.ts`), pure timeline tests (`src/engine/timeline.test.ts`), and automated 37/37 hint-par & persistence tests (`src/ui/progression.test.ts`): **0 hint mismatches, 0 hard errors, 0 pacing flags, 0 mechanic bypasses**.
+- **37 curated levels** across **9 chapters + 1 post-Timing Interlude**: *Black Isn't Black*, *Recipes*, *Bearings*, *Deep Dye*, *Crosswinds*, *Timing*, *Interlude (`6★ Leave It`)*, *Ethanol*, *Wax*, and *Synthesis* (with spoiler-safe Free Play hiding unreached chapter & level names, 9-chapter progress-gated Field Guide with persistent spoiler reveal, Intuition Mode defaulting OFF from Chapter 6 onward, and locked-off Mastery preview in Chapter 9).
+- **Exhaustively audited** via exact pigment-conservation + suffix run-sequence decomposition (`tools/audit.ts`, ~115ms total, with same-ink-same-cell banned), cross-verified against brute-force BFS (`src/engine/engine.test.ts`), Opus Magnum program timeline tests (`src/engine/timeline.test.ts`), and automated 37/37 hint-par & persistence tests (`src/ui/progression.test.ts`): **0 hint mismatches, 0 hard errors, 0 pacing flags, 0 mechanic bypasses**.
 - Full before/after audit table & pacing trend: [`docs/AUDIT.md`](docs/AUDIT.md)
-- Design decisions & audit calibration log: [`docs/DESIGN_LOG.md`](docs/DESIGN_LOG.md)
+- Design decisions, subtraction log & audit calibration: [`docs/DESIGN_LOG.md`](docs/DESIGN_LOG.md)
 
 ---
 

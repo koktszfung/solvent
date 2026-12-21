@@ -12,6 +12,7 @@ import {
   isCampaignComplete,
   isChapterNameRevealed,
   isChapterUnlocked,
+  isLevelNameRevealed,
   isLevelUnlocked,
   isPreviewLockedOff,
   requiredClearsForChapter,
@@ -119,7 +120,10 @@ describe('Campaign gating, spoiler-safe Free Play, Field Guide (Ch.1–9), and p
     expect(getNaturalHighestUnlockedChapter(save)).toBe(2);
     expect(getGuideUnlockedChapter(save)).toBe(2);
 
-    // Free Play WITHOUT spoilers unlocks all levels, but keeps later chapter names & Field Guide hidden!
+    // Free Play WITHOUT spoilers unlocks all levels, but keeps later chapter & level names + Field Guide hidden!
+    const lvl71 = CAMPAIGN_LEVELS.find((l) => l.id === '7-1')!; // New Solvent
+    const lvl81 = CAMPAIGN_LEVELS.find((l) => l.id === '8-1')!; // The Dam
+    const lvl11 = CAMPAIGN_LEVELS.find((l) => l.id === '1-1')!;
     save.freePlayUnlocked = true;
     expect(getHighestUnlockedChapter(save)).toBe(9);
     expect(isChapterUnlocked(save, 9)).toBe(true);
@@ -127,12 +131,23 @@ describe('Campaign gating, spoiler-safe Free Play, Field Guide (Ch.1–9), and p
     expect(isChapterNameRevealed(save, 4)).toBe(false);
     expect(isChapterNameRevealed(save, 7)).toBe(false);
     expect(isChapterNameRevealed(save, 8)).toBe(false);
+    expect(isLevelNameRevealed(save, lvl11)).toBe(true);
+    expect(isLevelNameRevealed(save, lvl71)).toBe(false);
+    expect(isLevelNameRevealed(save, lvl81)).toBe(false);
+    expect(isLevelNameRevealed(save, interlude)).toBe(false);
     expect(getGuideUnlockedChapter(save)).toBe(2);
 
-    // Opting into spoilers explicitly reveals all 9 chapters & Field Guide entries
+    // Completing a level in Free Play reveals that specific sheet's name without spoiling others
+    save.levels['7-1'] = { completed: true, bestMoves: 2 };
+    expect(isLevelNameRevealed(save, lvl71)).toBe(true);
+    expect(isLevelNameRevealed(save, lvl81)).toBe(false);
+
+    // Opting into spoilers explicitly reveals all 9 chapters, level names & Field Guide entries
     save.freePlaySpoilersUnlocked = true;
     expect(isChapterNameRevealed(save, 7)).toBe(true);
     expect(isChapterNameRevealed(save, 9)).toBe(true);
+    expect(isLevelNameRevealed(save, lvl81)).toBe(true);
+    expect(isLevelNameRevealed(save, interlude)).toBe(true);
     expect(getGuideUnlockedChapter(save)).toBe(9);
   });
 
@@ -154,7 +169,7 @@ describe('Campaign gating, spoiler-safe Free Play, Field Guide (Ch.1–9), and p
     expect(isCampaignComplete(save)).toBe(true);
   });
 
-  it('covers all 9 chapters in Field Guide with zero fractions, no Ch.1 spoilers, and timeline/notes shortcuts', () => {
+  it('covers all 9 chapters in Field Guide with zero fractions, no Ch.1 spoilers, corner docs, and clean shortcuts', () => {
     expect(GUIDE_MECHANISMS.length).toBe(9);
     expect(GUIDE_MECHANISMS.some((m) => m.unlockChapter === 9)).toBe(true);
 
@@ -176,6 +191,13 @@ describe('Campaign gating, spoiler-safe Free Play, Field Guide (Ch.1–9), and p
       expect(ch1Text).not.toContain(spoiler);
     }
 
+    // Verify fixed corner assignment is documented in the Field Guide (Ch.2 & Ch.4)
+    const ch2Text = GUIDE_MECHANISMS.find((m) => m.unlockChapter === 2)!.bodyHtml;
+    expect(ch2Text).toContain('Top-Left');
+    expect(ch2Text).toContain('Top-Right');
+    expect(ch2Text).toContain('Bottom-Left');
+    expect(ch2Text).toContain('Bottom-Right');
+
     for (const entry of GUIDE_MECHANISMS) {
       const full = (entry.title + ' ' + entry.bodyHtml).toLowerCase();
       expect(full).not.toMatch(/1\/4|1\/2|3\/4|quarter-fraction|8-cell|short · 4|long · 8/);
@@ -185,7 +207,7 @@ describe('Campaign gating, spoiler-safe Free Play, Field Guide (Ch.1–9), and p
     expect(ch1Shortcuts).not.toContain('solvent');
     expect(ch1Shortcuts).not.toContain('4/8');
     expect(ch1Shortcuts).not.toContain('arrows');
-    expect(ch1Shortcuts).toContain('scrub timeline');
+    expect(ch1Shortcuts).not.toContain('scrub timeline');
     expect(ch1Shortcuts).toContain('notes');
   });
 
