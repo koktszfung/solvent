@@ -15,12 +15,14 @@ import {
   WashResult,
 } from '../engine/types';
 import { cellTotal, cellsEqual } from '../engine/simulator';
-import { DropTrace, ProgramDrop } from '../engine/timeline';
+import { ProgramDrop } from '../engine/timeline';
 
 export interface ActiveWashAnimation {
   run: RunAction;
   motions: PigmentMotion[];
   nextBoard: BoardState;
+  /** Optional board after newly scheduled drops for the arrival turn materialize */
+  postTurnBoard?: BoardState;
   startTime: number;
   sweepDurationMs: number;
   fadeDurationMs: number;
@@ -48,6 +50,7 @@ export interface BoardDragVisual {
   toX: number;
   toY: number;
   blocked: boolean;
+  isGhost?: boolean;
 }
 
 export interface HoldPickerVisual {
@@ -59,7 +62,7 @@ export interface HoldPickerVisual {
   chargeProgress: number;
   /** Timestamp when picker transitioned to 'expanded' (for smooth open animation) */
   expandedAt: number;
-  /** Drops present at this stacked cell */
+  /** Drops present at this stacked cell (past, present, or future) */
   drops: ProgramDrop[];
   /** Currently hovered ink quadrant (null if empty corner or centre cancel) */
   hoveredInk: InkId | null;
@@ -73,6 +76,8 @@ export interface HoldPickerVisual {
 export interface RenderOptions {
   board: BoardState;
   targetBoard: BoardState;
+  /** Current playhead turn index in [0..washes.length]. Present = turn === playheadTurn; ghost = != playheadTurn */
+  playheadTurn: number;
   hoverCell: { x: number; y: number } | null;
   selectedInk: InkId;
   selectToolActive?: boolean;
@@ -85,12 +90,10 @@ export interface RenderOptions {
   now: number;
   solvedPulseAt: number | null;
   isSolved: boolean;
-  /** All drops in the current programme (for persistent coloured corner origin markers) */
+  /** ALL drops in the programme (past ghosts, present solid, and future ghosts) */
   programDrops: readonly ProgramDrop[];
   /** Currently selected drop ID (illuminated on board + timeline) */
   selectedDropId: number | null;
-  /** Multi-wash pigment trail trace for the selected/dragged/hovered drop */
-  selectedDropTrace?: DropTrace | null;
   /** Active board drop drag state */
   boardDrag?: BoardDragVisual | null;
   /** Active stacked-cell press-and-hold corner quadrant picker */
@@ -101,7 +104,7 @@ export interface RenderOptions {
   ghostWashResult?: WashResult | null;
   /** True when user is in Ghost Pin placement mode */
   ghostPinMode?: boolean;
-  /** True when inspecting an intermediate turn earlier than the end of the programme */
+  /** True when playhead is earlier than the end of the programme (washes still queued ahead) */
   isInspectingEarlierTurn?: boolean;
   /** True when solvent edge meniscus indicator should be shown */
   showEdgeIndicator?: boolean;
@@ -932,18 +935,109 @@ function drawWashPreview(
 }
 
 /**
- * Draw persistent coloured corner markers on every cell where programme drop(s) originate.
+ * Draw ghost drop rings for non-present drops on cells that do not currently hold a solid spot:
+ * - Future drops (d.turn > playheadTurn): translucent dashed circular drop ring ("intention, not substance yet")
+ * - Past drops (d.turn < playheadTurn): quiet dotted origin ring ("history — pigments have already travelled")
+ * Solid = now; ghost = not now. Zero future paths or settled spots leak into the present.
+ */
+function drawGhostDropBodies(
+  ctx: CanvasRenderingContext2D,
+  geom: BoardGeometry,
+  board: BoardState,
+  drops: readonly ProgramDrop[],
+  playheadTurn: number,
+  selectedDropId: number | null,
+  boardDrag: BoardDragVisual | null
+) {
+  if (drops.length === 0) return;
+  const { gridX, gridY, cellSize } = geom;
+
+  const byCell = new Map<string, ProgramDrop[]>();
+  for (const d of drops) {
+    if (d.turn === playheadTurn) continue;
+    const key = `${d.x},${d.y}`;
+    const arr = byCell.get(key) ?? [];
+    arr.push(d);
+    byCell.set(key, arr);
+  }
+
+  for (const cellDrops of byCell.values()) {
+    const { x, y } = cellDrops[0];
+    const idx = y * board.width + x;
+    // Never draw a ghost body underneath a live solid spot — corner rings carry ghost identity cleanly.
+    if (cellTotal(board.cells[idx]) > 0) continue;
+
+    const cx = gridX + (x + 0.5) * cellSize;
+    const cy = gridY + (y + 0.5) * cellSize;
+    const futureDrops = cellDrops.filter((d) => d.turn > playheadTurn);
+    const pastDrops = cellDrops.filter((d) => d.turn < playheadTurn);
+    const selectedHere = cellDrops.find((d) => d.id === selectedDropId) ?? null;
+
+    ctx.save();
+
+    if (futureDrops.length > 0) {
+      // Future drop(s): dashed translucent ghost drop ring
+      const primary =
+        (selectedHere && selectedHere.turn > playheadTurn ? selectedHere : futureDrops[0])!;
+      const isDragged = boardDrag !== null && futureDrops.length === 1 && boardDrag.dropId === primary.id;
+      const strokeCol =
+        futureDrops.length === 1 ? INK_META[primary.ink].swatchColor : '#4D4438';
+      const r = cellSize * 0.27;
+
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fillStyle = strokeCol;
+      ctx.globalAlpha = isDragged ? 0.06 : 0.12;
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.setLineDash([3.5, 2.5]);
+      ctx.strokeStyle = strokeCol;
+      ctx.globalAlpha = isDragged ? 0.28 : 0.64;
+      ctx.lineWidth = Math.max(1.4, cellSize * 0.044);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    } else if (pastDrops.length > 0) {
+      // Past drop origin(s): quiet dotted hollow origin marker (no fill — history, not substance)
+      const primary =
+        (selectedHere && selectedHere.turn < playheadTurn ? selectedHere : pastDrops[0])!;
+      const isDragged = boardDrag !== null && pastDrops.length === 1 && boardDrag.dropId === primary.id;
+      const strokeCol =
+        pastDrops.length === 1 ? INK_META[primary.ink].swatchColor : '#6B6052';
+      const r = cellSize * 0.21;
+
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.setLineDash([2, 3]);
+      ctx.strokeStyle = strokeCol;
+      ctx.globalAlpha = isDragged ? 0.2 : 0.42;
+      ctx.lineWidth = Math.max(1.2, cellSize * 0.036);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    ctx.restore();
+  }
+}
+
+/**
+ * Draw fixed-corner identity markers on every cell where programme drop(s) originate.
  * Fixed corners across the entire game:
  *   Green  = Top-Left (TL)
  *   Purple = Top-Right (TR)
  *   Orange = Bottom-Left (BL)
  *   Black  = Bottom-Right (BR)
- * Advertises which drops live in a cell even after washes sweep their pigments away.
+ * Visual distinction by playhead moment:
+ *   - Present (d.turn === playheadTurn): SOLID filled ink jewel
+ *   - Future  (d.turn > playheadTurn):   HOLLOW ink ring + faint centre pip (intention)
+ *   - Past    (d.turn < playheadTurn):   PURE HOLLOW ink ring (spent origin / history)
  */
 function drawDropOriginCorners(
   ctx: CanvasRenderingContext2D,
   geom: BoardGeometry,
   drops: readonly ProgramDrop[],
+  playheadTurn: number,
   selectedDropId: number | null,
   boardDrag: BoardDragVisual | null
 ) {
@@ -971,6 +1065,7 @@ function drawDropOriginCorners(
     // Soft origin cradle around selected drop's cell (or subtle stack outline for 2+ inks)
     if (selectedInCell) {
       const inkCol = INK_META[selectedInCell.ink].swatchColor;
+      const isGhostSel = selectedInCell.turn !== playheadTurn;
       const pad = 2;
       roundRectPath(
         ctx,
@@ -981,13 +1076,19 @@ function drawDropOriginCorners(
         Math.max(4, cellSize * 0.16)
       );
       ctx.fillStyle = inkCol;
-      ctx.globalAlpha = 0.08;
+      ctx.globalAlpha = isGhostSel ? 0.06 : 0.1;
       ctx.fill();
 
-      ctx.globalAlpha = 0.92;
+      ctx.globalAlpha = isGhostSel ? 0.85 : 0.96;
       ctx.strokeStyle = inkCol;
       ctx.lineWidth = 2.2;
+      if (selectedInCell.turn > playheadTurn) {
+        ctx.setLineDash([4, 2.5]);
+      } else if (selectedInCell.turn < playheadTurn) {
+        ctx.setLineDash([2, 2.5]);
+      }
       ctx.stroke();
+      ctx.setLineDash([]);
     } else if (isStacked) {
       const pad = 2.5;
       roundRectPath(
@@ -1005,7 +1106,7 @@ function drawDropOriginCorners(
       ctx.setLineDash([]);
     }
 
-    // Draw each drop's fixed corner jewel (TL=G, TR=V, BL=O, BR=K)
+    // Draw each drop's fixed corner marker (TL=G, TR=V, BL=O, BR=K)
     const cornerOffset = cellSize * 0.325;
     const baseR = Math.max(3.6, Math.min(5.8, cellSize * 0.135));
 
@@ -1014,150 +1115,65 @@ function drawDropOriginCorners(
       const inkMeta = INK_META[d.ink];
       const isSelected = d.id === selectedDropId;
       const isBeingDragged = boardDrag !== null && boardDrag.dropId === d.id;
+      const isPresent = d.turn === playheadTurn;
+      const isFuture = d.turn > playheadTurn;
 
       const px = cx + corner.dx * cornerOffset;
       const py = cy + corner.dy * cornerOffset;
       const r = isSelected ? baseR * 1.28 : baseR;
 
-      ctx.globalAlpha = isBeingDragged ? 0.38 : 0.96;
-
       // Crisp paper halo so corner marker stays legible over spots or brackets
+      ctx.globalAlpha = isBeingDragged ? 0.34 : isPresent ? 0.98 : 0.92;
       ctx.beginPath();
       ctx.arc(px, py, r + 1.5, 0, Math.PI * 2);
       ctx.fillStyle = '#FAF7F0';
       ctx.fill();
 
-      // Solid ink-coloured corner badge
-      ctx.beginPath();
-      ctx.arc(px, py, r, 0, Math.PI * 2);
-      ctx.fillStyle = inkMeta.swatchColor;
-      ctx.fill();
-
-      // Highlight ring + white pinpoint for the selected drop
-      if (isSelected) {
-        ctx.strokeStyle = '#FAF7F0';
-        ctx.lineWidth = 1.15;
+      if (isPresent) {
+        // PRESENT (NOW): Solid filled ink corner jewel
+        ctx.globalAlpha = isBeingDragged ? 0.38 : 0.98;
         ctx.beginPath();
-        ctx.arc(px, py, r * 0.42, 0, Math.PI * 2);
+        ctx.arc(px, py, r, 0, Math.PI * 2);
+        ctx.fillStyle = inkMeta.swatchColor;
+        ctx.fill();
+
+        if (isSelected) {
+          ctx.beginPath();
+          ctx.arc(px, py, r * 0.42, 0, Math.PI * 2);
+          ctx.fillStyle = '#FAF7F0';
+          ctx.fill();
+        }
+      } else if (isFuture) {
+        // FUTURE GHOST: Crisp hollow ink ring + faint centre pinpoint (scheduled, not placed yet)
+        ctx.globalAlpha = isBeingDragged ? 0.32 : isSelected ? 0.98 : 0.88;
+        ctx.beginPath();
+        ctx.arc(px, py, r - 0.35, 0, Math.PI * 2);
         ctx.fillStyle = '#FAF7F0';
         ctx.fill();
+        ctx.strokeStyle = inkMeta.swatchColor;
+        ctx.lineWidth = isSelected ? 2.1 : 1.7;
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(px, py, Math.max(1.3, r * 0.34), 0, Math.PI * 2);
+        ctx.fillStyle = inkMeta.swatchColor;
+        ctx.globalAlpha = isBeingDragged ? 0.25 : 0.65;
+        ctx.fill();
+      } else {
+        // PAST GHOST: Pure hollow origin ring (history, pigments already travelled)
+        ctx.globalAlpha = isBeingDragged ? 0.28 : isSelected ? 0.92 : 0.72;
+        ctx.beginPath();
+        ctx.arc(px, py, r - 0.45, 0, Math.PI * 2);
+        ctx.fillStyle = '#FAF7F0';
+        ctx.fill();
+        ctx.strokeStyle = inkMeta.swatchColor;
+        ctx.lineWidth = isSelected ? 2.0 : 1.55;
+        ctx.stroke();
       }
     }
 
     ctx.restore();
   }
-}
-
-/**
- * Draw luminous pigment trail ribbons connecting a selected (or dragged) drop's origin
- * across every already-committed wash it passes through to its final resting cells.
- */
-function drawSelectedDropTrace(
-  ctx: CanvasRenderingContext2D,
-  geom: BoardGeometry,
-  trace: DropTrace
-) {
-  const { gridX, gridY, cellSize } = geom;
-  const originX = gridX + (trace.drop.x + 0.5) * cellSize;
-  const originY = gridY + (trace.drop.y + 0.5) * cellSize;
-
-  ctx.save();
-
-  // Origin beacon ring
-  ctx.beginPath();
-  ctx.arc(originX, originY, cellSize * 0.21, 0, Math.PI * 2);
-  ctx.strokeStyle = INK_META[trace.drop.ink].swatchColor;
-  ctx.globalAlpha = 0.72;
-  ctx.lineWidth = 1.75;
-  ctx.setLineDash([3, 2.5]);
-  ctx.stroke();
-  ctx.setLineDash([]);
-
-  for (const seg of trace.segments) {
-    if (seg.actualSteps === 0 && !seg.hitWax) continue;
-    const meta = PIGMENT_META[seg.pigment];
-    const x0 = gridX + (seg.fromX + 0.5) * cellSize;
-    const y0 = gridY + (seg.fromY + 0.5) * cellSize;
-    const x1 = gridX + (seg.toX + 0.5) * cellSize;
-    const y1 = gridY + (seg.toY + 0.5) * cellSize;
-
-    const perp = seg.pigment === 'B' ? -3.2 : seg.pigment === 'Y' ? 3.2 : 0;
-    const ox = seg.dir === 'S' || seg.dir === 'N' ? perp : 0;
-    const oy = seg.dir === 'E' || seg.dir === 'W' ? perp : 0;
-
-    if (seg.actualSteps > 0) {
-      // Soft halo under trail for effortless visibility on paper
-      ctx.beginPath();
-      ctx.moveTo(x0 + ox, y0 + oy);
-      ctx.lineTo(x1 + ox, y1 + oy);
-      ctx.strokeStyle = 'rgba(250, 247, 240, 0.85)';
-      ctx.globalAlpha = 0.85;
-      ctx.lineWidth = 4.6;
-      ctx.lineCap = 'round';
-      ctx.stroke();
-
-      // Pigment-coloured trail line
-      ctx.beginPath();
-      ctx.moveTo(x0 + ox, y0 + oy);
-      ctx.lineTo(x1 + ox, y1 + oy);
-      ctx.strokeStyle = meta.color;
-      ctx.globalAlpha = 0.78;
-      ctx.lineWidth = 2.4;
-      ctx.lineCap = 'round';
-      ctx.stroke();
-
-      // Small directional chevron at midpoint
-      const mx = (x0 + x1) / 2 + ox;
-      const my = (y0 + y1) / 2 + oy;
-      const ang = Math.atan2(y1 - y0, x1 - x0);
-      const chev = Math.max(3.5, cellSize * 0.11);
-      ctx.beginPath();
-      ctx.moveTo(mx - Math.cos(ang - 0.55) * chev, my - Math.sin(ang - 0.55) * chev);
-      ctx.lineTo(mx + Math.cos(ang) * 1.5, my + Math.sin(ang) * 1.5);
-      ctx.lineTo(mx - Math.cos(ang + 0.55) * chev, my - Math.sin(ang + 0.55) * chev);
-      ctx.strokeStyle = meta.deepColor;
-      ctx.globalAlpha = 0.92;
-      ctx.lineWidth = 1.8;
-      ctx.stroke();
-    }
-
-    if (seg.hitWax) {
-      const { dx, dy } = DIR_META[seg.dir];
-      const bx = x1 + dx * cellSize * 0.42;
-      const by = y1 + dy * cellSize * 0.42;
-      ctx.beginPath();
-      if (dx !== 0) {
-        ctx.moveTo(bx, by - cellSize * 0.22);
-        ctx.lineTo(bx, by + cellSize * 0.22);
-      } else {
-        ctx.moveTo(bx - cellSize * 0.22, by);
-        ctx.lineTo(bx + cellSize * 0.22, by);
-      }
-      ctx.strokeStyle = '#9C6D1F';
-      ctx.globalAlpha = 0.9;
-      ctx.lineWidth = 2.5;
-      ctx.stroke();
-    }
-  }
-
-  // Highlight halos around each final resting cell of this drop's pigments
-  if (trace.segments.length > 0) {
-    for (const fp of trace.finalPositions) {
-      const fx = gridX + (fp.x + 0.5) * cellSize;
-      const fy = gridY + (fp.y + 0.5) * cellSize;
-      const meta = PIGMENT_META[fp.pigment];
-      ctx.beginPath();
-      ctx.arc(fx, fy, cellSize * 0.39, 0, Math.PI * 2);
-      ctx.strokeStyle = meta.color;
-      ctx.globalAlpha = 0.62;
-      ctx.lineWidth = 2;
-      ctx.setLineDash([4, 3]);
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
-  }
-
-  ctx.restore();
 }
 
 /**
@@ -1214,12 +1230,14 @@ function drawBoardDragOverlay(
   } else {
     roundRectPath(ctx, tx + 1.5, ty + 1.5, cellSize - 3, cellSize - 3, 6);
     ctx.fillStyle = inkMeta.swatchColor;
-    ctx.globalAlpha = 0.14;
+    ctx.globalAlpha = drag.isGhost ? 0.1 : 0.14;
     ctx.fill();
     ctx.globalAlpha = 0.95;
     ctx.strokeStyle = inkMeta.swatchColor;
-    ctx.lineWidth = 2.5;
+    ctx.lineWidth = 2.4;
+    if (drag.isGhost) ctx.setLineDash([4, 3]);
     ctx.stroke();
+    ctx.setLineDash([]);
   }
 
   ctx.restore();
@@ -1238,6 +1256,7 @@ function drawHoldPickerOverlay(
   cssW: number,
   cssH: number,
   picker: HoldPickerVisual,
+  playheadTurn: number,
   now: number
 ) {
   const { gridX, gridY, cellSize } = geom;
@@ -1276,10 +1295,18 @@ function drawHoldPickerOverlay(
       ctx.arc(px, py, r + 1.8, 0, Math.PI * 2);
       ctx.fillStyle = '#FAF7F0';
       ctx.fill();
-      ctx.beginPath();
-      ctx.arc(px, py, r, 0, Math.PI * 2);
-      ctx.fillStyle = INK_META[d.ink].swatchColor;
-      ctx.fill();
+      if (d.turn === playheadTurn) {
+        ctx.beginPath();
+        ctx.arc(px, py, r, 0, Math.PI * 2);
+        ctx.fillStyle = INK_META[d.ink].swatchColor;
+        ctx.fill();
+      } else {
+        ctx.beginPath();
+        ctx.arc(px, py, r - 0.5, 0, Math.PI * 2);
+        ctx.strokeStyle = INK_META[d.ink].swatchColor;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
     }
 
     ctx.restore();
@@ -1334,6 +1361,7 @@ function drawHoldPickerOverlay(
     const qCenterY = drawY + h / 2;
 
     if (drop) {
+      const isGhost = drop.turn !== playheadTurn;
       // Drop shadow
       ctx.save();
       ctx.shadowColor = isHovered ? 'rgba(25, 20, 14, 0.34)' : 'rgba(25, 20, 14, 0.18)';
@@ -1342,15 +1370,17 @@ function drawHoldPickerOverlay(
 
       roundRectPath(ctx, drawX, drawY, w, h, 11);
       ctx.fillStyle = inkMeta.swatchColor;
-      ctx.globalAlpha = isHovered ? 1 : 0.92;
+      ctx.globalAlpha = isHovered ? 1 : isGhost ? 0.78 : 0.94;
       ctx.fill();
       ctx.restore();
 
-      // Crisp border
+      // Crisp border (dashed for ghost drops, solid for present)
       roundRectPath(ctx, drawX, drawY, w, h, 11);
-      ctx.strokeStyle = isHovered ? '#FFFFFF' : 'rgba(250, 247, 240, 0.72)';
+      ctx.strokeStyle = isHovered ? '#FFFFFF' : 'rgba(250, 247, 240, 0.78)';
       ctx.lineWidth = isHovered ? 2.6 : 1.5;
+      if (isGhost && !isHovered) ctx.setLineDash([4, 2.5]);
       ctx.stroke();
+      ctx.setLineDash([]);
 
       // Ink name + turn tag
       ctx.fillStyle = '#FAF7F0';
@@ -1360,9 +1390,10 @@ function drawHoldPickerOverlay(
       ctx.fillText(inkMeta.name, qCenterX, qCenterY - 7);
 
       ctx.font = `600 9.5px "JetBrains Mono", monospace`;
-      ctx.fillStyle = 'rgba(250, 247, 240, 0.88)';
-      const pips = inkMeta.pigments.map((p) => PIGMENT_META[p].symbol).join('');
-      ctx.fillText(`${pips} · T${drop.turn + 1}`, qCenterX, qCenterY + 8);
+      ctx.fillStyle = 'rgba(250, 247, 240, 0.9)';
+      const momentTag =
+        drop.turn === playheadTurn ? 'Now' : drop.turn < playheadTurn ? 'Past' : 'Next';
+      ctx.fillText(`T${drop.turn + 1} · ${momentTag}`, qCenterX, qCenterY + 8);
     } else {
       // Empty corner -> cancel target
       const emptyHover =
@@ -1601,9 +1632,10 @@ function drawAnimatedWash(
       }
     }
   } else {
+    const settledBoard = anim.postTurnBoard ?? anim.nextBoard;
     for (let y = 0; y < rows; y++) {
       for (let x = 0; x < cols; x++) {
-        const c = anim.nextBoard.cells[y * cols + x];
+        const c = settledBoard.cells[y * cols + x];
         if (cellTotal(c) === 0) continue;
         const cx = gridX + (x + 0.5) * cellSize;
         const cy = gridY + (y + 0.5) * cellSize;
@@ -1846,7 +1878,7 @@ export function renderPaperCanvas(
     }
   }
 
-  // 6. Uncommitted wash preview overlay (respects 6-1 preview-off & Ch.9 Mastery lock)
+  // 6. Strictly one-step wash preview for the playhead's current moment ONLY
   if (!opts.animation && !opts.isSolved && opts.previewRun) {
     drawWashPreview(
       ctx,
@@ -1860,12 +1892,20 @@ export function renderPaperCanvas(
     );
   }
 
-  // 6b. Selected drop multi-wash pigment trail trace (under live spots so spots stay crisp!)
-  if (!opts.animation && opts.selectedDropTrace) {
-    drawSelectedDropTrace(ctx, geom, opts.selectedDropTrace);
+  // 6b. Past & future drop ghosts (translucent dashed / dotted bodies on cells with no solid spot)
+  if (!opts.animation && opts.programDrops.length > 0) {
+    drawGhostDropBodies(
+      ctx,
+      geom,
+      opts.board,
+      opts.programDrops,
+      opts.playheadTurn,
+      opts.selectedDropId,
+      opts.boardDrag ?? null
+    );
   }
 
-  // 7. Live spots OR active wash animation
+  // 7. Present-moment SOLID spots OR active wash animation
   if (opts.animation) {
     drawAnimatedWash(ctx, geom, opts.animation, opts.showLetterLabels, opts.now);
   } else {
@@ -1880,19 +1920,20 @@ export function renderPaperCanvas(
     }
   }
 
-  // 7a. Matched checkmarks cleanly ON TOP of live spots
+  // 7a. Matched checkmarks cleanly ON TOP of live solid spots
   if (!opts.animation) {
     for (const pos of matchedCoords) {
       drawMatchedCheckBadge(ctx, pos.cx, pos.cy, cellSize);
     }
   }
 
-  // 7b. Persistent coloured corner markers on every drop's origin cell (consistent TL/TR/BL/BR)
+  // 7b. Fixed corner identity markers (TL=G, TR=V, BL=O, BR=K): solid = now, hollow = ghost
   if (!opts.animation && opts.programDrops.length > 0) {
     drawDropOriginCorners(
       ctx,
       geom,
       opts.programDrops,
+      opts.playheadTurn,
       opts.selectedDropId,
       opts.boardDrag ?? null
     );
@@ -1975,7 +2016,7 @@ export function renderPaperCanvas(
     ctx.restore();
   }
 
-  // 9b. Amber dashed frame when inspecting an intermediate earlier turn
+  // 9b. Amber dashed frame when washes are queued ahead of the playhead
   if (opts.isInspectingEarlierTurn && !opts.isSolved) {
     ctx.save();
     ctx.strokeStyle = 'rgba(196, 123, 23, 0.56)';
@@ -2002,7 +2043,7 @@ export function renderPaperCanvas(
 
   // 11. Press-and-hold stacked-cell quadrant selector (ALWAYS topmost layer on paper!)
   if (!opts.animation && opts.holdPicker) {
-    drawHoldPickerOverlay(ctx, geom, cssW, cssH, opts.holdPicker, opts.now);
+    drawHoldPickerOverlay(ctx, geom, cssW, cssH, opts.holdPicker, opts.playheadTurn, opts.now);
   }
 
   ctx.restore();

@@ -33,6 +33,7 @@ import {
   addWash,
   changeDropInk,
   cloneProgram,
+  computeOneStepPreview,
   createInitialProgram,
   deleteDrop,
   deleteWash,
@@ -43,8 +44,8 @@ import {
   moveDropCell,
   moveDropTurn,
   programToActions,
+  shiftWashGate,
   swapWashes,
-  traceDropThroughProgram,
   updateWash,
 } from './engine/timeline';
 import { CAMPAIGN_LEVELS } from './levels/campaign';
@@ -226,6 +227,12 @@ sound.enabled = saveState.soundEnabled;
 
 interface ManagedWashAnimation extends ActiveWashAnimation {
   settled: boolean;
+  arrivalTurn: number;
+}
+
+interface UndoSnapshot {
+  program: ProgramState;
+  playheadTurn: number;
 }
 
 interface BoardGesture {
@@ -250,7 +257,8 @@ let currentLevelIndex = 0;
 let currentLevel: LevelDef = CAMPAIGN_LEVELS[0];
 let program: ProgramState = createInitialProgram();
 let dragPreviewProgram: ProgramState | null = null;
-let undoStack: ProgramState[] = [];
+let washDragOriginProgram: ProgramState | null = null;
+let undoStack: UndoSnapshot[] = [];
 let board: BoardState = createBoardFromLevel(currentLevel);
 let targetBoard: BoardState = createTargetBoard(
   currentLevel.width,
@@ -265,7 +273,10 @@ let selectedSolvent: SolventId = 'water';
 let selectedDir: Direction = 'E';
 
 let selectedDropId: number | null = null;
-let inspectTurn: number | null = null;
+/** Explicit playhead turn index in [0..program.washes.length]. The board ALWAYS renders this single moment. */
+let playheadTurn = 0;
+let playbackTargetTurn: number | null = null;
+let playbackTimerId: number | null = null;
 
 let hoveredDir: Direction | null = null;
 let hoverCell: { x: number; y: number } | null = null;
@@ -288,7 +299,7 @@ let statusFlashUntil = 0;
 let levelHints: HintStage[] = [];
 let revealedHintStage = 0;
 
-// Derived solved state (NEVER latched across edits/turn inspection!)
+// Derived solved state (NEVER latched across edits/turn stepping!)
 let celebratedSignature: string | null = null;
 let solvedPulseAt: number | null = null;
 let lastUnlockedChapterNotice: number | null = null;
@@ -298,17 +309,160 @@ let ripples: DotRipple[] = [];
 let rafId: number | null = null;
 
 // ============================================================================
+// PLAYHEAD & ANIMATED WASH PLAYBACK ENGINE
+// ============================================================================
+function cancelPlayback(): void {
+  playbackTargetTurn = null;
+  if (playbackTimerId !== null) {
+    window.clearTimeout(playbackTimerId);
+    playbackTimerId = null;
+  }
+}
+
+function isPlaybackActive(): boolean {
+  return isWashSweeping() || playbackTargetTurn !== null || playbackTimerId !== null;
+}
+
+function clampPlayhead(): void {
+  playheadTurn = Math.max(0, Math.min(program.washes.length, playheadTurn));
+}
+
+function triggerArrivalDropRipples(turnIndex: number): void {
+  const arriving = program.drops.filter((d) => d.turn === turnIndex);
+  if (arriving.length === 0) return;
+  const now = performance.now();
+  for (const d of arriving) {
+    ripples.push({
+      x: d.x,
+      y: d.y,
+      color: INK_META[d.ink].swatchColor,
+      startTime: now,
+      durationMs: 360,
+    });
+  }
+  sound.playDot(false);
+}
+
+/**
+ * Animate the wash at `washIndex` sweeping from `turn = washIndex` to `turn = washIndex + 1`.
+ */
+function launchWashStepAnimation(washIndex: number): void {
+  if (washIndex < 0 || washIndex >= program.washes.length) {
+    cancelPlayback();
+    syncDerivedBoard();
+    evaluateProgramSolve(true);
+    scheduleRender();
+    return;
+  }
+
+  const w = program.washes[washIndex];
+  const runAction: RunAction = { type: 'run', solvent: w.solvent, dir: w.dir };
+  const preBoard = deriveBoardAtTurn(currentLevel, program, washIndex);
+  const result = simulateWash(preBoard, runAction);
+  const postTurnBoard = deriveBoardAtTurn(currentLevel, program, washIndex + 1);
+  const hasDeepResult = result.nextBoard.cells.some((c) => c.B >= 2 || c.P >= 2 || c.Y >= 2);
+
+  board = preBoard;
+  sound.playWash(runAction.solvent === 'ethanol', result.hitAnyWax, hasDeepResult);
+
+  activeAnimation = {
+    run: runAction,
+    motions: result.motions,
+    nextBoard: result.nextBoard,
+    postTurnBoard,
+    startTime: performance.now(),
+    sweepDurationMs: 400,
+    fadeDurationMs: 190,
+    settled: false,
+    arrivalTurn: washIndex + 1,
+  };
+
+  syncDynamicUI();
+  scheduleRender();
+}
+
+function setPlayheadTo(targetTurn: number): void {
+  const clamped = Math.max(0, Math.min(program.washes.length, targetTurn));
+  cancelPlayback();
+  activeAnimation = null;
+
+  if (clamped === playheadTurn) {
+    timelineView.scrollToTurn(playheadTurn);
+    return;
+  }
+
+  if (clamped < playheadTurn) {
+    // Rewind immediately to earlier moment
+    playheadTurn = clamped;
+    sound.playTick(500);
+    syncDerivedBoard();
+    evaluateProgramSolve(false);
+    timelineView.scrollToTurn(playheadTurn);
+    scheduleRender();
+    return;
+  }
+
+  // Advancing forward across wash(es): animate each wash smear sequentially!
+  playbackTargetTurn = clamped;
+  launchWashStepAnimation(playheadTurn);
+}
+
+function stepBackPlayhead(): void {
+  if (isWashSweeping()) return;
+  if (playheadTurn <= 0) return;
+  setPlayheadTo(playheadTurn - 1);
+}
+
+function stepForwardOneWash(): void {
+  if (isWashSweeping()) return;
+  if (playheadTurn >= program.washes.length) return;
+  setPlayheadTo(playheadTurn + 1);
+}
+
+function playAllRemainingWashes(): void {
+  if (isWashSweeping()) return;
+  if (playheadTurn >= program.washes.length) return;
+  setPlayheadTo(program.washes.length);
+}
+
+function replayFromStart(): void {
+  if (isWashSweeping()) return;
+  if (program.washes.length === 0) return;
+  cancelPlayback();
+  activeAnimation = null;
+  playheadTurn = 0;
+  syncDerivedBoard();
+  evaluateProgramSolve(false);
+  timelineView.scrollToTurn(0);
+  scheduleRender();
+  playbackTargetTurn = program.washes.length;
+  playbackTimerId = window.setTimeout(() => {
+    playbackTimerId = null;
+    if (playbackTargetTurn !== null && playheadTurn < playbackTargetTurn) {
+      launchWashStepAnimation(playheadTurn);
+    }
+  }, 180);
+}
+
+// ============================================================================
 // OPUS MAGNUM TIMELINE VIEW WIRING
 // ============================================================================
 const timelineView = new OpusTimelineView(opusTimelineHostEl, {
   onSelectDrop: (dropId) => {
     if (isWashSweeping()) return;
+    cancelPlayback();
     selectedDropId = dropId;
     syncDynamicUI();
+    if (dropId !== null) {
+      timelineView.scrollToDrop(dropId);
+    }
     scheduleRender();
   },
   onDeleteDrop: (dropId) => {
     if (isWashSweeping()) return;
+    cancelPlayback();
+    const target = program.drops.find((d) => d.id === dropId);
+    if (!target) return;
     pushUndoSnapshot();
     const res = deleteDrop(program, dropId);
     if (!res.removed) {
@@ -317,7 +471,11 @@ const timelineView = new OpusTimelineView(opusTimelineHostEl, {
     }
     program = res.next;
     if (selectedDropId === dropId) selectedDropId = null;
-    clampInspectTurn();
+    // If deleting a past drop, rewind playhead to that drop's moment so downstream washes wait to run
+    if (target.turn < playheadTurn) {
+      playheadTurn = target.turn;
+    }
+    clampPlayhead();
     sound.playUndo();
     syncDerivedBoard();
     evaluateProgramSolve(true);
@@ -325,6 +483,9 @@ const timelineView = new OpusTimelineView(opusTimelineHostEl, {
   },
   onChangeDropInk: (dropId, newInk) => {
     if (isWashSweeping()) return;
+    cancelPlayback();
+    const target = program.drops.find((d) => d.id === dropId);
+    if (!target) return;
     const check = changeDropInk(program, dropId, newInk);
     if (check.rejectedReason === 'same-ink-same-cell') {
       flashStatus(`${INK_META[newInk].name} is already placed in that cell.`);
@@ -333,16 +494,25 @@ const timelineView = new OpusTimelineView(opusTimelineHostEl, {
     if (!check.changed) return;
     pushUndoSnapshot();
     program = check.next;
+    if (target.turn < playheadTurn) {
+      playheadTurn = target.turn;
+    }
     sound.playDot(false);
     syncDerivedBoard();
     evaluateProgramSolve(true);
     scheduleRender();
   },
   onDragTurnStart: (dropId) => {
+    cancelPlayback();
     activeAnimation = null;
     selectedDropId = dropId;
-    inspectTurn = null;
+    const target = program.drops.find((d) => d.id === dropId);
+    // If retiming a drop from before the playhead, position playhead at its moment (never spoil future washes!)
+    if (target && target.turn < playheadTurn) {
+      playheadTurn = target.turn;
+    }
     dragPreviewProgram = cloneProgram(program);
+    syncDerivedBoard();
     scheduleRender();
   },
   onDragTurnPreview: (dropId, targetTurn) => {
@@ -350,6 +520,9 @@ const timelineView = new OpusTimelineView(opusTimelineHostEl, {
     const res = moveDropTurn(base, dropId, targetTurn);
     if (res.changed) {
       dragPreviewProgram = res.next;
+      if (targetTurn < playheadTurn) {
+        playheadTurn = targetTurn;
+      }
       sound.playTick(560 + targetTurn * 55);
       syncDerivedBoard();
       scheduleRender();
@@ -362,46 +535,115 @@ const timelineView = new OpusTimelineView(opusTimelineHostEl, {
       if (res.changed) {
         pushUndoSnapshot();
         program = res.next;
+        const earliest = Math.min(originalTurn, targetTurn);
+        if (earliest < playheadTurn) {
+          playheadTurn = earliest;
+        }
         const d = program.drops.find((x) => x.id === dropId);
         if (d) {
           flashStatus(
-            `Shifted ${INK_META[d.ink].shortName} ${formatCoord(d.x, d.y)} to Turn ${targetTurn + 1}`
+            `Shifted ${INK_META[d.ink].shortName} ${formatCoord(d.x, d.y)} to T${targetTurn + 1}`
           );
         }
       }
     }
+    clampPlayhead();
     syncDerivedBoard();
     evaluateProgramSolve(true);
+    timelineView.scrollToDrop(dropId);
     scheduleRender();
   },
   onClickTurnSlot: (dropId, targetTurn) => {
     if (isWashSweeping()) return;
+    cancelPlayback();
+    const target = program.drops.find((d) => d.id === dropId);
+    if (!target) return;
     const res = moveDropTurn(program, dropId, targetTurn);
     if (!res.changed) return;
     pushUndoSnapshot();
     program = res.next;
     selectedDropId = dropId;
-    inspectTurn = null;
+    const earliest = Math.min(target.turn, targetTurn);
+    if (earliest < playheadTurn) {
+      playheadTurn = earliest;
+    }
     sound.playTick(560 + targetTurn * 55);
     syncDerivedBoard();
     evaluateProgramSolve(true);
+    timelineView.scrollToDrop(dropId);
     scheduleRender();
   },
-  onInspectTurn: (turn) => {
-    if (isWashSweeping()) return;
+  onDragWashStart: (washIndex) => {
+    cancelPlayback();
     activeAnimation = null;
-    inspectTurn = turn;
+    washDragOriginProgram = cloneProgram(program);
+    // Position playhead at or before this wash cut so drops crossing the cut update live without spoiling downstream washes
+    if (playheadTurn > washIndex) {
+      playheadTurn = washIndex;
+    }
+    dragPreviewProgram = cloneProgram(program);
     syncDerivedBoard();
-    evaluateProgramSolve(false);
     scheduleRender();
   },
+  onDragWashPreview: (washIndex, delta) => {
+    const origin = washDragOriginProgram ?? program;
+    if (delta === 0) {
+      dragPreviewProgram = cloneProgram(origin);
+    } else {
+      const res = shiftWashGate(origin, washIndex, delta);
+      dragPreviewProgram = res.next;
+    }
+    sound.playTick(delta === 0 ? 580 : delta === 1 ? 660 : 520);
+    syncDerivedBoard();
+    scheduleRender();
+  },
+  onDragWashCommit: (washIndex, delta) => {
+    dragPreviewProgram = null;
+    washDragOriginProgram = null;
+    if (delta !== 0) {
+      const res = shiftWashGate(program, washIndex, delta);
+      if (res.changed) {
+        pushUndoSnapshot();
+        program = res.next;
+        if (playheadTurn > washIndex) {
+          playheadTurn = washIndex;
+        }
+        const w = program.washes[washIndex];
+        const wLabel = w ? `${SOLVENT_META[w.solvent].formula}${DIR_META[w.dir].arrow}` : `W${washIndex + 1}`;
+        const n = res.movedDropIds.length;
+        flashStatus(
+          `Moved ${n} ${n === 1 ? 'drop' : 'drops'} ${delta === 1 ? 'before' : 'after'} ${wLabel}`
+        );
+      } else {
+        const emptyTurnNum = delta === 1 ? washIndex + 2 : washIndex + 1;
+        flashStatus(`T${emptyTurnNum} is already empty — no drops to regroup.`, 1600);
+      }
+    }
+    clampPlayhead();
+    syncDerivedBoard();
+    evaluateProgramSolve(true);
+    timelineView.scrollToTurn(playheadTurn);
+    scheduleRender();
+  },
+  onSetPlayhead: (turn) => {
+    if (isWashSweeping()) return;
+    setPlayheadTo(turn);
+  },
+  onStepBack: stepBackPlayhead,
+  onStepForward: stepForwardOneWash,
+  onPlayAll: playAllRemainingWashes,
+  onReplayFromStart: replayFromStart,
   onUpdateWash: (washId, patch) => {
     if (isWashSweeping()) return;
+    cancelPlayback();
+    const wIdx = program.washes.findIndex((w) => w.id === washId);
     const res = updateWash(program, washId, patch);
     if (!res.changed) return;
     pushUndoSnapshot();
     program = res.next;
-    inspectTurn = null;
+    if (wIdx >= 0 && playheadTurn > wIdx) {
+      playheadTurn = wIdx;
+    }
     sound.playTick(680);
     syncDerivedBoard();
     evaluateProgramSolve(true);
@@ -409,11 +651,15 @@ const timelineView = new OpusTimelineView(opusTimelineHostEl, {
   },
   onSwapWashes: (indexA, indexB) => {
     if (isWashSweeping()) return;
+    cancelPlayback();
     const res = swapWashes(program, indexA, indexB);
     if (!res.changed) return;
     pushUndoSnapshot();
     program = res.next;
-    inspectTurn = null;
+    const earliest = Math.min(indexA, indexB);
+    if (playheadTurn > earliest) {
+      playheadTurn = earliest;
+    }
     sound.playTick(680);
     syncDerivedBoard();
     evaluateProgramSolve(true);
@@ -421,11 +667,16 @@ const timelineView = new OpusTimelineView(opusTimelineHostEl, {
   },
   onDeleteWash: (washId) => {
     if (isWashSweeping()) return;
+    cancelPlayback();
+    const wIdx = program.washes.findIndex((w) => w.id === washId);
     const res = deleteWash(program, washId);
     if (!res.removed) return;
     pushUndoSnapshot();
     program = res.next;
-    clampInspectTurn();
+    if (wIdx >= 0 && playheadTurn > wIdx) {
+      playheadTurn = wIdx;
+    }
+    clampPlayhead();
     sound.playUndo();
     syncDerivedBoard();
     evaluateProgramSolve(true);
@@ -442,28 +693,25 @@ function getEffectiveProgram(): ProgramState {
 
 function getActiveTurn(): number {
   const p = getEffectiveProgram();
-  if (inspectTurn === null) return p.washes.length;
-  return Math.max(0, Math.min(p.washes.length, inspectTurn));
-}
-
-function clampInspectTurn(): void {
-  if (inspectTurn !== null && inspectTurn >= program.washes.length) {
-    inspectTurn = null;
-  }
+  return Math.max(0, Math.min(p.washes.length, playheadTurn));
 }
 
 function syncDerivedBoard(): void {
   const p = getEffectiveProgram();
-  board = deriveBoardAtTurn(currentLevel, p, inspectTurn ?? undefined);
+  const t = Math.max(0, Math.min(p.washes.length, playheadTurn));
+  board = deriveBoardAtTurn(currentLevel, p, t);
 }
 
 /**
- * Pure programme-derived solved check: true ONLY when the currently displayed
- * board matches the level target (not mid-drag, not inspecting an unsolved turn!).
+ * Pure programme-derived solved check: true ONLY when the playhead has reached the end
+ * of the programme and the rendered board matches the level target (not mid-drag, not
+ * mid-playback, and never spoiling an earlier turn!).
  */
 function isDisplayedSolved(): boolean {
   if (dragPreviewProgram !== null) return false;
+  if (playbackTargetTurn !== null) return false;
   if (getProgramMoveCount(program) === 0) return false;
+  if (playheadTurn !== program.washes.length) return false;
   return isLevelSolved(board, currentLevel);
 }
 
@@ -472,7 +720,7 @@ function isWashSweeping(): boolean {
 }
 
 function getProgramSignature(p: ProgramState): string {
-  return JSON.stringify(programToActions(p, inspectTurn ?? undefined));
+  return JSON.stringify(programToActions(p, p.washes.length));
 }
 
 function getEffectivePreviewRun(): RunAction {
@@ -535,14 +783,34 @@ function renderFrame(now: number): void {
 
     if (!activeAnimation.settled && elapsed >= activeAnimation.sweepDurationMs) {
       activeAnimation.settled = true;
+      playheadTurn = Math.max(0, Math.min(program.washes.length, activeAnimation.arrivalTurn));
       syncDerivedBoard();
-      evaluateProgramSolve(true);
+      triggerArrivalDropRipples(playheadTurn);
+      timelineView.scrollToTurn(playheadTurn);
+
+      if (playbackTargetTurn !== null && playheadTurn < playbackTargetTurn) {
+        syncDynamicUI();
+      } else {
+        playbackTargetTurn = null;
+        evaluateProgramSolve(true);
+      }
     }
 
     if (elapsed >= totalDur) {
+      const continuePlayback =
+        playbackTargetTurn !== null && playheadTurn < playbackTargetTurn;
       activeAnimation = null;
       syncDerivedBoard();
       syncDynamicUI();
+
+      if (continuePlayback) {
+        playbackTimerId = window.setTimeout(() => {
+          playbackTimerId = null;
+          if (playbackTargetTurn !== null && playheadTurn < playbackTargetTurn) {
+            launchWashStepAnimation(playheadTurn);
+          }
+        }, 110);
+      }
     } else {
       needsMoreFrames = true;
     }
@@ -596,45 +864,47 @@ function renderFrame(now: number): void {
 
   const effProg = getEffectiveProgram();
   const activeTurn = getActiveTurn();
-  const visibleDrops = effProg.drops.filter((d) => d.turn <= activeTurn);
   const solved = isDisplayedSolved();
   const sweeping = isWashSweeping();
   const lockedOff = isPreviewLockedOff(currentLevel);
   const effectivePreviewOn = !lockedOff && showFullLandingPreview;
-  const isDraggingLive = dragPreviewProgram !== null;
-  const previewRun =
-    !activeAnimation && !solved && !isDraggingLive ? getEffectivePreviewRun() : null;
+
+  // Strictly one-step preview for the playhead's CURRENT moment ONLY
+  const fallbackAimed = !activeAnimation && !solved ? getEffectivePreviewRun() : null;
+  const oneStep =
+    !activeAnimation && !solved
+      ? computeOneStepPreview(currentLevel, effProg, activeTurn, fallbackAimed)
+      : { run: null, result: null };
+  const previewRun = oneStep.run;
+  const previewResult = effectivePreviewOn ? oneStep.result : null;
   const hasPigment = boardHasAnyPigment(board);
-  const previewResult =
-    previewRun && effectivePreviewOn && hasPigment ? simulateWash(board, previewRun) : null;
 
   const ghostWashResult =
     !activeAnimation && !solved && ghostPin && previewRun
       ? computeGhostWashResult(ghostPin, previewRun)
       : null;
 
-  // Trace the selected drop — or while hold-picker is hovering a corner, live-preview THAT corner's trails!
-  let traceDropId: number | null = selectedDropId;
+  // Highlight hovered quadrant's drop while hold-picker is expanded
+  let highlightDropId: number | null = selectedDropId;
   if (holdPickerVisual?.phase === 'expanded' && holdPickerVisual.hoveredInk) {
     const hoveredDrop = holdPickerVisual.drops.find(
       (d) => d.ink === holdPickerVisual!.hoveredInk
     );
-    if (hoveredDrop) traceDropId = hoveredDrop.id;
+    if (hoveredDrop) highlightDropId = hoveredDrop.id;
   }
-  const selectedDropTrace =
-    !activeAnimation && traceDropId !== null
-      ? traceDropThroughProgram(currentLevel, effProg, traceDropId, inspectTurn ?? undefined)
-      : null;
 
+  const hasQueuedWashes = activeTurn < effProg.washes.length;
   const showEdgeIndicator =
     !activeAnimation &&
     !solved &&
     !sweeping &&
-    (hasPigment || hoveredDir !== null || ghostPin !== null);
+    previewRun !== null &&
+    (hasPigment || hasQueuedWashes || hoveredDir !== null || ghostPin !== null);
 
   renderPaperCanvas(paperCanvas, {
     board,
     targetBoard,
+    playheadTurn: activeTurn,
     hoverCell: solved ? null : hoverCell,
     selectedInk,
     selectToolActive,
@@ -648,15 +918,14 @@ function renderFrame(now: number): void {
     now,
     solvedPulseAt,
     isSolved: solved,
-    programDrops: visibleDrops,
-    selectedDropId: traceDropId,
-    selectedDropTrace,
+    programDrops: effProg.drops,
+    selectedDropId: highlightDropId,
     boardDrag: boardDragVisual,
     holdPicker: holdPickerVisual,
     ghostPin: solved ? null : ghostPin,
     ghostWashResult,
     ghostPinMode,
-    isInspectingEarlierTurn: inspectTurn !== null,
+    isInspectingEarlierTurn: hasQueuedWashes,
   });
 
   if (needsMoreFrames) {
@@ -712,6 +981,7 @@ function clearActiveBoardGesture(): void {
   boardDragVisual = null;
   holdPickerVisual = null;
   dragPreviewProgram = null;
+  washDragOriginProgram = null;
 }
 
 function loadLevel(index: number, updateUrl = false): void {
@@ -731,12 +1001,13 @@ function loadLevel(index: number, updateUrl = false): void {
     history.replaceState(null, '', url.toString());
   }
 
+  cancelPlayback();
   clearActiveBoardGesture();
   timelineView.closePopovers();
   program = createInitialProgram();
   undoStack = [];
   selectedDropId = null;
-  inspectTurn = null;
+  playheadTurn = 0;
   syncDerivedBoard();
   targetBoard = createTargetBoard(
     currentLevel.width,
@@ -777,7 +1048,7 @@ function loadLevel(index: number, updateUrl = false): void {
 }
 
 function pushUndoSnapshot(): void {
-  undoStack.push(cloneProgram(program));
+  undoStack.push({ program: cloneProgram(program), playheadTurn });
 }
 
 function resetLevel(): void {
@@ -785,13 +1056,14 @@ function resetLevel(): void {
   if (getProgramMoveCount(program) === 0 && !ghostPin) return;
   sound.playUndo();
 
+  cancelPlayback();
   clearActiveBoardGesture();
   timelineView.closePopovers();
   activeAnimation = null;
   program = createInitialProgram();
   undoStack = [];
   selectedDropId = null;
-  inspectTurn = null;
+  playheadTurn = 0;
   selectedInk = currentLevel.inks[0];
   selectToolActive = false;
   selectedSolvent = currentLevel.solvents[0];
@@ -817,16 +1089,19 @@ function undoMove(): void {
   const prev = undoStack.pop();
   if (!prev) return;
   sound.playUndo();
+  cancelPlayback();
   clearActiveBoardGesture();
   timelineView.closePopovers();
   activeAnimation = null;
-  program = prev;
+  program = prev.program;
+  playheadTurn = prev.playheadTurn;
   if (selectedDropId !== null && !program.drops.some((d) => d.id === selectedDropId)) {
     selectedDropId = null;
   }
-  clampInspectTurn();
+  clampPlayhead();
   syncDerivedBoard();
   evaluateProgramSolve(false);
+  timelineView.scrollToTurn(playheadTurn);
   scheduleRender();
 }
 
@@ -837,6 +1112,7 @@ function placeNewDrop(ink: InkId, x: number, y: number): boolean {
   if (isWashSweeping()) return false;
   if (board.wax[y * board.width + x]) return false;
 
+  cancelPlayback();
   const targetTurn = getActiveTurn();
   const prevCell = board.cells[y * board.width + x];
   const res = addDrop(program, ink, x, y, targetTurn);
@@ -867,6 +1143,8 @@ function placeNewDrop(ink: InkId, x: number, y: number): boolean {
   });
 
   evaluateProgramSolve(true);
+  // Auto-scroll timeline to reveal the newly added drop row & turn column
+  timelineView.scrollToDrop(res.drop.id);
   scheduleRender();
   return true;
 }
@@ -882,6 +1160,7 @@ function performWash(dirOverride?: Direction): void {
     return;
   }
 
+  cancelPlayback();
   const runAction: RunAction = {
     type: 'run',
     solvent: selectedSolvent,
@@ -889,48 +1168,29 @@ function performWash(dirOverride?: Direction): void {
   };
 
   timelineView.closePopovers();
-  const startBoard = board;
-  const wasInspectingEarlier = inspectTurn !== null;
-  const afterTurn = inspectTurn ?? program.washes.length;
+  const afterTurn = getActiveTurn();
+  const wasInsertingMidProgram = afterTurn < program.washes.length;
 
   pushUndoSnapshot();
   const added = addWash(program, runAction.solvent, runAction.dir, afterTurn);
   program = added.next;
-  inspectTurn = null;
 
-  const result = simulateWash(startBoard, runAction);
-  const hasDeepResult = result.nextBoard.cells.some((c) => c.B >= 2 || c.P >= 2 || c.Y >= 2);
-  sound.playWash(runAction.solvent === 'ethanol', result.hitAnyWax, hasDeepResult);
-
-  if (wasInspectingEarlier) {
-    syncDerivedBoard();
+  if (wasInsertingMidProgram) {
     flashStatus(
       `Inserted ${SOLVENT_META[runAction.solvent].formula}${DIR_META[runAction.dir].arrow} after T${
         afterTurn + 1
       }`
     );
-    evaluateProgramSolve(true);
-    scheduleRender();
-    return;
   }
 
-  activeAnimation = {
-    run: runAction,
-    motions: result.motions,
-    nextBoard: result.nextBoard,
-    startTime: performance.now(),
-    sweepDurationMs: 400,
-    fadeDurationMs: 190,
-    settled: false,
-  };
-
-  syncDynamicUI();
-  scheduleRender();
+  // Always animate the wash sweep and advance playhead to the newly created turn!
+  launchWashStepAnimation(afterTurn);
+  timelineView.scrollToTurn(afterTurn + 1);
 }
 
 /**
- * Derive solved UI strictly from the current programme & displayed board.
- * Editing or inspecting an earlier turn immediately unsolves and restores controls.
+ * Derive solved UI strictly from the current programme & displayed board at the end turn.
+ * Editing or rewinding to an earlier turn immediately unsolves and restores controls.
  */
 function evaluateProgramSolve(allowFanfare: boolean): void {
   const solved = isDisplayedSolved();
@@ -967,7 +1227,7 @@ function evaluateProgramSolve(allowFanfare: boolean): void {
     winBanner.classList.remove('hidden');
   } else {
     winBanner.classList.add('hidden');
-    if (inspectTurn === null) {
+    if (playheadTurn === program.washes.length) {
       celebratedSignature = null;
     }
   }
@@ -1156,10 +1416,17 @@ function updateCellInspector(): void {
   const target = targetBoard.cells[idx];
   const hasTarget = cellTotal(target) > 0;
   const isMatch = hasTarget && cellsEqual(live, target);
+  const activeTurn = getActiveTurn();
   const drops = getDropsAtCell(program, x, y);
   const dropPrefix =
     drops.length > 0
-      ? `Drops: ${drops.map((d) => `${INK_META[d.ink].shortName}(T${d.turn + 1})`).join('+')} · `
+      ? `Drops: ${drops
+          .map((d) => {
+            const phase =
+              d.turn === activeTurn ? 'now' : d.turn < activeTurn ? 'past' : 'next';
+            return `${INK_META[d.ink].shortName}(T${d.turn + 1} ${phase})`;
+          })
+          .join('+')} · `
       : '';
 
   if (isDisplayedSolved()) {
@@ -1201,15 +1468,17 @@ function syncDynamicUI(): void {
   const moveCount = getProgramMoveCount(program);
   const solved = isDisplayedSolved();
   const sweeping = isWashSweeping();
-  const inspecting = inspectTurn !== null;
+  const playing = isPlaybackActive();
+  const activeTurn = getActiveTurn();
+  const hasQueuedWashes = activeTurn < program.washes.length;
 
-  const movesHtml = inspecting
-    ? `T<strong>${inspectTurn! + 1}</strong> · <strong>${moveCount}</strong>`
+  const movesHtml = hasQueuedWashes
+    ? `T<strong>${activeTurn + 1}</strong>/${program.washes.length + 1} · <strong>${moveCount}</strong>`
     : `Moves <strong>${moveCount}</strong>`;
   movesTextEl.innerHTML = movesHtml;
   movesTextMobileEl.innerHTML = movesHtml;
-  movesReadoutEl.classList.toggle('is-inspecting', inspecting);
-  movesReadoutMobileEl.classList.toggle('is-inspecting', inspecting);
+  movesReadoutEl.classList.toggle('is-inspecting', hasQueuedWashes);
+  movesReadoutMobileEl.classList.toggle('is-inspecting', hasQueuedWashes);
 
   const prog = saveState.levels[currentLevel.id];
   const par = currentLevel.canonicalSolution.length;
@@ -1243,10 +1512,10 @@ function syncDynamicUI(): void {
   );
   if (previewLocked) {
     previewToggleLabelEl.textContent = 'Locked';
-    btnPreviewToggle.title = 'Landing preview is locked off during Chapter 9 Mastery';
+    btnPreviewToggle.title = 'Landing preview is locked off during Chapter 6 Mastery';
   } else {
     previewToggleLabelEl.textContent = 'Preview';
-    btnPreviewToggle.title = 'Toggle landing preview markers (P)';
+    btnPreviewToggle.title = 'Toggle 1-step landing preview (P)';
   }
 
   if (ghostPinMode) {
@@ -1257,14 +1526,14 @@ function syncDynamicUI(): void {
     washPreviewStatusEl.textContent = previewLocked
       ? 'Mastery · Locked'
       : showFullLandingPreview
-        ? 'Preview ON'
+        ? '1-step Preview ON'
         : 'Intuition mode';
   } else {
     inkPanelHintEl.textContent = 'Tap to place · drag drop to move';
     washPreviewStatusEl.textContent = previewLocked
       ? 'Mastery · Locked'
       : showFullLandingPreview
-        ? 'Preview ON'
+        ? '1-step Preview ON'
         : 'Intuition mode';
   }
 
@@ -1292,9 +1561,14 @@ function syncDynamicUI(): void {
   const sMeta = SOLVENT_META[selectedSolvent];
   const dMeta = DIR_META[selectedDir];
   if (sweeping) {
-    runWashLabelEl.textContent = `Washing ${dMeta.arrow}…`;
+    const animDir = activeAnimation ? DIR_META[activeAnimation.run.dir].arrow : dMeta.arrow;
+    runWashLabelEl.textContent = `Washing ${animDir}…`;
     runWashSubEl.textContent = 'Separating pigments';
     btnRunWash.disabled = true;
+  } else if (hasQueuedWashes) {
+    runWashLabelEl.textContent = `Insert ${sMeta.name} ${dMeta.arrow}`;
+    runWashSubEl.textContent = `After T${activeTurn + 1} · Space`;
+    btnRunWash.disabled = controlsDisabled || !boardHasAnyPigment(board);
   } else {
     runWashLabelEl.textContent = `Run ${sMeta.name} ${dMeta.arrow}`;
     runWashSubEl.textContent = `Soak from ${dMeta.fromEdge} edge · Space`;
@@ -1306,7 +1580,8 @@ function syncDynamicUI(): void {
     program,
     level: currentLevel,
     selectedDropId,
-    inspectTurn,
+    playheadTurn: activeTurn,
+    isPlaying: playing,
     disabled: sweeping,
   });
   renderGhostPinFloat();
@@ -1335,8 +1610,8 @@ function syncLevelTitleChrome(): void {
   levelCrumbEl.textContent = `${currentLevel.id} · ${displayTitle}`;
 
   if (currentLevel.isInterlude) {
-    chapterKickerEl.textContent = isChapterNameRevealed(saveState, 7)
-      ? 'Interlude · After Timing'
+    chapterKickerEl.textContent = isChapterNameRevealed(saveState, currentLevel.chapter + 1)
+      ? 'Interlude'
       : 'Interlude';
   } else {
     const chLabel = isChapterNameRevealed(saveState, currentLevel.chapter)
@@ -1363,7 +1638,7 @@ function syncAllUI(): void {
   waterSpeedStripEl.classList.toggle('hidden', showSolvent);
 
   const hasDeepInChapter =
-    currentLevel.chapter >= 4 ||
+    currentLevel.chapter >= 2 ||
     currentLevel.target.some((t) => (t.B ?? 0) >= 2 || (t.P ?? 0) >= 2 || (t.Y ?? 0) >= 2);
   const hasWax = currentLevel.wax.length > 0;
   legendDeepNote.classList.toggle('hidden', !hasDeepInChapter);
@@ -1503,7 +1778,7 @@ function renderLevelsModal(): void {
     title.className = 'chapter-group-title';
     if (unlocked) {
       const displayTitle = nameRevealed ? levels[0].chapterTitle : getNeutralChapterName(chNum);
-      const masteryTag = chNum === 9 && nameRevealed ? ' · Preview Locked' : '';
+      const masteryTag = chNum === TOTAL_CHAPTERS && nameRevealed ? ' · Preview Locked' : '';
       title.innerHTML = `<span>Chapter ${chNum} · ${displayTitle}${masteryTag}</span><span>${solvedInCh}/${levels.length}</span>`;
     } else {
       const prevReq = requiredClearsForChapter(chNum - 1);
@@ -1707,13 +1982,15 @@ paperCanvas.addEventListener('pointerdown', (ev) => {
   }
 
   const activeTurn = getActiveTurn();
-  const dropsAtCell = getDropsAtCell(program, cell.x, cell.y).filter(
-    (d) => d.turn <= activeTurn
-  );
+  // Include ALL drops at this cell (past ghosts, present solid, AND future ghosts) in fixed corner order
+  const dropsAtCell = getDropsAtCell(program, cell.x, cell.y);
 
   // Determine which drop would move if the user starts dragging from this cell
   const dragDrop =
-    dropsAtCell.find((d) => d.id === selectedDropId) ?? dropsAtCell[0] ?? null;
+    dropsAtCell.find((d) => d.id === selectedDropId) ??
+    dropsAtCell.find((d) => d.turn === activeTurn) ??
+    dropsAtCell[0] ??
+    null;
 
   try {
     paperCanvas.setPointerCapture(ev.pointerId);
@@ -1833,19 +2110,29 @@ paperCanvas.addEventListener('pointermove', (ev) => {
     ) {
       boardGesture.kind = 'dragging-pin';
     } else if (!ghostPinMode && boardGesture.dragDrop) {
+      cancelPlayback();
       boardGesture.kind = 'dragging-drop';
       activeAnimation = null;
-      selectedDropId = boardGesture.dragDrop.id;
+      const d = boardGesture.dragDrop;
+      selectedDropId = d.id;
+      // Moving a past drop rewinds playhead to its own moment so downstream washes wait to reveal!
+      // Moving a future ghost keeps playhead unchanged (zero future leakage!).
+      if (d.turn < playheadTurn) {
+        playheadTurn = d.turn;
+      }
       dragPreviewProgram = cloneProgram(program);
+      syncDerivedBoard();
       boardDragVisual = {
-        dropId: boardGesture.dragDrop.id,
-        ink: boardGesture.dragDrop.ink,
-        fromX: boardGesture.dragDrop.x,
-        fromY: boardGesture.dragDrop.y,
-        toX: boardGesture.dragDrop.x,
-        toY: boardGesture.dragDrop.y,
+        dropId: d.id,
+        ink: d.ink,
+        fromX: d.x,
+        fromY: d.y,
+        toX: d.x,
+        toY: d.y,
         blocked: false,
+        isGhost: d.turn > playheadTurn,
       };
+      timelineView.scrollToDrop(d.id);
       sound.playTick(500);
       scheduleRender();
     } else {
@@ -1870,7 +2157,7 @@ paperCanvas.addEventListener('pointermove', (ev) => {
     return;
   }
 
-  // 4. Active Board Drop drag: snap to grid + live re-simulate + live pigment trails!
+  // 4. Active Board Drop drag: snap to grid + live update at current playhead moment (no future trails!)
   if (boardGesture.kind === 'dragging-drop' && boardGesture.dragDrop) {
     const drop = boardGesture.dragDrop;
     const cell = getCanvasCellFromPointer(ev);
@@ -1879,6 +2166,7 @@ paperCanvas.addEventListener('pointermove', (ev) => {
     const isWaxCell = board.wax[cell.y * board.width + cell.x];
     const sameInkCollision = hasSameInkAtCell(program, drop.ink, cell.x, cell.y, drop.id);
     const blocked = isWaxCell || sameInkCollision;
+    const isGhost = drop.turn > playheadTurn;
 
     if (blocked) {
       boardDragVisual = {
@@ -1889,6 +2177,7 @@ paperCanvas.addEventListener('pointermove', (ev) => {
         toX: cell.x,
         toY: cell.y,
         blocked: true,
+        isGhost,
       };
       if (sameInkCollision) {
         flashStatus(`${INK_META[drop.ink].name} already occupies ${formatCoord(cell.x, cell.y)}`, 1200);
@@ -1909,6 +2198,7 @@ paperCanvas.addEventListener('pointermove', (ev) => {
       toX: cell.x,
       toY: cell.y,
       blocked: false,
+      isGhost,
     };
 
     if (changedCell) {
@@ -1940,13 +2230,18 @@ function handleBoardPointerFinish(ev: PointerEvent, canceled: boolean): void {
       if (chosen) {
         selectedDropId = chosen.id;
         sound.playTick(840);
+        const phase =
+          chosen.turn === playheadTurn ? 'Now' : chosen.turn < playheadTurn ? 'Past' : 'Next';
         flashStatus(
-          `Selected ${INK_META[chosen.ink].name} ${formatCoord(chosen.x, chosen.y)} (T${chosen.turn + 1})`,
+          `Selected ${INK_META[chosen.ink].name} ${formatCoord(chosen.x, chosen.y)} (T${chosen.turn + 1} · ${phase})`,
           1800
         );
       }
     }
     syncDynamicUI();
+    if (selectedDropId !== null) {
+      timelineView.scrollToDrop(selectedDropId);
+    }
     scheduleRender();
     return;
   }
@@ -1963,6 +2258,9 @@ function handleBoardPointerFinish(ev: PointerEvent, canceled: boolean): void {
       if (moved.changed) {
         pushUndoSnapshot();
         program = moved.next;
+        if (drop.turn < playheadTurn) {
+          playheadTurn = drop.turn;
+        }
         sound.playDot(false);
         ripples.push({
           x: finalCell.x,
@@ -1980,6 +2278,9 @@ function handleBoardPointerFinish(ev: PointerEvent, canceled: boolean): void {
 
     syncDerivedBoard();
     evaluateProgramSolve(true);
+    if (selectedDropId !== null) {
+      timelineView.scrollToDrop(selectedDropId);
+    }
     scheduleRender();
     return;
   }
@@ -2038,7 +2339,7 @@ function handleBoardPointerFinish(ev: PointerEvent, canceled: boolean): void {
     return;
   }
 
-  // 4c. Occupied cell tap (1+ drops)
+  // 4c. Occupied cell tap (1+ drops, including past & future ghosts!)
   const selectedIdx = dropsAtCell.findIndex((d) => d.id === selectedDropId);
   const alreadyHasSelectedInk = dropsAtCell.some((d) => d.ink === selectedInk);
 
@@ -2057,12 +2358,17 @@ function handleBoardPointerFinish(ev: PointerEvent, canceled: boolean): void {
     selectedDropId = dropsAtCell[nextIdx].id;
     const chosen = dropsAtCell[nextIdx];
     sound.playTick(720 + nextIdx * 55);
+    const phase =
+      chosen.turn === playheadTurn ? 'Now' : chosen.turn < playheadTurn ? 'Past' : 'Next';
     flashStatus(
-      `${INK_META[chosen.ink].name} ${formatCoord(chosen.x, chosen.y)} (${nextIdx + 1}/${dropsAtCell.length} · hold to pick)`,
+      `${INK_META[chosen.ink].name} ${formatCoord(chosen.x, chosen.y)} (T${chosen.turn + 1} ${phase} · ${nextIdx + 1}/${dropsAtCell.length} · hold to pick)`,
       1800
     );
   }
   syncDynamicUI();
+  if (selectedDropId !== null) {
+    timelineView.scrollToDrop(selectedDropId);
+  }
   scheduleRender();
 }
 
@@ -2189,7 +2495,7 @@ btnCloseHint.addEventListener('click', () => {
 
 btnPreviewToggle.addEventListener('click', () => {
   if (isPreviewLockedOff(currentLevel)) {
-    flashStatus('Landing preview is locked off during Chapter 9 Mastery.');
+    flashStatus('Landing preview is locked off during Chapter 6 Mastery.');
     return;
   }
   showFullLandingPreview = !showFullLandingPreview;
@@ -2397,11 +2703,9 @@ window.addEventListener('keydown', (ev) => {
       ghostPin = null;
       syncDynamicUI();
       scheduleRender();
-    } else if (selectedDropId !== null || inspectTurn !== null) {
+    } else if (selectedDropId !== null) {
       selectedDropId = null;
-      inspectTurn = null;
-      syncDerivedBoard();
-      evaluateProgramSolve(false);
+      syncDynamicUI();
       scheduleRender();
     }
     return;
@@ -2422,6 +2726,12 @@ window.addEventListener('keydown', (ev) => {
   } else if (key === 'r') {
     ev.preventDefault();
     resetLevel();
+  } else if (ev.key === '[') {
+    ev.preventDefault();
+    stepBackPlayhead();
+  } else if (ev.key === ']') {
+    ev.preventDefault();
+    stepForwardOneWash();
   } else if (key === 'h') {
     ev.preventDefault();
     btnHint.click();
@@ -2431,7 +2741,7 @@ window.addEventListener('keydown', (ev) => {
   } else if (key === 'p') {
     ev.preventDefault();
     if (isPreviewLockedOff(currentLevel)) {
-      flashStatus('Landing preview is locked off during Chapter 9 Mastery.');
+      flashStatus('Landing preview is locked off during Chapter 6 Mastery.');
       return;
     }
     btnPreviewToggle.click();
@@ -2443,13 +2753,18 @@ window.addEventListener('keydown', (ev) => {
     btnSelectTool.click();
   } else if ((ev.key === 'Delete' || ev.key === 'Backspace') && selectedDropId !== null) {
     ev.preventDefault();
+    cancelPlayback();
     const id = selectedDropId;
+    const target = program.drops.find((d) => d.id === id);
     pushUndoSnapshot();
     const res = deleteDrop(program, id);
     if (res.removed) {
       program = res.next;
       selectedDropId = null;
-      clampInspectTurn();
+      if (target && target.turn < playheadTurn) {
+        playheadTurn = target.turn;
+      }
+      clampPlayhead();
       sound.playUndo();
       syncDerivedBoard();
       evaluateProgramSolve(true);

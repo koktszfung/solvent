@@ -9,9 +9,9 @@ export interface GuideMechanism {
   bodyHtml: string;
 }
 
-export const TOTAL_CHAPTERS = 9;
+export const TOTAL_CHAPTERS = 6;
 
-const ROMAN_CHAPTERS = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX'];
+const ROMAN_CHAPTERS = ['', 'I', 'II', 'III', 'IV', 'V', 'VI'];
 
 export function getChapterLevels(chapter: number): LevelDef[] {
   return CAMPAIGN_LEVELS.filter((l) => l.chapter === chapter && !l.isInterlude);
@@ -23,7 +23,7 @@ export function getInterludeAfterChapter(chapter: number): LevelDef | undefined 
 
 /**
  * Number of levels required in `chapter` to unlock `chapter + 1`.
- * Uses a two-thirds substantial-mastery threshold (2/3, 3/4, 4/5, 4/6)
+ * Uses a two-thirds substantial-mastery threshold (3/4, 4/5, 4/6)
  * so players master each mechanic without being permanently wall-blocked by one sheet.
  */
 export function requiredClearsForChapter(chapter: number): number {
@@ -82,9 +82,9 @@ export function isChapterNameRevealed(save: SaveState, chapter: number): boolean
 }
 
 /**
- * Determines whether an individual level's title (e.g. "New Solvent", "The Dam", "Leave It")
- * should be revealed in the Campaign Map. Stays hidden in Free Play until its chapter is
- * naturally unlocked, the sheet is completed, or spoilers are explicitly revealed.
+ * Determines whether an individual level's title should be revealed in the Campaign Map.
+ * Stays hidden in Free Play until its chapter is naturally unlocked, the sheet is completed,
+ * or spoilers are explicitly revealed.
  */
 export function isLevelNameRevealed(save: SaveState, level: LevelDef): boolean {
   const gateChapter = level.isInterlude ? level.chapter + 1 : level.chapter;
@@ -107,7 +107,6 @@ export function getNeutralChapterName(chapter: number): string {
 
 export function isLevelUnlocked(save: SaveState, level: LevelDef): boolean {
   if (level.isInterlude) {
-    // Post-Timing interlude unlocks once Chapter 6 Timing mastery is achieved (same gate as Ch.7)
     return isChapterUnlocked(save, level.chapter + 1);
   }
   return isChapterUnlocked(save, level.chapter);
@@ -122,50 +121,29 @@ export function getTotalSolvedCount(save: SaveState): number {
 }
 
 /**
- * Chapter 9 ("Synthesis") is the campaign mastery exam:
+ * Chapter 6 ("Synthesis") is the campaign mastery exam:
  * landing previews are locked off so players rely on true chromatographic intuition.
  */
 export function isPreviewLockedOff(level: LevelDef): boolean {
-  return level.chapter === 9;
+  return level.chapter === 6;
 }
 
 /**
- * Progress-gated Field Guide entries (Chapters 1–9).
+ * Progress-gated Field Guide entries (Chapters 1–6).
  * Each mechanism unlocks only when its teaching chapter is naturally reached
  * (or when the player explicitly confirms revealing guide spoilers).
  * Speeds are presented strictly as integer cells per wash (no fractions).
  */
 export const GUIDE_MECHANISMS: readonly GuideMechanism[] = [
   {
-    id: 'separation',
+    id: 'first-wash',
     unlockChapter: 1,
-    title: 'Separation, Water (H₂O) & Programme Timeline',
+    title: 'First Wash — Inks, Bearings & Programme Timeline',
     bodyHtml: `
       <p>
-        <strong>1. Dot</strong> — tap any open cell on the paper to place ink. Black ink looks
-        like one colour, but hides three primary pigments: <strong>Blue ●</strong>, <strong>Pink ◆</strong>,
-        and <strong>Yellow ▲</strong>. You cannot drop the same ink on the same cell twice.
-      </p>
-      <p>
-        <strong>2. Run</strong> — let <strong>Water (H₂O)</strong> soak across the sheet. Each wash
-        moves every pigment by its exact speed:
-        Blue ● <code>1</code> · Pink ◆ <code>2</code> · Yellow ▲ <code>3</code> cells.
-      </p>
-      <p>
-        <strong>3. Programme Timeline</strong> — each drop appears as its own row, and each wash
-        slices the timeline into turns. Tap a row or a drop on the sheet to inspect its pigment
-        trails, drag any drop on the sheet to reposition it, or tap a wash gate to change or remove it.
-      </p>
-    `,
-  },
-  {
-    id: 'recipes',
-    unlockChapter: 2,
-    title: 'Compound Ink Recipes & Cell Corners',
-    bodyHtml: `
-      <p>
-        Each bottle hides a fixed subset of primary pigments. Read which pigments are missing from a
-        target group to identify the bottle:
+        <strong>1. Dot</strong> — tap any open cell on the paper to place ink. Each bottle hides a
+        fixed mixture of primary pigments (<strong>Blue ●</strong>, <strong>Pink ◆</strong>,
+        <strong>Yellow ▲</strong>) and keeps a permanent corner marker on its origin cell:
       </p>
       <ul class="guide-list">
         <li><strong>Black</strong> = Blue ● + Pink ◆ + Yellow ▲ <em>(Bottom-Right corner)</em></li>
@@ -174,27 +152,23 @@ export const GUIDE_MECHANISMS: readonly GuideMechanism[] = [
         <li><strong>Orange</strong> = Pink ◆ + Yellow ▲ <em>(Bottom-Left corner)</em></li>
       </ul>
       <p>
-        Every placed drop leaves a fixed coloured corner marker on its origin cell so you always see
-        where each bottle entered the paper — even after washes carry its pigments away.
+        <strong>2. Run</strong> — let <strong>Water (H₂O)</strong> soak from any unlocked edge
+        (<code>→ ← ↓ ↑</code>). Each wash moves every pigment by its exact speed:
+        Blue ● <code>1</code> · Pink ◆ <code>2</code> · Yellow ▲ <code>3</code> cells.
       </p>
-    `,
-  },
-  {
-    id: 'bearings',
-    unlockChapter: 3,
-    title: 'Bearings (Four Directions)',
-    bodyHtml: `
       <p>
-        Solvent can soak from any edge (<code>→</code> <code>←</code> <code>↓</code> <code>↑</code>).
-        Pigment speeds stay identical (<code>●1 ◆2 ▲3</code>) in every direction — Yellow ▲ always
-        leads farthest from the drop, while Blue ● trails 1 cell away.
+        <strong>3. One-Moment Board &amp; Timeline</strong> — the sheet always renders the
+        playhead's moment: present spots are <strong>solid</strong>, while drops from other turns
+        appear as <strong>ghosts</strong> (selectable and movable, with no future paths). With
+        Preview on, only the single next wash for currently-present spots is shown. Advance the
+        playhead (<code>▶</code> or tap a turn header) to animate each wash across the sheet.
       </p>
     `,
   },
   {
-    id: 'deep-dye',
-    unlockChapter: 4,
-    title: 'Deep Dye (×2) & Stacked Cell Selection',
+    id: 'confluence',
+    unlockChapter: 2,
+    title: 'Confluence — Deep Dye (×2), Stacking & Crosswinds',
     bodyHtml: `
       <p>
         When two pigments of the <strong>same colour</strong> land on the same cell, they reinforce
@@ -203,47 +177,45 @@ export const GUIDE_MECHANISMS: readonly GuideMechanism[] = [
         same cell (never the same ink twice).
       </p>
       <p>
-        <strong>Selecting stacked cells:</strong> each ink keeps its permanent corner
+        <strong>Selecting stacked cells:</strong> each ink keeps its fixed corner
         (<strong>Green</strong> TL · <strong>Purple</strong> TR · <strong>Orange</strong> BL ·
-        <strong>Black</strong> BR). <strong>Tap</strong> a stacked cell to cycle through its drops, or
-        <strong>press and hold</strong> to expand the corners into quadrants — slide to a colour and
-        release to select it directly (release in an empty corner or centre to cancel).
+        <strong>Black</strong> BR). <strong>Tap</strong> a stacked cell to cycle through its drops,
+        or <strong>press and hold</strong> to expand the corners into quadrants — slide to a colour
+        and release to select it directly (release in an empty corner or centre to cancel).
       </p>
-    `,
-  },
-  {
-    id: 'crosswinds',
-    unlockChapter: 5,
-    title: 'Crosswinds (Two-Axis Geometry)',
-    bodyHtml: `
       <p>
-        Perpendicular washes separate one dot along two axes at once. Read horizontal and vertical
-        offsets independently — two pushes across and one down trace a 2:1 slant.
+        Perpendicular washes separate spots along both axes independently — read horizontal and
+        vertical travel one wash at a time.
       </p>
     `,
   },
   {
     id: 'timing',
-    unlockChapter: 6,
-    title: 'Timing & Late Drops',
+    unlockChapter: 3,
+    title: 'Timing — Late Drops & Draggable Solvent Bars',
     bodyHtml: `
       <p>
-        A drop placed <em>after</em> a wash misses that separation completely. In the timeline, washes
-        divide time into turns — drops in the same turn column share a turn (order within a turn does
-        not matter). <strong>Drag any drop horizontally across a wash divider</strong> to shift which
-        turn it enters and watch the sheet re-simulate live.
+        A drop placed <em>after</em> a wash misses that separation completely. In the timeline,
+        washes slice time into turns — drops in the same turn column share a turn (order within a
+        turn does not matter).
       </p>
       <p>
-        <strong>Intuition mode:</strong> from Chapter 6 onward, landing previews start off by
-        default so you can predict outcomes by eye (toggle <code>Preview</code> / <kbd>P</kbd>
-        anytime in Chapters 6–8).
+        <strong>Retime drops or washes:</strong> drag any drop pill horizontally across a wash gate
+        to move that single drop, or <strong>drag the wash bar itself</strong> left or right across
+        adjacent turn columns to regroup drops relative to that wash in one gesture (bars keep their
+        order; tap a wash pill to edit, swap, or delete it).
+      </p>
+      <p>
+        <strong>Intuition mode:</strong> from Chapter 3 onward, one-step landing preview starts off
+        by default so you predict outcomes by eye (toggle <code>Preview</code> / <kbd>P</kbd>
+        anytime in Chapters 3–5).
       </p>
     `,
   },
   {
-    id: 'ethanol',
-    unlockChapter: 7,
-    title: 'Ethanol (EtOH)',
+    id: 'second-solvent',
+    unlockChapter: 4,
+    title: 'Second Solvent — Ethanol (EtOH)',
     bodyHtml: `
       <p>
         <strong>Ethanol</strong> rotates the pigment speed order relative to water:
@@ -262,7 +234,7 @@ export const GUIDE_MECHANISMS: readonly GuideMechanism[] = [
   },
   {
     id: 'wax',
-    unlockChapter: 8,
+    unlockChapter: 5,
     title: 'Wax Barriers',
     bodyHtml: `
       <p>
@@ -274,7 +246,7 @@ export const GUIDE_MECHANISMS: readonly GuideMechanism[] = [
   },
   {
     id: 'synthesis',
-    unlockChapter: 9,
+    unlockChapter: 6,
     title: 'Synthesis (Mastery)',
     bodyHtml: `
       <p>
@@ -282,7 +254,7 @@ export const GUIDE_MECHANISMS: readonly GuideMechanism[] = [
         directions, Deep (×2) reinforcement, late-drop timing, both solvents, and wax barriers.
       </p>
       <p>
-        <strong>Mastery lock:</strong> landing preview is locked off across all Chapter 9 sheets.
+        <strong>Mastery lock:</strong> landing preview is locked off across all Chapter 6 sheets.
         Rely on your intuition, the solvent speed bar, the Ghost Pin spatial marker, Lab Notes, and
         the programme timeline.
       </p>
@@ -292,15 +264,12 @@ export const GUIDE_MECHANISMS: readonly GuideMechanism[] = [
 
 export function buildUnlockedShortcutsHtml(highestChapter: number): string {
   const parts: string[] = [];
-  if (highestChapter >= 2) {
-    parts.push('<kbd>1</kbd>–<kbd>4</kbd> Ink');
-    parts.push('<kbd>S</kbd> Select mode');
-  }
-  if (highestChapter >= 3) {
-    parts.push('<kbd>Arrows</kbd> Aim wash');
-  }
+  parts.push('<kbd>1</kbd>–<kbd>4</kbd> Ink');
+  parts.push('<kbd>S</kbd> Select mode');
+  parts.push('<kbd>Arrows</kbd> Aim wash');
   parts.push('<kbd>Space</kbd> Run wash');
-  if (highestChapter >= 7) {
+  parts.push('<kbd>[</kbd>/<kbd>]</kbd> Step playhead');
+  if (highestChapter >= 4) {
     parts.push('<kbd>W</kbd>/<kbd>E</kbd> Solvent');
   }
   parts.push('<kbd>Del</kbd> Remove selected drop');

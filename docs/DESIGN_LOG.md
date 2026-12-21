@@ -159,3 +159,41 @@ One spatial-temporal diagram replaced five stacked panels:
 3. **Map scroll affordance:** Added top/bottom scroll-shadow gradients and an interactive `↓ More chapters` pill inside `.levels-scroll-wrap` that disappears once scrolled to the bottom.
 4. **Cosmetics:** Fixed keyboard shortcut suppression inside text inputs so spaces in Lab Notes are never dropped; ensured opening Hint on `9-4` never enables `Reset` at `0` moves (`canReset = totalMoves > 0`); placed `#win-banner` cleanly in the bottom controls slot so the top-right `⋯` More-options popover can never overlap solved banner text.
 
+---
+
+## 8. One-Moment Rendering Model, Draggable Solvent Bar, Scroll Affordances & v3 Campaign (Don's Follow-Up)
+
+After real-phone playtesting of the Opus Magnum timeline, Don identified three remaining issues — two usability bugs and one fundamental puzzle-feel flaw:
+1. **Instant re-simulation killed the reveal:** because the board always displayed the final post-wash state alongside full multi-wash pigment trails, editing became total-knowledge trial-and-error — players could read the solved answer off the paper without ever running a wash or watching pigments smear across the sheet.
+2. **Timeline scrolling was undiscoverable:** with 8 drop rows and 6 washes (`T1–T7`), mobile OSes hid scrollbars completely; there were no edge fades, no chevrons, no row/turn counts, no auto-scroll on new rows/turns or board taps, no edge auto-scroll when dragging a pill to an off-screen turn, and ~1.5 rows of blank overscroll space at the bottom.
+3. **Mid-level board shrink on real phones:** real phone browsers with visible address bars have `100dvh < 780px`, bypassing the previous `@media (min-height: 780px)` fixed timeline rule so row 4 shrank the filter paper by ~11% mid-level.
+
+### A. Fundamental Fix: The Board Renders One Moment; the Timeline Holds the Whole Programme
+Instead of reverting the Opus Magnum timeline, we separated **programme state** (owned by the timeline) from **rendered temporal state** (owned by the playhead):
+- **Solid = now; Ghost = not now (`src/ui/renderer.ts`, `src/main.ts`):**
+  - A playhead (`playheadTurn ∈ [0..washes.length]`) sits in one turn column. The board renders **only that moment** (`deriveBoardAtTurn(level, program, playheadTurn)`): pigments currently on the sheet after all washes before `playheadTurn`, plus drops placed in `playheadTurn`. Present-moment spots are **solid** — the only real substance on the paper.
+  - **Past drops (`d.turn < playheadTurn`) are ghosts:** quiet dotted origin markers with hollow ink-coloured corner rings. History, not substance; their pigments have already travelled.
+  - **Future drops (`d.turn > playheadTurn`) are ghosts:** dashed translucent ink rings with hollow corner rings + faint centre pips. Intention, not substance yet — still selectable and draggable on the paper (tapping a ghost lights up its timeline row; stacked solid + ghost cells preserve fixed `G` TL / `V` TR / `O` BL / `K` BR corners and hold-expand quadrant picking), with **zero** future pigment paths, trails, or settled spots leaking into the present.
+- **Strictly 1-step preview (`computeOneStepPreview` in `src/engine/timeline.ts`):**
+  - Deleted multi-wash pigment trails (`drawSelectedDropTrace`) completely.
+  - When Preview is enabled, the renderer computes **at most one wash ahead from the playhead's current moment only** — using only solid spots currently on the sheet and projecting them across `washes[playheadTurn]` (or the aimed solvent button when at the end turn). Future drops receive **zero** preview; past drop origins receive **zero** preview; moving the playhead immediately recomputes preview for that single moment alone.
+- **Restoring the animated reveal (`launchWashStepAnimation`, `playAllRemainingWashes`):**
+  - Integrated compact transport controls (`◀`, `T1 / T3`, `▶`, `▶▶`, `↺`) directly into the timeline header bar (`.om-bar`), with `[` / `]` keyboard shortcuts.
+  - Editing a drop or wash earlier than the playhead rewinds `playheadTurn` to the edited moment so downstream washes stay un-simulated until the player steps (`▶`) or plays (`▶▶`) them — bringing back the tactile capillary smear and climax of watching pigments separate into the target. Solved status still derives strictly from the programme at the final turn (`isProgramSolved`).
+
+### B. Draggable Solvent Bar (`shiftWashGate` in `src/engine/timeline.ts`, `attachWashBarDrag` in `src/ui/timelineView.ts`)
+- Every wash pill and vertical wash divider in the timeline can be dragged horizontally across its adjacent turn column (`| a b | c d |` → drag right → `| a b c d |   |`; drag left → `|   | a b c d |`), regrouping every drop in that turn relative to that wash in one gesture without dragging pills individually.
+- **Order invariant:** wash bars never cross neighbour bars (dragging past a neighbour triggers a visual wall-bump highlight; reordering washes stays an explicit action via the wash tap popover's swap buttons).
+- Drops stay anchored to their board coordinates — only their turn index shifts as the wash cut passes them. Empty turns (consecutive washes and trailing turns, required by `3-4 Still Life` at par 4) remain completely legal. Snaps to column boundaries with rAF edge auto-scroll.
+
+### C. Discoverable Dual-Axis Scrolling & Constant Board Size (`src/ui/timelineView.ts`, `src/styles/main.css`)
+- **Persistent dual-axis scroll affordances:** custom always-visible hairline scrollbar thumbs (`.om-sb-v`, `.om-sb-h`, unaffected by mobile OS auto-hiding), directional edge fades, tappable scroll chevrons (`‹ › ▲ ▼`), live overflow count badges (`"3 of 8 rows"`, `"T4 of T7"`), and calibrated viewport dimensions so the next hidden row (~15px of row 4) and next hidden turn column (`T5`) visibly peek at the edges.
+- **Atomic auto-reveal & edge auto-scroll:** adding a drop, adding a wash, advancing the playhead, or tapping/cycling/hold-picking a hidden drop on the board automatically scrolls both axes in one atomic `scrollTo({ top, left })` call so the row and turn pill appear immediately; dragging either a drop pill or a wash bar near the left/right viewport edge smoothly rAF-auto-scrolls off-screen turns into view in one gesture (while vertical finger swipes on pills still scroll rows via directional intent locking).
+- **Overscroll clamping & unmistakable selection:** explicit `grid-auto-rows`, `align-content: start`, `overscroll-behavior: none`, and `clampScrollBounds()` leave `0px` blank space below the last row; selected rows receive a full-row amber highlight, left colour bar, and crisp double-ring halo on their pill token.
+- **Zero board shrink across all screen heights:** `.om-scroll-wrap` now uses an unconditional fixed height at every breakpoint (`138px` desktop, `120px` tall phone `390×844` → constant `37.3px` cells across 0–8+ rows and 6 washes, and `84px` compact phone `< 760px` tall → constant `30.3px` cells with `0.0px` mid-level shrink).
+
+### D. Redesigned Campaign v3 (`28` Curated Levels · `6` Chapters)
+Incorporated the tightened 28-level, 6-chapter campaign (`src/levels/campaign.ts`, `src/ui/progression.ts`, `tools/audit.ts`, `docs/AUDIT.md`):
+- **6 focused chapters:** *1. First Wash* (`1-1`–`1-4`), *2. Confluence* (`2-1`–`2-5`), *3. Timing* (`3-1`–`3-5`, including **`3-4 Still Life`** as the sole unwashed final-drop sheet at par 4 with wash-only par 6), *4. Second Solvent* (`4-1`–`4-6`), *5. Wax* (`5-1`–`5-4`), and *6. Synthesis* (`6-1`–`6-4`, Preview locked off, culminating in unique-solution **`6-4 Distillation`** at par 5 combining `×2`, `mix`, `late`, `EtOH`, `H₂O`, and two wax barriers).
+- **Intuition mode** starts OFF by default from Chapter 3 onward (toggleable in Ch. 3–5, locked off in Ch. 6), with 6 progress-gated Field Guide entries updated for the one-moment model and draggable solvent bar.
+- **Exhaustive verification:** `bun run audit -- --write` verifies **28/28 levels in ~50ms** with **0 hint mismatches, 0 hard errors, and 0 pacing/necessity flags**, backed by 19 automated unit tests (`bun test`) and end-to-end Playwright tall-phone (`390×844`), compact-phone (`390×700`), and desktop (`1280×800`) verification.

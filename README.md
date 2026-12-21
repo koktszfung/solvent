@@ -8,9 +8,11 @@ A deterministic chromatography puzzle game about separating ink into its hidden 
 
 ## Credits
 
-- **Concept & prototype:** Muse
-- **Playtesting & design feedback:** Don
-- **Build & exhaustive campaign verification:** Gemini / Antigravity
+- **Concept:** Muse
+- **Playtest & feedback:** Don
+- **Build:** Gemini / Antigravity
+
+*(Footer colophon: `Concept: Muse · Playtest & feedback: Don · Build: Gemini / Antigravity`)*
 
 ---
 
@@ -34,40 +36,41 @@ Work backwards from the separated target sheet to deduce **which ink**, **where*
 
 - **Deep Dye (`×2`):** Matching pigments landing on the same cell reinforce into a concentrated double-ring spot.
 - **Wax Barriers:** Moving pigments cannot enter or cross wax — they stop dead on the cell immediately before it.
-- **Opus Magnum Timeline & Fixed-Corner Selection:**
-  - **X axis = time (Turns cut by vertical Solvent Wash dividers); Y axis = ink drops (one row per drop).** Drops in the same turn share a column; **drag any drop horizontally across wash dividers** to change its timing and re-simulate live.
-  - **Spatial + row selection:** Every ink owns a fixed corner on its origin cell across the entire game (**Green** top-left · **Purple** top-right · **Orange** bottom-left · **Black** bottom-right). Selecting a row highlights its drop and live multi-wash pigment trails on the paper; drag on the paper to relocate the drop with grid snapping. On stacked cells (`2–4` inks), **tap** cycles drops and **press-and-hold** expands the four quadrants to slide-select directly (release in an empty corner or centre to cancel).
-  - **Same-ink-same-cell banned** across all turns in UI and solver (multi-ink stacking stays legal for Deep Dye), guaranteeing every drop row is uniquely `(ink, cell)`.
-  - **Fixed-viewport play (`100dvh`, zero page scroll):** Ghost Pin stays as a zero-panel `⌖` toggle; Lab Notes (`localStorage`, global + per-sheet scope, persistent count badge), Campaign Map (with scroll fade/cue and spoiler-safe Free Play), and Field Guide open cleanly as overlay sheets.
-- **No luck, no timer, no lives:** Every one of the **37 hand-crafted sheets (36 across 9 chapters + 1 post-Timing Interlude)** has a solver-verified exact solution and true minimum par (hidden until first completion).
+- **One-Moment Board + Opus Magnum Programme Timeline:**
+  - **The board renders one moment; the timeline holds the whole programme.** A playhead sits in one turn (`T1 / T3`): present-moment spots on the sheet are **solid**, past drop origins are quiet **dotted ghosts**, and future drops are **dashed ghosts** (selectable and movable on the paper, with zero future trails or settled spots leaking into the present).
+  - **Strictly one-step preview:** when Preview is on, the board projects **at most one wash ahead** computed exclusively from the playhead's solid spots. Advance the playhead (`▶` / `▶▶` / `]`) to animate each capillary wash smear across the paper.
+  - **Draggable drops AND draggable solvent bars:** drag any drop pill horizontally across wash dividers to retime that single drop, or **drag a wash bar itself** left/right across an adjacent turn column to regroup every drop relative to that wash in one gesture (bars keep their order and never cross each other; empty turns and trailing turns stay legal).
+  - **Fixed-corner ink selection:** **Green** top-left · **Purple** top-right · **Orange** bottom-left · **Black** bottom-right across both solid and ghost drops. On stacked cells (`2–4` inks), **tap** cycles drops and **press-and-hold** expands four colour-coded quadrants (`Now` / `Past` / `Next`) to slide-select directly.
+  - **Discoverable dual-axis timeline scrolling & constant board size:** persistent hairline scrollbars, edge fades, interactive chevrons, row/turn overflow count badges (`3 of 8 rows`, `T4 of T7`), partial row/column peek, auto-reveal on add/select, and rAF edge auto-scroll while dragging pills or bars — inside a fixed-height timeline viewport that never shrinks the board mid-level.
+- **No luck, no timer, no lives:** Every one of the **28 curated sheets across 6 chapters** has a solver-verified exact solution and true minimum par (hidden until first completion).
 
 ---
 
 ## Screenshots
 
-### Stacked-Cell Press-and-Hold Corner Expansion (`390×844` · `4-1 Double Dose`)
-![Hold-Expand Corner Selection](screenshots/19-phone-hold-expand-corners.png)
+### One-Moment Playhead & Animated Wash Reveal (`390×844` · `3-4 Still Life`)
 
-### Opus Magnum Timeline Horizontal Drag Across Wash Divider (`390×844` · `6-1 Second Drop`)
-![Opus Magnum Timeline Drag](screenshots/20-phone-opus-timeline-drag.png)
+| T1: Solid Present + 1-Step Preview + Future Ghost | Mid-Wash Capillary Smear (`▶`) | T2: Past Ghost + Solid Present + Future Ghost |
+|---|---|---|
+| ![Playhead T1](screenshots/25-phone-moment-t1-solid-future.png) | ![Wash Animating](screenshots/26-phone-moment-wash-animating.png) | ![Playhead T2](screenshots/27-phone-moment-t2-past-present-future.png) |
 
-### Grand Finale Solved on Fixed-Viewport Tall Phone (`390×844` · `9-4 Chromatograph`)
-![Finale Solved Opus Timeline](screenshots/21-phone-9-4-finale-opus.png)
+### Draggable Solvent Bar & Dual-Axis Scroll Affordances (`390×844`)
 
-### Campaign Map Scroll Affordance & Spoiler-Safe Free Play (`390×844`)
-![Map Scroll Cue](screenshots/22-phone-map-scroll-cue.png)
+| Dragging Wash Bar `W↓` Left Across `T2` (`3-4 Still Life`) | 8 Rows × 6 Washes Scroll Affordances & Constant Board (`3-1`) | Stacked Solid + Ghost Hold-Expand (`2-1 Double Dose`) |
+|---|---|---|
+| ![Draggable Wash Bar](screenshots/29-phone-bar-drag.png) | ![Timeline Scroll Affordances](screenshots/24-phone-scroll-affordances.png) | ![Stacked Ghost Hold-Expand](screenshots/30-phone-stacked-ghost-hold-picker.png) |
 
-### Desktop Opus Magnum Timeline & Multi-Wash Pigment Trails (`1280×840` · `9-4 Chromatograph`)
-![Desktop Opus Finale](screenshots/23-desktop-opus-finale.png)
+### Desktop Synthesis Finale (`1280×800` · `6-4 Distillation` · Playhead `T2 / T4`, Preview Locked)
+![Desktop 6-4 Distillation](screenshots/31-desktop-6-4-moment-t2.png)
 
 ---
 
 ## Campaign & Verification
 
-- **37 curated levels** across **9 chapters + 1 post-Timing Interlude**: *Black Isn't Black*, *Recipes*, *Bearings*, *Deep Dye*, *Crosswinds*, *Timing*, *Interlude (`6★ Leave It`)*, *Ethanol*, *Wax*, and *Synthesis* (with spoiler-safe Free Play hiding unreached chapter & level names, 9-chapter progress-gated Field Guide with persistent spoiler reveal, Intuition Mode defaulting OFF from Chapter 6 onward, and locked-off Mastery preview in Chapter 9).
-- **Exhaustively audited** via exact pigment-conservation + suffix run-sequence decomposition (`tools/audit.ts`, ~115ms total, with same-ink-same-cell banned), cross-verified against brute-force BFS (`src/engine/engine.test.ts`), Opus Magnum program timeline tests (`src/engine/timeline.test.ts`), and automated 37/37 hint-par & persistence tests (`src/ui/progression.test.ts`): **0 hint mismatches, 0 hard errors, 0 pacing flags, 0 mechanic bypasses**.
-- Full before/after audit table & pacing trend: [`docs/AUDIT.md`](docs/AUDIT.md)
-- Design decisions, subtraction log & audit calibration: [`docs/DESIGN_LOG.md`](docs/DESIGN_LOG.md)
+- **28 curated levels** across **6 chapters**: *1. First Wash* (`1-1`–`1-4`), *2. Confluence* (`2-1`–`2-5`), *3. Timing* (`3-1`–`3-5`, including final-drop sheet `3-4 Still Life`), *4. Second Solvent* (`4-1`–`4-6`), *5. Wax* (`5-1`–`5-4`), and *6. Synthesis* (`6-1`–`6-4`, Mastery finale `6-4 Distillation`), with spoiler-safe Free Play, 6-chapter progress-gated Field Guide, Intuition Mode defaulting OFF from Chapter 3 onward, and Preview locked off in Chapter 6.
+- **Exhaustively audited** via exact pigment-conservation + suffix run-sequence decomposition (`tools/audit.ts`, ~50ms total, with same-ink-same-cell banned), cross-verified against brute-force BFS (`src/engine/engine.test.ts`), Opus Magnum one-moment/bar-drag/1-step-preview tests (`src/engine/timeline.test.ts`), and automated 28/28 hint-par & persistence tests (`src/ui/progression.test.ts`): **0 hint mismatches, 0 hard errors, 0 pacing flags, 0 mechanic bypasses**.
+- Full audit table & pacing curve: [`docs/AUDIT.md`](docs/AUDIT.md)
+- Design decisions & rendering-model log: [`docs/DESIGN_LOG.md`](docs/DESIGN_LOG.md)
 
 ---
 
@@ -87,6 +90,6 @@ npm start
 # Run engine, timeline & progression tests
 bun test
 
-# Run exhaustive solver & pacing audit across all 37 levels
+# Run exhaustive solver & pacing audit across all 28 levels
 bun run audit
 ```

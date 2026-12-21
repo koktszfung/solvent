@@ -8,10 +8,12 @@ import {
   InkId,
   LevelDef,
   Pigment,
+  RunAction,
   SolventId,
+  WashResult,
   pigmentSpeed,
 } from './types';
-import { createBoardFromLevel, isLevelSolved, replayActions } from './simulator';
+import { createBoardFromLevel, isLevelSolved, replayActions, simulateWash } from './simulator';
 
 export interface ProgramDrop {
   id: number;
@@ -429,9 +431,94 @@ export function deleteWash(
 }
 
 /**
+ * Drag a wash gate horizontally across an adjacent turn column without reordering washes.
+ * - delta === +1 (drag bar right across turn `washIndex + 1`): moves all drops in turn
+ *   `washIndex + 1` into turn `washIndex` (before this wash), leaving turn `washIndex + 1` empty.
+ * - delta === -1 (drag bar left across turn `washIndex`): moves all drops in turn
+ *   `washIndex` into turn `washIndex + 1` (after this wash), leaving turn `washIndex` empty.
+ * Bars always preserve their relative order and never cross another bar.
+ */
+export function shiftWashGate(
+  state: ProgramState,
+  washIndex: number,
+  delta: -1 | 1
+): { next: ProgramState; changed: boolean; movedDropIds: number[] } {
+  if (washIndex < 0 || washIndex >= state.washes.length) {
+    return { next: state, changed: false, movedDropIds: [] };
+  }
+  const sourceTurn = delta === 1 ? washIndex + 1 : washIndex;
+  const destTurn = delta === 1 ? washIndex : washIndex + 1;
+  const movedDropIds: number[] = [];
+
+  const nextDrops = state.drops.map((d) => {
+    if (d.turn === sourceTurn) {
+      movedDropIds.push(d.id);
+      return { ...d, turn: destTurn };
+    }
+    return { ...d };
+  });
+
+  if (movedDropIds.length === 0) {
+    return { next: state, changed: false, movedDropIds: [] };
+  }
+
+  return {
+    next: {
+      drops: nextDrops,
+      washes: state.washes.map((w) => ({ ...w })),
+      nextId: state.nextId,
+    },
+    changed: true,
+    movedDropIds,
+  };
+}
+
+/**
+ * Strictly one-step preview computed ONLY from the playhead's current moment.
+ * - Uses only pigments currently present on the board at `playheadTurn`
+ *   (drops from future turns `d.turn > playheadTurn` are never included; past drops
+ *   are not previewed from their old origin cells — only their present-moment spots move).
+ * - Projects at most ONE wash ahead: the scheduled wash `state.washes[playheadTurn]`
+ *   when one follows the playhead, or `fallbackAimedRun` when at the end of the programme.
+ */
+export function computeOneStepPreview(
+  level: Pick<LevelDef, 'width' | 'height' | 'wax'>,
+  state: ProgramState,
+  playheadTurn: number,
+  fallbackAimedRun: RunAction | null
+): { run: RunAction | null; result: WashResult | null } {
+  const t = Math.max(0, Math.min(state.washes.length, playheadTurn));
+  const nextRun: RunAction | null =
+    t < state.washes.length
+      ? {
+          type: 'run',
+          solvent: state.washes[t].solvent,
+          dir: state.washes[t].dir,
+        }
+      : fallbackAimedRun;
+
+  if (!nextRun) return { run: null, result: null };
+
+  const momentBoard = deriveBoardAtTurn(level, state, t);
+  let hasPigment = false;
+  for (let i = 0; i < momentBoard.cells.length; i++) {
+    const c = momentBoard.cells[i];
+    if (c.B > 0 || c.P > 0 || c.Y > 0) {
+      hasPigment = true;
+      break;
+    }
+  }
+  if (!hasPigment) return { run: nextRun, result: null };
+
+  return {
+    run: nextRun,
+    result: simulateWash(momentBoard, nextRun),
+  };
+}
+
+/**
  * Trace a single drop's constituent pigments from its origin cell across every wash
  * that occurs after its entry turn (up to `upToTurn`, default end of programme).
- * Powers live pigment-trail previews when selecting or dragging a drop.
  */
 export function traceDropThroughProgram(
   level: Pick<LevelDef, 'width' | 'height' | 'wax'>,
