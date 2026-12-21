@@ -13,7 +13,6 @@ interface LevelBlueprint {
   inks: InkId[];
   solvents: SolventId[];
   directions: Direction[];
-  previewByDefault: boolean;
   solution: GameAction[];
 }
 
@@ -34,11 +33,10 @@ const BLUEPRINTS: LevelBlueprint[] = [
     chapterTitle: 'First Wash',
     title: 'First Bloom',
     subtitle: 'Wet paper.',
-    teachingNote: 'Tap a cell to place ink, then run a wash.',
+    teachingNote: 'Tap a cell to place ink, then tap a direction to wash.',
     inks: ['K'],
     solvents: ['water'],
     directions: ['E'],
-    previewByDefault: true,
     solution: [dot('K', 2, 4), run('water', 'E')],
   },
   {
@@ -51,7 +49,6 @@ const BLUEPRINTS: LevelBlueprint[] = [
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water'],
     directions: ['E'],
-    previewByDefault: true,
     solution: [dot('G', 2, 4), run('water', 'E')],
   },
   {
@@ -64,7 +61,6 @@ const BLUEPRINTS: LevelBlueprint[] = [
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water'],
     directions: ['E', 'W', 'S', 'N'],
-    previewByDefault: true,
     solution: [dot('G', 3, 6), dot('O', 5, 7), run('water', 'N')],
   },
   {
@@ -76,7 +72,6 @@ const BLUEPRINTS: LevelBlueprint[] = [
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water'],
     directions: ['E', 'W', 'S', 'N'],
-    previewByDefault: true,
     solution: [dot('G', 1, 4), dot('O', 0, 4), run('water', 'E'), run('water', 'E')],
   },
 
@@ -89,11 +84,9 @@ const BLUEPRINTS: LevelBlueprint[] = [
     chapterTitle: 'Confluence',
     title: 'Double Dose',
     subtitle: 'Heavy hand.',
-    teachingNote: 'Different inks can be placed on the same cell.',
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water'],
     directions: ['E', 'W', 'S', 'N'],
-    previewByDefault: true,
     solution: [dot('G', 2, 4), dot('V', 2, 4), run('water', 'E')],
   },
   {
@@ -105,7 +98,6 @@ const BLUEPRINTS: LevelBlueprint[] = [
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water'],
     directions: ['E', 'W', 'S', 'N'],
-    previewByDefault: true,
     solution: [dot('G', 1, 4), dot('V', 2, 4), run('water', 'E')],
   },
   {
@@ -117,7 +109,6 @@ const BLUEPRINTS: LevelBlueprint[] = [
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water'],
     directions: ['E', 'W', 'S', 'N'],
-    previewByDefault: true,
     solution: [dot('G', 2, 4), dot('O', 3, 4), dot('G', 4, 4), run('water', 'E')],
   },
   {
@@ -129,7 +120,6 @@ const BLUEPRINTS: LevelBlueprint[] = [
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water'],
     directions: ['E', 'W', 'S', 'N'],
-    previewByDefault: true,
     solution: [dot('K', 2, 2), run('water', 'E'), run('water', 'S')],
   },
   {
@@ -141,12 +131,11 @@ const BLUEPRINTS: LevelBlueprint[] = [
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water'],
     directions: ['E', 'W', 'S', 'N'],
-    previewByDefault: true,
     solution: [dot('G', 7, 7), dot('V', 5, 5), run('water', 'W'), run('water', 'N')],
   },
 
   // =========================================================================
-  // CHAPTER 3: TIMING — Late Drops, Still Life & Intuition Mode
+  // CHAPTER 3: TIMING — Late Drops & Still Life
   // =========================================================================
   {
     id: '3-1',
@@ -154,11 +143,9 @@ const BLUEPRINTS: LevelBlueprint[] = [
     chapterTitle: 'Timing',
     title: 'Second Drop',
     subtitle: 'Late arrival.',
-    teachingNote: 'Preview is now off.',
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water'],
     directions: ['E', 'W', 'S', 'N'],
-    previewByDefault: false,
     solution: [dot('K', 1, 2), run('water', 'E'), dot('K', 6, 2), run('water', 'S')],
   },
   {
@@ -170,7 +157,6 @@ const BLUEPRINTS: LevelBlueprint[] = [
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water'],
     directions: ['E', 'W', 'S', 'N'],
-    previewByDefault: false,
     solution: [dot('G', 1, 4), run('water', 'E'), dot('O', 1, 4), run('water', 'E')],
   },
   {
@@ -182,7 +168,6 @@ const BLUEPRINTS: LevelBlueprint[] = [
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water'],
     directions: ['E', 'W', 'S', 'N'],
-    previewByDefault: false,
     solution: [dot('G', 1, 2), run('water', 'E'), dot('V', 2, 2), run('water', 'S')],
   },
   {
@@ -194,7 +179,6 @@ const BLUEPRINTS: LevelBlueprint[] = [
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water'],
     directions: ['E', 'W', 'S', 'N'],
-    previewByDefault: false,
     solution: [dot('K', 1, 1), run('water', 'E'), run('water', 'S'), dot('V', 4, 2)],
   },
   {
@@ -206,7 +190,6 @@ const BLUEPRINTS: LevelBlueprint[] = [
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water'],
     directions: ['E', 'W', 'S', 'N'],
-    previewByDefault: false,
     solution: [dot('K', 1, 4), run('water', 'E'), run('water', 'E'), dot('K', 7, 4), run('water', 'W')],
   },
 
@@ -223,7 +206,6 @@ const BLUEPRINTS: LevelBlueprint[] = [
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water', 'ethanol'],
     directions: ['E', 'W', 'S', 'N'],
-    previewByDefault: false,
     solution: [dot('K', 2, 4), run('ethanol', 'E')],
   },
   {
@@ -235,7 +217,6 @@ const BLUEPRINTS: LevelBlueprint[] = [
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water', 'ethanol'],
     directions: ['E', 'W', 'S', 'N'],
-    previewByDefault: false,
     solution: [dot('K', 2, 2), run('water', 'E'), run('ethanol', 'S')],
   },
   {
@@ -247,7 +228,6 @@ const BLUEPRINTS: LevelBlueprint[] = [
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water', 'ethanol'],
     directions: ['E', 'W', 'S', 'N'],
-    previewByDefault: false,
     solution: [dot('K', 1, 4), run('water', 'E'), run('ethanol', 'E')],
   },
   {
@@ -259,7 +239,6 @@ const BLUEPRINTS: LevelBlueprint[] = [
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water', 'ethanol'],
     directions: ['E', 'W', 'S', 'N'],
-    previewByDefault: false,
     solution: [dot('G', 4, 2), dot('K', 4, 5), run('water', 'S'), run('ethanol', 'N')],
   },
   {
@@ -271,7 +250,6 @@ const BLUEPRINTS: LevelBlueprint[] = [
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water', 'ethanol'],
     directions: ['E', 'W', 'S', 'N'],
-    previewByDefault: false,
     solution: [dot('G', 2, 2), run('water', 'E'), dot('O', 5, 2), run('ethanol', 'S')],
   },
   {
@@ -283,7 +261,6 @@ const BLUEPRINTS: LevelBlueprint[] = [
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water', 'ethanol'],
     directions: ['E', 'W', 'S', 'N'],
-    previewByDefault: false,
     solution: [dot('K', 2, 4), run('water', 'E'), dot('O', 4, 4), run('ethanol', 'W')],
   },
 
@@ -301,7 +278,6 @@ const BLUEPRINTS: LevelBlueprint[] = [
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water', 'ethanol'],
     directions: ['E', 'W', 'S', 'N'],
-    previewByDefault: false,
     solution: [dot('K', 2, 4), run('water', 'E')],
   },
   {
@@ -314,7 +290,6 @@ const BLUEPRINTS: LevelBlueprint[] = [
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water', 'ethanol'],
     directions: ['E', 'W', 'S', 'N'],
-    previewByDefault: false,
     solution: [dot('K', 4, 3), run('water', 'S'), run('water', 'W')],
   },
   {
@@ -327,7 +302,6 @@ const BLUEPRINTS: LevelBlueprint[] = [
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water', 'ethanol'],
     directions: ['E', 'W', 'S', 'N'],
-    previewByDefault: false,
     solution: [dot('K', 4, 5), run('water', 'N'), run('water', 'S')],
   },
   {
@@ -340,12 +314,11 @@ const BLUEPRINTS: LevelBlueprint[] = [
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water', 'ethanol'],
     directions: ['E', 'W', 'S', 'N'],
-    previewByDefault: false,
     solution: [dot('K', 2, 3), run('water', 'E'), dot('V', 3, 3), run('water', 'S')],
   },
 
   // =========================================================================
-  // CHAPTER 6: SYNTHESIS — Mastery Exam (Preview Locked Off)
+  // CHAPTER 6: SYNTHESIS — Mastery Finale
   // =========================================================================
   {
     id: '6-1',
@@ -357,7 +330,6 @@ const BLUEPRINTS: LevelBlueprint[] = [
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water', 'ethanol'],
     directions: ['E', 'W', 'S', 'N'],
-    previewByDefault: false,
     solution: [dot('K', 2, 3), run('ethanol', 'E'), run('water', 'S')],
   },
   {
@@ -370,7 +342,6 @@ const BLUEPRINTS: LevelBlueprint[] = [
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water', 'ethanol'],
     directions: ['E', 'W', 'S', 'N'],
-    previewByDefault: false,
     solution: [dot('V', 4, 2), dot('K', 4, 3), run('ethanol', 'S'), run('water', 'E')],
   },
   {
@@ -386,7 +357,6 @@ const BLUEPRINTS: LevelBlueprint[] = [
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water', 'ethanol'],
     directions: ['E', 'W', 'S', 'N'],
-    previewByDefault: false,
     solution: [dot('K', 2, 2), run('ethanol', 'E'), dot('G', 3, 2), run('water', 'S')],
   },
   {
@@ -402,7 +372,6 @@ const BLUEPRINTS: LevelBlueprint[] = [
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water', 'ethanol'],
     directions: ['E', 'W', 'S', 'N'],
-    previewByDefault: false,
     solution: [
       dot('K', 3, 2),
       run('water', 'E'),
@@ -433,7 +402,6 @@ export const CAMPAIGN_LEVELS: LevelDef[] = BLUEPRINTS.map((bp, idx) => {
     inks: bp.inks,
     solvents: bp.solvents,
     directions: bp.directions,
-    previewByDefault: bp.previewByDefault,
     target: boardToTargetSpecs(finalBoard),
     canonicalSolution: bp.solution,
   };

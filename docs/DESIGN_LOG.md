@@ -196,4 +196,35 @@ Instead of reverting the Opus Magnum timeline, we separated **programme state** 
 Incorporated the tightened 28-level, 6-chapter campaign (`src/levels/campaign.ts`, `src/ui/progression.ts`, `tools/audit.ts`, `docs/AUDIT.md`):
 - **6 focused chapters:** *1. First Wash* (`1-1`–`1-4`), *2. Confluence* (`2-1`–`2-5`), *3. Timing* (`3-1`–`3-5`, including **`3-4 Still Life`** as the sole unwashed final-drop sheet at par 4 with wash-only par 6), *4. Second Solvent* (`4-1`–`4-6`), *5. Wax* (`5-1`–`5-4`), and *6. Synthesis* (`6-1`–`6-4`, Preview locked off, culminating in unique-solution **`6-4 Distillation`** at par 5 combining `×2`, `mix`, `late`, `EtOH`, `H₂O`, and two wax barriers).
 - **Intuition mode** starts OFF by default from Chapter 3 onward (toggleable in Ch. 3–5, locked off in Ch. 6), with 6 progress-gated Field Guide entries updated for the one-moment model and draggable solvent bar.
-- **Exhaustive verification:** `bun run audit -- --write` verifies **28/28 levels in ~50ms** with **0 hint mismatches, 0 hard errors, and 0 pacing/necessity flags**, backed by 19 automated unit tests (`bun test`) and end-to-end Playwright tall-phone (`390×844`), compact-phone (`390×700`), and desktop (`1280×800`) verification.
+- **Exhaustive verification:** `bun run audit -- --write` verifies **28/28 levels in ~43ms** with **0 hint mismatches, 0 hard errors, and 0 pacing/necessity flags**, backed by 24 automated unit tests (`bun test`) and end-to-end Playwright tall-phone (`390×844`), compact-phone (`390×700`), and desktop (`1280×800`) verification.
+
+---
+
+## 9. Controls Subtraction, Immediate Direction Wash & Reversible Animation Model
+
+Building on the shipped 28-level v3 campaign and one-moment rendering model, this pass removes redundant chrome/scaffolding and replaces wash playback with a unified, deterministic, time-reversible animation engine:
+
+1. **Subtraction — Ghost Pin & Preview Removed Everywhere:**
+   - Deleted Ghost Pin (`⌖`), floating pin overlay, `N` shortcut, and Field Guide copy completely; the programme timeline and past/future drop ghosts already hold planning intention.
+   - Deleted the landing-preview toggle (`Preview` / `P`), `computeOneStepPreview`, `previewByDefault`, and all landing-preview canvas rendering everywhere. One-moment solid/ghost rendering, explicit integer speeds (`1·2·3`), small opening targets, and Prev/Next re-watching teach without leaking future state.
+2. **Unified Control Row (`← ↑ ↓ →`  |  `⏪ ⏯️ ⏩`):**
+   - **Immediate Direction Wash (left cluster):** arming Water or Ethanol and tapping a direction immediately inserts that wash at the current playhead turn (splitting the programme there — shifting later drops right by `+1` rather than silently appending at the end), updates the timeline, and plays the wash smear animation advancing the playhead past the new wash. No Run/Insert confirmation button and no confirmation dialog (Undo and timeline editing make every wash cleanly reversible).
+   - **Thumb-Sized Transport (right cluster, always visible — no jump-to-end):** `⏪` Prev, `⏯️` Play/Pause, `⏩` Next (`50–52×44px` primary targets, kept permanently visible at the bottom of the dock across both playing and solved states with `0.0px` board resize). Duplicate tiny transport buttons and `▶▶` jump-to-end were removed from the timeline header bar.
+   - **Play / Pause Semantics:**
+     - Pressing **Play** (`⏯️` / `Space`) from idle runs the **entire programme from blank paper** (Turn 1 drops → Wash 1 → Turn 2 drops → … → final drops).
+     - Pressing **Pause** while playing freezes cleanly mid-wash or mid-drop at exact elapsed milliseconds; pressing **Play** while paused resumes seamlessly from that exact frozen frame.
+     - Pressing **Prev** or **Next** while paused mid-wash reverses or completes that wash smoothly from its frozen canonical progress `u`.
+     - Any edit or drag during playback, rewind, or pause cancels the animation immediately and settles at the target moment so dragging never queues or stalls.
+3. **Finish Playback (`src/engine/animation.ts`, `src/main.ts`):**
+   - Freshly solving a sheet immediately records completion/star in `localStorage` (even if skipped), settles briefly (`320ms`), then automatically plays the entire programme once from blank paper — including `3-4 Still Life`'s unwashed Purple final drop landing last — before settling (`180ms`) and revealing the solved banner, emerald pulse, and win chime.
+   - Skippable anytime by tapping the paper (or `Space`/`Esc`/`Enter`), respects `prefers-reduced-motion: reduce`, and remembers celebrated signatures per level so re-entry, scrubbing, editing back to an already-celebrated state, or manual Play/Replay never retrigger it.
+   - Slower, savoury wash pacing (`720ms` sweep + `320ms` lingering trail/tint fade) lets the chromatographic bloom read cleanly.
+4. **Exact Frame-for-Frame Time-Reversed Rewind (`src/engine/animation.ts`, `src/ui/renderer.ts`):**
+   - Forward and reverse wash/drop steps share a single pure canonical-time evaluator `evaluateWashFrame(step, canonicalU)` where `canonicalU ∈ [0, 1]` advances `0 → 1` forward and `1 → 0` in reverse over the recorded deterministic forward `PigmentMotion[]`.
+   - Pressing **Prev** (`⏪`) or tapping an earlier turn header plays the exact recorded motions backwards (trails retract into drops, Deep spots split back apart, wax-clamped spots glide cleanly off barriers without inference, meniscus recedes to entry edge, and drops un-land back into translucent ghosts). Multi-wash rewinds reverse washes last-wash-first with gentle speed scaling (`1.0×` single-wash inverse up to `2.2×` for 6-wash rewinds, never teleporting).
+5. **Visual Honesty, Selection Borders & Playtest Leak Fixes:**
+   - **Selection borders:** Fixed CSS specificity so `:hover:not(:disabled)` can never outrank `.active` (and kept selected ink active in every mode including Select mode); both the selected ink and armed solvent always display a crisp `--ink-primary` black border.
+   - **Single-source corner regression test:** `resolveHoldPickerCorner`, `drawDropOriginCorners`, and `drawHoldPickerOverlay` now all read from `INK_CORNER` / `CORNER_INK_ORDER` (`G` TL, `V` TR, `O` BL, `K` BR), locked down by automated unit tests.
+   - **Count-neutral target brackets & mixed Deep badges:** Unmatched target brackets always use one neutral warm charcoal-umber (`#685D4E`) rather than repeating pigment colours across 4 corners; pigment identity and counts appear exclusively via centre glyphs/letters plus explicit pigment-coloured `×2` badges for both single and mixed Deep targets (`1/1/1`, `1/1`, `2/1`, `2/2/1`, Labels ON and OFF).
+   - **Small leaks fixed:** green target-match ticks appear strictly on the final turn (never intermediate turns); Solved-banner `Replay` replays the animation non-destructively (and `Reset` is Undo-able); per-level programmes and playheads persist across level navigation; tapping separated board pigments in Select/Solved mode selects and scrolls their timeline row into view; past/future ghosts have boosted legibility without becoming solid; and `2-1 Double Dose` keeps only `"Heavy hand."` without the extra teaching note.
+

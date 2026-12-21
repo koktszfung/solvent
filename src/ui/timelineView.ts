@@ -22,10 +22,6 @@ export interface TimelineViewCallbacks {
   onDragWashPreview: (washIndex: number, delta: -1 | 0 | 1) => void;
   onDragWashCommit: (washIndex: number, delta: -1 | 0 | 1) => void;
   onSetPlayhead: (turn: number) => void;
-  onStepBack: () => void;
-  onStepForward: () => void;
-  onPlayAll: () => void;
-  onReplayFromStart: () => void;
   onUpdateWash: (washId: number, patch: { solvent?: SolventId; dir?: Direction }) => void;
   onSwapWashes: (indexA: number, indexB: number) => void;
   onDeleteWash: (washId: number) => void;
@@ -37,8 +33,8 @@ export interface TimelineRenderParams {
   selectedDropId: number | null;
   /** Playhead turn index in [0..washes.length] */
   playheadTurn: number;
-  /** True while a wash animation or playback sequence is running */
-  isPlaying: boolean;
+  /** Current playback status for subtle timeline bar feedback */
+  playbackLabel?: string | null;
   disabled: boolean;
 }
 
@@ -58,7 +54,7 @@ interface TurnColumnMetric {
  * - Drag any drop pill horizontally across wash gates to change its turn (with edge auto-scroll).
  * - Drag any solvent wash bar horizontally across an adjacent turn column to regroup drops
  *   relative to that wash without reordering bars (with edge auto-scroll).
- * - Playhead transport (◀ / ▶ / ▶▶ / ↺) and tappable turn headers step & animate washes cleanly.
+ * - Tappable turn headers smoothly animate forward or rewind in exact time-reversal.
  */
 export class OpusTimelineView {
   private readonly host: HTMLElement;
@@ -68,12 +64,9 @@ export class OpusTimelineView {
   private readonly popoverEl: HTMLElement;
   private readonly dragGhostEl: HTMLElement;
 
-  // Header transport + overflow count badges
-  private readonly btnBackEl: HTMLButtonElement;
+  // Header playhead readout + overflow count badges
   private readonly playheadBadgeEl: HTMLElement;
-  private readonly btnStepEl: HTMLButtonElement;
-  private readonly btnPlayAllEl: HTMLButtonElement;
-  private readonly btnReplayEl: HTMLButtonElement;
+  private readonly playbackStateEl: HTMLElement;
   private readonly rowsBadgeEl: HTMLElement;
   private readonly turnsBadgeEl: HTMLElement;
 
@@ -101,12 +94,9 @@ export class OpusTimelineView {
 
     this.host.innerHTML = `
       <div class="om-bar" id="om-bar">
-        <div class="om-transport">
-          <button type="button" class="om-tr-btn" id="om-btn-back" title="Step back 1 turn ([)" aria-label="Step back 1 turn">◀</button>
+        <div class="om-bar-left">
           <span class="om-playhead-badge" id="om-playhead-badge">T1</span>
-          <button type="button" class="om-tr-btn om-tr-play" id="om-btn-step" title="Run next wash (])" aria-label="Advance and animate next wash">▶</button>
-          <button type="button" class="om-tr-btn om-tr-playall hidden" id="om-btn-playall" title="Play all remaining washes" aria-label="Play remaining washes">▶▶</button>
-          <button type="button" class="om-tr-btn om-tr-replay hidden" id="om-btn-replay" title="Replay washes from Turn 1" aria-label="Replay from Turn 1">↺</button>
+          <span class="om-playback-pill hidden" id="om-playback-pill"></span>
         </div>
         <div class="om-scroll-meta" id="om-scroll-meta">
           <span class="om-count-badge hidden" id="om-rows-badge"></span>
@@ -148,11 +138,8 @@ export class OpusTimelineView {
     this.popoverEl = this.host.querySelector<HTMLElement>('#om-popover')!;
     this.dragGhostEl = this.host.querySelector<HTMLElement>('#om-wash-drag-ghost')!;
 
-    this.btnBackEl = this.host.querySelector<HTMLButtonElement>('#om-btn-back')!;
     this.playheadBadgeEl = this.host.querySelector<HTMLElement>('#om-playhead-badge')!;
-    this.btnStepEl = this.host.querySelector<HTMLButtonElement>('#om-btn-step')!;
-    this.btnPlayAllEl = this.host.querySelector<HTMLButtonElement>('#om-btn-playall')!;
-    this.btnReplayEl = this.host.querySelector<HTMLButtonElement>('#om-btn-replay')!;
+    this.playbackStateEl = this.host.querySelector<HTMLElement>('#om-playback-pill')!;
     this.rowsBadgeEl = this.host.querySelector<HTMLElement>('#om-rows-badge')!;
     this.turnsBadgeEl = this.host.querySelector<HTMLElement>('#om-turns-badge')!;
 
@@ -164,24 +151,6 @@ export class OpusTimelineView {
     this.sbVThumbEl = this.host.querySelector<HTMLElement>('#om-sb-v-thumb')!;
     this.sbHEl = this.host.querySelector<HTMLElement>('#om-sb-h')!;
     this.sbHThumbEl = this.host.querySelector<HTMLElement>('#om-sb-h-thumb')!;
-
-    // Transport buttons
-    this.btnBackEl.addEventListener('click', () => {
-      this.closePopovers();
-      this.callbacks.onStepBack();
-    });
-    this.btnStepEl.addEventListener('click', () => {
-      this.closePopovers();
-      this.callbacks.onStepForward();
-    });
-    this.btnPlayAllEl.addEventListener('click', () => {
-      this.closePopovers();
-      this.callbacks.onPlayAll();
-    });
-    this.btnReplayEl.addEventListener('click', () => {
-      this.closePopovers();
-      this.callbacks.onReplayFromStart();
-    });
 
     // Interactive chevron buttons
     this.chevLeftEl.addEventListener('click', () => {
@@ -295,8 +264,8 @@ export class OpusTimelineView {
     const wrapRect = wrap.getBoundingClientRect();
     const elRect = el.getBoundingClientRect();
 
-    const visibleTop = wrapRect.top + headH + 2;
-    const visibleBottom = wrapRect.bottom - 6;
+    const visibleTop = wrapRect.top + headH + 4;
+    const visibleBottom = wrapRect.bottom - 14;
 
     let nextTop = wrap.scrollTop;
     if (elRect.top < visibleTop) {
@@ -460,33 +429,25 @@ export class OpusTimelineView {
     // Don't tear down DOM mid-horizontal-drag!
     if (this.isDraggingHorizontal) return;
 
-    const { program, level, selectedDropId, playheadTurn, isPlaying, disabled } = params;
+    const { program, level, selectedDropId, playheadTurn, playbackLabel, disabled } = params;
     const washes = program.washes;
     const drops = program.drops;
     const turnCount = washes.length + 1;
     const activeTurn = Math.max(0, Math.min(washes.length, playheadTurn));
     const remainingWashes = washes.length - activeTurn;
 
-    // Update transport bar
+    // Update playhead status bar (transport lives in thumb-sized control row)
     this.playheadBadgeEl.textContent =
       turnCount > 1 ? `T${activeTurn + 1} / T${turnCount}` : 'T1';
     this.playheadBadgeEl.classList.toggle('has-future', remainingWashes > 0);
 
-    this.btnBackEl.disabled = disabled || isPlaying || activeTurn <= 0;
-    this.btnStepEl.disabled = disabled || isPlaying || remainingWashes <= 0;
-    this.btnStepEl.classList.toggle('is-ready', remainingWashes > 0 && !isPlaying);
-    this.btnStepEl.title =
-      remainingWashes > 0
-        ? `Run Wash ${activeTurn + 1} (${SOLVENT_META[washes[activeTurn].solvent].name} ${DIR_META[washes[activeTurn].dir].arrow}) · ]`
-        : 'At final turn';
-
-    const showPlayAll = remainingWashes >= 2;
-    this.btnPlayAllEl.classList.toggle('hidden', !showPlayAll);
-    this.btnPlayAllEl.disabled = disabled || isPlaying || !showPlayAll;
-
-    const showReplay = washes.length > 0 && remainingWashes === 0;
-    this.btnReplayEl.classList.toggle('hidden', !showReplay);
-    this.btnReplayEl.disabled = disabled || isPlaying;
+    if (playbackLabel) {
+      this.playbackStateEl.textContent = playbackLabel;
+      this.playbackStateEl.classList.remove('hidden');
+    } else {
+      this.playbackStateEl.textContent = '';
+      this.playbackStateEl.classList.add('hidden');
+    }
 
     // Close popovers if their target no longer exists
     if (

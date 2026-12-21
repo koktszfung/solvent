@@ -121,14 +121,6 @@ export function getTotalSolvedCount(save: SaveState): number {
 }
 
 /**
- * Chapter 6 ("Synthesis") is the campaign mastery exam:
- * landing previews are locked off so players rely on true chromatographic intuition.
- */
-export function isPreviewLockedOff(level: LevelDef): boolean {
-  return level.chapter === 6;
-}
-
-/**
  * Progress-gated Field Guide entries (Chapters 1–6).
  * Each mechanism unlocks only when its teaching chapter is naturally reached
  * (or when the player explicitly confirms revealing guide spoilers).
@@ -138,7 +130,7 @@ export const GUIDE_MECHANISMS: readonly GuideMechanism[] = [
   {
     id: 'first-wash',
     unlockChapter: 1,
-    title: 'First Wash — Inks, Bearings & Programme Timeline',
+    title: 'First Wash — Inks, Directions & Programme Timeline',
     bodyHtml: `
       <p>
         <strong>1. Dot</strong> — tap any open cell on the paper to place ink. Each bottle hides a
@@ -152,16 +144,17 @@ export const GUIDE_MECHANISMS: readonly GuideMechanism[] = [
         <li><strong>Orange</strong> = Pink ◆ + Yellow ▲ <em>(Bottom-Left corner)</em></li>
       </ul>
       <p>
-        <strong>2. Run</strong> — let <strong>Water (H₂O)</strong> soak from any unlocked edge
-        (<code>→ ← ↓ ↑</code>). Each wash moves every pigment by its exact speed:
-        Blue ● <code>1</code> · Pink ◆ <code>2</code> · Yellow ▲ <code>3</code> cells.
+        <strong>2. Immediate Wash</strong> — arm a solvent and tap any unlocked direction
+        (<code>← ↑ ↓ →</code>) to insert that wash at the current playhead turn and watch it sweep
+        immediately. Every wash moves pigments by exact integer speeds:
+        Blue ● <code>1</code> · Pink ◆ <code>2</code> · Yellow ▲ <code>3</code> cells in Water.
       </p>
       <p>
-        <strong>3. One-Moment Board &amp; Timeline</strong> — the sheet always renders the
-        playhead's moment: present spots are <strong>solid</strong>, while drops from other turns
-        appear as <strong>ghosts</strong> (selectable and movable, with no future paths). With
-        Preview on, only the single next wash for currently-present spots is shown. Advance the
-        playhead (<code>▶</code> or tap a turn header) to animate each wash across the sheet.
+        <strong>3. One-Moment Board &amp; Rewind</strong> — the sheet renders one moment only:
+        present spots are <strong>solid</strong>, while past and future drops appear as
+        <strong>ghosts</strong> (selectable and draggable). Use <code>⏪</code> Prev,
+        <code>⏯</code> Play/Pause, and <code>⏩</code> Next (or tap any turn header) to step forward
+        or watch time play in exact reverse.
       </p>
     `,
   },
@@ -172,9 +165,9 @@ export const GUIDE_MECHANISMS: readonly GuideMechanism[] = [
     bodyHtml: `
       <p>
         When two pigments of the <strong>same colour</strong> land on the same cell, they reinforce
-        into a concentrated <strong>Deep (×2)</strong> spot marked with a bold double ring and a
-        pigment-coloured <code>×2</code> badge. You can stack <strong>different inks</strong> on the
-        same cell (never the same ink twice).
+        into a concentrated <strong>Deep (×2)</strong> spot marked with a bold double ring and an
+        explicit pigment-coloured <code>×2</code> badge. You can stack <strong>different inks</strong>
+        on the same cell (never the same ink twice).
       </p>
       <p>
         <strong>Selecting stacked cells:</strong> each ink keeps its fixed corner
@@ -204,11 +197,6 @@ export const GUIDE_MECHANISMS: readonly GuideMechanism[] = [
         to move that single drop, or <strong>drag the wash bar itself</strong> left or right across
         adjacent turn columns to regroup drops relative to that wash in one gesture (bars keep their
         order; tap a wash pill to edit, swap, or delete it).
-      </p>
-      <p>
-        <strong>Intuition mode:</strong> from Chapter 3 onward, one-step landing preview starts off
-        by default so you predict outcomes by eye (toggle <code>Preview</code> / <kbd>P</kbd>
-        anytime in Chapters 3–5).
       </p>
     `,
   },
@@ -254,9 +242,8 @@ export const GUIDE_MECHANISMS: readonly GuideMechanism[] = [
         directions, Deep (×2) reinforcement, late-drop timing, both solvents, and wax barriers.
       </p>
       <p>
-        <strong>Mastery lock:</strong> landing preview is locked off across all Chapter 6 sheets.
-        Rely on your intuition, the solvent speed bar, the Ghost Pin spatial marker, Lab Notes, and
-        the programme timeline.
+        Rely on your chromatographic intuition, the solvent speed bar, Lab Notes, time-reversed
+        rewinding, and the programme timeline.
       </p>
     `,
   },
@@ -266,16 +253,14 @@ export function buildUnlockedShortcutsHtml(highestChapter: number): string {
   const parts: string[] = [];
   parts.push('<kbd>1</kbd>–<kbd>4</kbd> Ink');
   parts.push('<kbd>S</kbd> Select mode');
-  parts.push('<kbd>Arrows</kbd> Aim wash');
-  parts.push('<kbd>Space</kbd> Run wash');
-  parts.push('<kbd>[</kbd>/<kbd>]</kbd> Step playhead');
+  parts.push('<kbd>Arrows</kbd> Wash immediately');
+  parts.push('<kbd>Space</kbd> Play / Pause');
+  parts.push('<kbd>[</kbd>/<kbd>]</kbd> Prev / Next moment');
   if (highestChapter >= 4) {
     parts.push('<kbd>W</kbd>/<kbd>E</kbd> Solvent');
   }
   parts.push('<kbd>Del</kbd> Remove selected drop');
-  parts.push('<kbd>N</kbd> Ghost pin');
   parts.push('<kbd>L</kbd> Notes');
-  parts.push('<kbd>P</kbd> Preview');
   parts.push('<kbd>Z</kbd> Undo');
   parts.push('<kbd>R</kbd> Reset');
   parts.push('<kbd>H</kbd> Hint');

@@ -10,7 +10,6 @@ import {
 import { LevelDef } from '../src/engine/types';
 import { hasSameInkSameCell } from '../src/engine/simulator';
 import { buildProgressiveHints, getHintBreakdown } from '../src/ui/hints';
-import { isPreviewLockedOff } from '../src/ui/progression';
 
 interface AuditRow {
   level: LevelDef;
@@ -219,25 +218,20 @@ function runAudit() {
   );
   lines.push('');
   lines.push(
-    '| # | ID | Chapter | Title | Par | Dots | Runs | Sols | Heur. | Δ | Curve | Mechanics | Preview | Time | Flags |'
+    '| # | ID | Chapter | Title | Par | Dots | Runs | Sols | Heur. | Δ | Curve | Mechanics | Time | Flags |'
   );
   lines.push(
-    '|---:|:---|:---|:---|---:|---:|---:|---:|---:|---:|:---|:---|:---:|---:|:---|'
+    '|---:|:---|:---|:---|---:|---:|---:|---:|---:|---:|:---|:---|---:|:---|'
   );
 
   for (const r of rows) {
     const deltaStr =
       r.delta === null ? '—' : r.delta > 0 ? `+${r.delta.toFixed(1)}` : r.delta.toFixed(1);
     const flagStr = r.flags.length ? r.flags.join(', ') : 'OK';
-    const prevStr = isPreviewLockedOff(r.level)
-      ? 'LOCKED'
-      : r.level.previewByDefault
-        ? 'ON'
-        : 'OFF';
     const chLabel = `Ch.${r.level.chapter} ${r.level.chapterTitle}`;
 
     lines.push(
-      `| ${r.level.index} | ${r.level.id} | ${chLabel} | ${r.level.title} | ${r.par} | ${r.dots} | ${r.runs} | ${r.solutions} | ${r.difficulty.toFixed(1)} | ${deltaStr} | \`${asciiBar(r.difficulty)}\` | ${r.mechanics.join(', ')} | ${prevStr} | ${r.searchMs}ms | ${flagStr} |`
+      `| ${r.level.index} | ${r.level.id} | ${chLabel} | ${r.level.title} | ${r.par} | ${r.dots} | ${r.runs} | ${r.solutions} | ${r.difficulty.toFixed(1)} | ${deltaStr} | \`${asciiBar(r.difficulty)}\` | ${r.mechanics.join(', ')} | ${r.searchMs}ms | ${flagStr} |`
     );
     if (r.sampleAlt) {
       lines.push(`> **Shortcut found on ${r.level.id} (${r.level.title})**: ${r.sampleAlt}`);

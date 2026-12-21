@@ -254,7 +254,6 @@ export interface LevelDef {
   inks: InkId[];
   solvents: SolventId[];
   directions: Direction[];
-  previewByDefault: boolean;
   target: TargetCellSpec[];
   canonicalSolution: GameAction[];
   /** Optional chapter/level teaching whisper shown delicately below the title */

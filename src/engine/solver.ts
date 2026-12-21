@@ -681,8 +681,6 @@ export function estimateDifficulty(level: LevelDef, solve: SolveResult): number 
   // Multi-ink + multi-axis choice space
   if (level.inks.length > 1) score += 0.25;
   if (level.directions.length > 1 && solve.minRunsAtPar >= 2) score += 0.35;
-  // Preview hidden adds cognitive load
-  if (!level.previewByDefault) score += 0.45;
   // Tightness (unique solutions are slightly sharper than many symmetric ones)
   if (solve.solutionCount === 1) score += 0.3;
   else if (solve.solutionCount >= 6) score -= 0.25;

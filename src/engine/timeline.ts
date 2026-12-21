@@ -8,12 +8,10 @@ import {
   InkId,
   LevelDef,
   Pigment,
-  RunAction,
   SolventId,
-  WashResult,
   pigmentSpeed,
 } from './types';
-import { createBoardFromLevel, isLevelSolved, replayActions, simulateWash } from './simulator';
+import { createBoardFromLevel, isLevelSolved, replayActions } from './simulator';
 
 export interface ProgramDrop {
   id: number;
@@ -474,46 +472,71 @@ export function shiftWashGate(
 }
 
 /**
- * Strictly one-step preview computed ONLY from the playhead's current moment.
- * - Uses only pigments currently present on the board at `playheadTurn`
- *   (drops from future turns `d.turn > playheadTurn` are never included; past drops
- *   are not previewed from their old origin cells — only their present-moment spots move).
- * - Projects at most ONE wash ahead: the scheduled wash `state.washes[playheadTurn]`
- *   when one follows the playhead, or `fallbackAimedRun` when at the end of the programme.
+ * Pure board derivation immediately BEFORE drops placed in `turnIndex` land.
+ * - turnIndex === 0: blank filter paper (with wax barriers).
+ * - turnIndex > 0: board immediately after wash `turnIndex - 1` completes,
+ *   before any drops scheduled in `turnIndex` are added.
  */
-export function computeOneStepPreview(
+export function deriveBoardBeforeTurnDrops(
   level: Pick<LevelDef, 'width' | 'height' | 'wax'>,
   state: ProgramState,
-  playheadTurn: number,
-  fallbackAimedRun: RunAction | null
-): { run: RunAction | null; result: WashResult | null } {
-  const t = Math.max(0, Math.min(state.washes.length, playheadTurn));
-  const nextRun: RunAction | null =
-    t < state.washes.length
-      ? {
-          type: 'run',
-          solvent: state.washes[t].solvent,
-          dir: state.washes[t].dir,
-        }
-      : fallbackAimedRun;
+  turnIndex: number
+): BoardState {
+  const t = Math.max(0, Math.min(state.washes.length, turnIndex));
+  if (t === 0) {
+    return createBoardFromLevel(level as LevelDef);
+  }
+  const actions: GameAction[] = [];
+  for (let i = 0; i < t; i++) {
+    const turnDrops = state.drops
+      .filter((d) => d.turn === i)
+      .sort(
+        (a, b) =>
+          a.y - b.y ||
+          a.x - b.x ||
+          CORNER_INK_ORDER.indexOf(a.ink) - CORNER_INK_ORDER.indexOf(b.ink)
+      );
+    for (const d of turnDrops) {
+      actions.push({ type: 'dot', ink: d.ink, x: d.x, y: d.y });
+    }
+    const w = state.washes[i];
+    actions.push({ type: 'run', solvent: w.solvent, dir: w.dir });
+  }
+  return replayActions(level, actions);
+}
 
-  if (!nextRun) return { run: null, result: null };
-
-  const momentBoard = deriveBoardAtTurn(level, state, t);
-  let hasPigment = false;
-  for (let i = 0; i < momentBoard.cells.length; i++) {
-    const c = momentBoard.cells[i];
-    if (c.B > 0 || c.P > 0 || c.Y > 0) {
-      hasPigment = true;
-      break;
+/**
+ * Find all drops in `state` that contribute at least one pigment currently resting on `(x, y)`
+ * at `upToTurn` (defaults to final turn). Used so tapping a separated pigment on the board
+ * reveals and selects its source drop's timeline row.
+ */
+export function getDropsContributingToCell(
+  level: Pick<LevelDef, 'width' | 'height' | 'wax'>,
+  state: ProgramState,
+  x: number,
+  y: number,
+  upToTurn?: number
+): ProgramDrop[] {
+  const maxTurn =
+    upToTurn === undefined
+      ? state.washes.length
+      : Math.max(0, Math.min(state.washes.length, upToTurn));
+  const contributors: ProgramDrop[] = [];
+  for (const drop of state.drops) {
+    if (drop.turn > maxTurn) continue;
+    const trace = traceDropThroughProgram(level, state, drop.id, maxTurn);
+    if (!trace) continue;
+    if (trace.finalPositions.some((pos) => pos.x === x && pos.y === y)) {
+      contributors.push(drop);
     }
   }
-  if (!hasPigment) return { run: nextRun, result: null };
-
-  return {
-    run: nextRun,
-    result: simulateWash(momentBoard, nextRun),
-  };
+  contributors.sort(
+    (a, b) =>
+      a.turn - b.turn ||
+      CORNER_INK_ORDER.indexOf(a.ink) - CORNER_INK_ORDER.indexOf(b.ink) ||
+      a.id - b.id
+  );
+  return contributors;
 }
 
 /**

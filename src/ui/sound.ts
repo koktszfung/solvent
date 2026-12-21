@@ -127,6 +127,81 @@ class SoundEngine {
     }
   }
 
+  public playReverseWash(isEthanol: boolean, durationScale = 1): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const dur = Math.max(0.24, Math.min(0.68, 0.52 / Math.max(0.6, durationScale)));
+
+    const sampleCount = Math.floor(ctx.sampleRate * dur);
+    const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < sampleCount; i++) {
+      data[i] = (Math.random() * 2 - 1) * 0.4;
+    }
+
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+
+    // Reverse sweep: high -> low capillary pull-back
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.Q.value = 1.7;
+    const fHigh = isEthanol ? 2000 : 1350;
+    const fLow = isEthanol ? 860 : 560;
+    filter.frequency.setValueAtTime(fHigh, now);
+    filter.frequency.exponentialRampToValueAtTime(fLow, now + dur);
+
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.001, now);
+    nGain.gain.linearRampToValueAtTime(0.045, now + dur * 0.72);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    noise.connect(filter);
+    filter.connect(nGain);
+    nGain.connect(ctx.destination);
+    noise.start(now);
+
+    // Descending glass-bell partials (mirror of forward wash)
+    const notes = isEthanol ? [880, 698.46, 587.33] : [783.99, 659.25, 523.25];
+    const step = dur * 0.2;
+    notes.forEach((freq, i) => {
+      const t = now + i * step;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.025, t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0008, t + 0.2);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.22);
+    });
+  }
+
+  public playReverseDot(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    // Mirror of playDot: pitch lifts gently as ink retracts
+    osc.frequency.setValueAtTime(300, now);
+    osc.frequency.exponentialRampToValueAtTime(520, now + 0.085);
+
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.075, now + 0.06);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.11);
+  }
+
   public playWin(): void {
     const ctx = this.ensureContext();
     if (!ctx) return;

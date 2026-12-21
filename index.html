@@ -62,17 +62,6 @@
               <span class="btn-text">Hint</span>
             </button>
             <button
-              id="btn-preview-toggle"
-              class="icon-btn toggle-btn"
-              type="button"
-              title="Toggle landing preview markers (P)"
-              aria-label="Toggle landing preview"
-              aria-pressed="true"
-            >
-              <span class="toggle-dot" id="preview-toggle-dot" aria-hidden="true"></span>
-              <span class="btn-text" id="preview-toggle-label">Preview</span>
-            </button>
-            <button
               id="btn-notes-toggle"
               class="icon-btn notes-icon-btn"
               type="button"
@@ -184,13 +173,6 @@
                 id="paper-canvas"
                 aria-label="9 by 9 chromatography filter paper grid"
               ></canvas>
-
-              <!-- Zero-layout-shift floating Ghost-Pin micro-actions (only when a pin is placed) -->
-              <div class="ghost-float-pill hidden" id="ghost-pin-float" role="status">
-                <span class="ghost-float-copy" id="ghost-pin-copy">Pin</span>
-                <button id="btn-commit-pin" class="ghost-mini-btn primary" type="button">Commit</button>
-                <button id="btn-clear-pin" class="ghost-mini-btn" type="button" aria-label="Clear pin">×</button>
-              </div>
             </div>
 
             <!-- Zero-layout-shift floating cell readout / status toast -->
@@ -243,7 +225,7 @@
             </div>
           </section>
 
-          <!-- Solved Banner (lives cleanly in the bottom control slot — zero board shift, never overlapped by ⋯ menu!) -->
+          <!-- Solved Banner (swaps cleanly with ink/solvent tray while keeping transport row fixed!) -->
           <div id="win-banner" class="win-banner hidden" role="status" aria-live="polite">
             <div class="win-banner-main">
               <span class="win-badge" id="win-badge">Optimal ★</span>
@@ -258,9 +240,9 @@
             </div>
           </div>
 
-          <!-- Active Play Controls (Ink + Select/Pin + Solvent Wash) -->
+          <!-- Active Play Controls (Ink Tray + Solvent Tray; swapped out on solve) -->
           <div class="play-controls-wrap" id="play-controls-wrap">
-            <section class="panel-card inks-card" aria-label="Ink bottles and selection tools">
+            <section class="panel-card inks-card" aria-label="Ink bottles and selection tool">
               <div class="panel-head">
                 <h3 class="panel-title">1. Dot Ink</h3>
                 <span class="panel-hint" id="ink-panel-hint">Tap cell to place · drag to move</span>
@@ -270,35 +252,28 @@
                   id="btn-select-tool"
                   class="side-tool-btn"
                   type="button"
-                  title="Select / cycle stacked drops without placing ink (S)"
+                  title="Select / cycle drops or board pigments without placing ink (S)"
                   aria-label="Select tool"
                   aria-pressed="false"
                 >
                   <span aria-hidden="true">↖</span>
                 </button>
                 <div class="ink-tray" id="ink-tray" role="radiogroup" aria-label="Ink selection"></div>
-                <button
-                  id="btn-ghost-pin"
-                  class="side-tool-btn"
-                  type="button"
-                  title="Ghost planning pin (N) — test a cell without committing"
-                  aria-label="Ghost planning pin"
-                  aria-pressed="false"
-                >
-                  <span aria-hidden="true">⌖</span>
-                </button>
               </div>
             </section>
 
-            <section class="panel-card wash-card" aria-label="Solvent wash controls">
+            <section class="panel-card solvent-card" aria-label="Solvent selection">
               <div class="panel-head">
-                <h3 class="panel-title">2. Run Solvent</h3>
-                <span class="panel-hint" id="wash-preview-status">Preview ON</span>
+                <h3 class="panel-title">2. Solvent</h3>
+                <span class="panel-hint" id="wash-status-hint">Tap arrow to wash</span>
               </div>
 
-              <!-- Water-only speed strip (Ch.1–6 & Interlude) -->
-              <div class="water-speed-strip" id="water-speed-strip" aria-label="Water pigment speeds">
-                <span class="speed-strip-label">Water (H₂O)</span>
+              <!-- Water-only armed strip (Ch.1–3) -->
+              <div class="water-speed-strip is-armed" id="water-speed-strip" aria-label="Water armed — pigment speeds">
+                <span class="speed-strip-left">
+                  <span class="seg-dot seg-dot-water" aria-hidden="true"></span>
+                  <span class="speed-strip-label">Water (H₂O)</span>
+                </span>
                 <span class="speed-pips-inline">
                   <span class="sp-b">●1</span>
                   <span class="sp-p">◆2</span>
@@ -306,7 +281,7 @@
                 </span>
               </div>
 
-              <!-- Integrated Solvent + Speed Switcher (Ch.7–9 once Ethanol unlocks) -->
+              <!-- Integrated Solvent + Speed Switcher (Ch.4–6 once Ethanol unlocks) -->
               <div class="control-block hidden" id="solvent-block">
                 <div class="segmented-control" id="solvent-selector" role="radiogroup" aria-label="Solvent">
                   <button
@@ -347,31 +322,73 @@
                   </button>
                 </div>
               </div>
-
-              <!-- Direction controls + Run Wash CTA -->
-              <div class="wash-action-row">
-                <div class="dir-pad" id="dir-pad" role="radiogroup" aria-label="Wash direction">
-                  <button id="btn-dir-W" class="dir-btn" type="button" data-dir="W" title="Wash Left (←)" aria-label="Wash Left">
-                    ←
-                  </button>
-                  <button id="btn-dir-N" class="dir-btn" type="button" data-dir="N" title="Wash Up (↑)" aria-label="Wash Up">
-                    ↑
-                  </button>
-                  <button id="btn-dir-S" class="dir-btn" type="button" data-dir="S" title="Wash Down (↓)" aria-label="Wash Down">
-                    ↓
-                  </button>
-                  <button id="btn-dir-E" class="dir-btn active" type="button" data-dir="E" title="Wash Right (→)" aria-label="Wash Right">
-                    →
-                  </button>
-                </div>
-
-                <button id="btn-run-wash" class="run-wash-btn" type="button">
-                  <span class="run-wash-main" id="run-wash-label">Run Water →</span>
-                  <span class="run-wash-sub" id="run-wash-sub">Soak from left edge · Space</span>
-                </button>
-              </div>
             </section>
           </div>
+
+          <!-- Always-Visible Control Row: Immediate Wash Directions (left) + Thumb-Sized Transport (right) -->
+          <section class="panel-card wash-card" aria-label="Wash directions and playback transport">
+            <div class="panel-head">
+              <h3 class="panel-title">Wash &amp; Playback</h3>
+              <span class="panel-hint" id="wash-insert-hint">Inserts at playhead</span>
+            </div>
+            <div class="wash-action-row" id="wash-action-row">
+              <div class="dir-pad" id="dir-pad" role="group" aria-label="Immediate wash direction">
+                <button id="btn-dir-W" class="dir-btn" type="button" data-dir="W" title="Wash Left immediately (←)" aria-label="Wash Left immediately">
+                  ←
+                </button>
+                <button id="btn-dir-N" class="dir-btn" type="button" data-dir="N" title="Wash Up immediately (↑)" aria-label="Wash Up immediately">
+                  ↑
+                </button>
+                <button id="btn-dir-S" class="dir-btn" type="button" data-dir="S" title="Wash Down immediately (↓)" aria-label="Wash Down immediately">
+                  ↓
+                </button>
+                <button id="btn-dir-E" class="dir-btn" type="button" data-dir="E" title="Wash Right immediately (→)" aria-label="Wash Right immediately">
+                  →
+                </button>
+              </div>
+
+              <div class="transport-pad" id="transport-pad" role="group" aria-label="Playback transport">
+                <button
+                  id="btn-transport-prev"
+                  class="transport-btn"
+                  type="button"
+                  title="Previous moment — time-reversed rewind ([)"
+                  aria-label="Previous moment"
+                >
+                  <svg class="tr-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <path d="M11.5 6.5 4.2 12l7.3 5.5V6.5Zm8.3 0-7.3 5.5 7.3 5.5V6.5Z" />
+                  </svg>
+                </button>
+                <button
+                  id="btn-transport-play"
+                  class="transport-btn transport-btn-play"
+                  type="button"
+                  title="Play / Pause whole programme (Space)"
+                  aria-label="Play programme"
+                  aria-pressed="false"
+                >
+                  <svg class="tr-icon tr-icon-play" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <path d="M7.5 5.4 19 12 7.5 18.6V5.4Z" />
+                  </svg>
+                  <svg class="tr-icon tr-icon-pause hidden" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <rect x="6.5" y="5.5" width="4" height="13" rx="1.2" />
+                    <rect x="13.5" y="5.5" width="4" height="13" rx="1.2" />
+                  </svg>
+                </button>
+                <button
+                  id="btn-transport-next"
+                  class="transport-btn"
+                  type="button"
+                  title="Next moment — step forward one wash (])"
+                  aria-label="Next moment"
+                >
+                  <svg class="tr-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <path d="M4.2 6.5 11.5 12l-7.3 5.5V6.5Zm8.3 0L19.8 12l-7.3 5.5V6.5Z" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+          </section>
         </aside>
       </main>
 

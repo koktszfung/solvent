@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { CAMPAIGN_LEVELS } from '../levels/campaign';
 import { solveLevel, verifyCanonicalSolution } from '../engine/solver';
+import { addDrop, addWash, createInitialProgram } from '../engine/timeline';
 import { buildProgressiveHints, getHintBreakdown } from './hints';
 import {
   GUIDE_MECHANISMS,
@@ -15,7 +16,6 @@ import {
   isChapterUnlocked,
   isLevelNameRevealed,
   isLevelUnlocked,
-  isPreviewLockedOff,
   requiredClearsForChapter,
 } from './progression';
 import {
@@ -23,7 +23,11 @@ import {
   addSavedNote,
   createDefaultSave,
   getVisibleNotesForLevel,
+  hasCelebratedSignature,
+  loadLevelProgram,
+  markSignatureCelebrated,
   removeSavedNote,
+  saveLevelProgram,
 } from './storage';
 
 function emptySave(): SaveState {
@@ -65,6 +69,17 @@ describe('Progressive hints & solver arithmetic consistency (28-level v3 campaig
     }
   });
 
+  it('keeps 2-1 subtitle concise ("Heavy hand.") with no extra explanatory sentence and no preview teaching notes', () => {
+    const lvl21 = CAMPAIGN_LEVELS.find((l) => l.id === '2-1')!;
+    expect(lvl21.subtitle).toBe('Heavy hand.');
+    expect(lvl21.teachingNote).toBeUndefined();
+
+    for (const lvl of CAMPAIGN_LEVELS) {
+      expect((lvl.subtitle + ' ' + (lvl.teachingNote ?? '')).toLowerCase()).not.toContain('preview');
+      expect((lvl.subtitle + ' ' + (lvl.teachingNote ?? '')).toLowerCase()).not.toContain('ghost pin');
+    }
+  });
+
   it('verifies 3-4 Still Life as the sole unwashed final-drop level with non-spoiler hints', () => {
     const stillLife = CAMPAIGN_LEVELS.find((l) => l.id === '3-4')!;
     expect(stillLife.title).toBe('Still Life');
@@ -83,7 +98,6 @@ describe('Progressive hints & solver arithmetic consistency (28-level v3 campaig
     expect(solved.par).toBe(4);
     expect(solved.allOptimalUseUnwashed).toBe(true);
 
-    // Wash-only requires 6 moves (strictly worse than par 4)
     const washOnly5 = solveLevel(stillLife, { maxRuns: 4, maxPar: 5, disallowUnwashed: true });
     expect(washOnly5.solvable).toBe(false);
   });
@@ -98,7 +112,7 @@ describe('Progressive hints & solver arithmetic consistency (28-level v3 campaig
   });
 });
 
-describe('Campaign gating, spoiler-safe Free Play, Field Guide (Ch.1–6), and preview policy', () => {
+describe('Campaign gating, spoiler-safe Free Play, and Field Guide (Ch.1–6, no Pin/Preview)', () => {
   it('locks chapters 2-6 and separates Free Play access from chapter/guide spoilers', () => {
     const save = emptySave();
 
@@ -109,7 +123,6 @@ describe('Campaign gating, spoiler-safe Free Play, Field Guide (Ch.1–6), and p
     expect(isChapterUnlocked(save, 2)).toBe(false);
     expect(isChapterUnlocked(save, 6)).toBe(false);
 
-    // Chapter 1 has 4 levels -> requires 3 clears to unlock Chapter 2
     expect(requiredClearsForChapter(1)).toBe(3);
     save.levels['1-1'] = { completed: true, bestMoves: 2 };
     save.levels['1-2'] = { completed: true, bestMoves: 2 };
@@ -122,9 +135,8 @@ describe('Campaign gating, spoiler-safe Free Play, Field Guide (Ch.1–6), and p
     expect(getNaturalHighestUnlockedChapter(save)).toBe(2);
     expect(getGuideUnlockedChapter(save)).toBe(2);
 
-    // Free Play WITHOUT spoilers unlocks all levels, but keeps later chapter & level names + Field Guide hidden
-    const lvl41 = CAMPAIGN_LEVELS.find((l) => l.id === '4-1')!; // Clear Spirit
-    const lvl51 = CAMPAIGN_LEVELS.find((l) => l.id === '5-1')!; // The Dam
+    const lvl41 = CAMPAIGN_LEVELS.find((l) => l.id === '4-1')!;
+    const lvl51 = CAMPAIGN_LEVELS.find((l) => l.id === '5-1')!;
     const lvl11 = CAMPAIGN_LEVELS.find((l) => l.id === '1-1')!;
     save.freePlayUnlocked = true;
     expect(getHighestUnlockedChapter(save)).toBe(6);
@@ -138,12 +150,10 @@ describe('Campaign gating, spoiler-safe Free Play, Field Guide (Ch.1–6), and p
     expect(isLevelNameRevealed(save, lvl51)).toBe(false);
     expect(getGuideUnlockedChapter(save)).toBe(2);
 
-    // Completing a level in Free Play reveals that specific sheet's name without spoiling others
     save.levels['4-1'] = { completed: true, bestMoves: 2 };
     expect(isLevelNameRevealed(save, lvl41)).toBe(true);
     expect(isLevelNameRevealed(save, lvl51)).toBe(false);
 
-    // Opting into spoilers explicitly reveals all 6 chapters, level names & Field Guide entries
     save.freePlaySpoilersUnlocked = true;
     expect(isChapterNameRevealed(save, 4)).toBe(true);
     expect(isChapterNameRevealed(save, 6)).toBe(true);
@@ -168,7 +178,7 @@ describe('Campaign gating, spoiler-safe Free Play, Field Guide (Ch.1–6), and p
     expect(isCampaignComplete(save)).toBe(true);
   });
 
-  it('covers all 6 chapters in Field Guide with zero fractions, no later-chapter spoilers in Ch.1, corner docs, and clean shortcuts', () => {
+  it('covers all 6 chapters in Field Guide with zero Ghost Pin, zero Preview, zero fractions, and updated shortcuts', () => {
     expect(GUIDE_MECHANISMS.length).toBe(6);
     expect(GUIDE_MECHANISMS.some((m) => m.unlockChapter === 6)).toBe(true);
 
@@ -179,48 +189,36 @@ describe('Campaign gating, spoiler-safe Free Play, Field Guide (Ch.1–6), and p
       expect(ch1Text).not.toContain(spoiler);
     }
 
-    // Verify fixed corner assignment is documented in the Field Guide (Ch.1 & Ch.2)
     expect(ch1Guide[0].bodyHtml).toContain('Top-Left');
     expect(ch1Guide[0].bodyHtml).toContain('Top-Right');
     expect(ch1Guide[0].bodyHtml).toContain('Bottom-Left');
     expect(ch1Guide[0].bodyHtml).toContain('Bottom-Right');
-
-    // Verify one-moment model and draggable bar are documented
     expect(ch1Text).toContain('ghost');
+
     const ch3Text = GUIDE_MECHANISMS.find((m) => m.unlockChapter === 3)!.bodyHtml.toLowerCase();
     expect(ch3Text).toContain('drag the wash bar');
 
     for (const entry of GUIDE_MECHANISMS) {
       const full = (entry.title + ' ' + entry.bodyHtml).toLowerCase();
       expect(full).not.toMatch(/1\/4|1\/2|3\/4|quarter-fraction|8-cell|short · 4|long · 8/);
+      expect(full).not.toContain('preview');
+      expect(full).not.toContain('ghost pin');
     }
 
     const ch1Shortcuts = buildUnlockedShortcutsHtml(1).toLowerCase();
     expect(ch1Shortcuts).not.toContain('solvent');
-    expect(ch1Shortcuts).toContain('step playhead');
-    expect(ch1Shortcuts).toContain('notes');
+    expect(ch1Shortcuts).not.toContain('preview');
+    expect(ch1Shortcuts).not.toContain('ghost pin');
+    expect(ch1Shortcuts).toContain('wash immediately');
+    expect(ch1Shortcuts).toContain('play / pause');
+    expect(ch1Shortcuts).toContain('prev / next');
 
     const ch4Shortcuts = buildUnlockedShortcutsHtml(4).toLowerCase();
     expect(ch4Shortcuts).toContain('solvent');
   });
-
-  it('matches Field Guide preview policy: on in Ch.1-2, off by default from Ch.3 onward, locked off in Ch.6', () => {
-    for (const lvl of CAMPAIGN_LEVELS) {
-      if (lvl.chapter <= 2) {
-        expect(lvl.previewByDefault).toBe(true);
-      } else {
-        expect(lvl.previewByDefault).toBe(false);
-      }
-      if (lvl.chapter === 6) {
-        expect(isPreviewLockedOff(lvl)).toBe(true);
-      } else {
-        expect(isPreviewLockedOff(lvl)).toBe(false);
-      }
-    }
-  });
 });
 
-describe('Persistent Lab Notebook (global & per-sheet notes)', () => {
+describe('Persistent Lab Notebook, Per-Level Programmes & Celebrated Solve Tracking', () => {
   it('keeps global notes across levels and scopes per-level notes cleanly', () => {
     const save = emptySave();
 
@@ -239,5 +237,33 @@ describe('Persistent Lab Notebook (global & per-sheet notes)', () => {
     expect(removeSavedNote(save, g1.note!.id, 'global', '1-2')).toBe(true);
     expect(getVisibleNotesForLevel(save, '1-2').length).toBe(0);
     expect(getVisibleNotesForLevel(save, '1-1').length).toBe(1);
+  });
+
+  it('persists programmes and playhead turns when navigating away and back, and remembers celebrated solves', () => {
+    const save = emptySave();
+    const lvl31 = CAMPAIGN_LEVELS.find((l) => l.id === '3-1')!;
+    let prog = createInitialProgram();
+    prog = addDrop(prog, 'K', 1, 2, 0).next;
+    prog = addWash(prog, 'water', 'E').next;
+    prog = addDrop(prog, 'K', 6, 2, 1).next;
+
+    saveLevelProgram(save, lvl31.id, prog, 1);
+
+    const restored = loadLevelProgram(save, lvl31);
+    expect(restored.playheadTurn).toBe(1);
+    expect(restored.program.drops.length).toBe(2);
+    expect(restored.program.washes.length).toBe(1);
+
+    // Clearing restores empty
+    saveLevelProgram(save, lvl31.id, createInitialProgram(), 0);
+    const emptyRestored = loadLevelProgram(save, lvl31);
+    expect(emptyRestored.program.drops.length).toBe(0);
+    expect(emptyRestored.program.washes.length).toBe(0);
+
+    // Celebrated signatures prevent retriggering Finish Playback
+    expect(hasCelebratedSignature(save, '1-1', 'sig-A')).toBe(false);
+    markSignatureCelebrated(save, '1-1', 'sig-A');
+    expect(hasCelebratedSignature(save, '1-1', 'sig-A')).toBe(true);
+    expect(hasCelebratedSignature(save, '1-1', 'sig-B')).toBe(false);
   });
 });

@@ -120,7 +120,6 @@ describe('SOLVENT core simulator & exhaustive solver (single-wash integer speeds
       inks: ['G', 'V'],
       solvents: ['water'],
       directions: ['E', 'S'],
-      previewByDefault: true,
       target: boardToTargetSpecs(finalBoard),
       canonicalSolution: actions,
     };
@@ -153,7 +152,6 @@ describe('SOLVENT core simulator & exhaustive solver (single-wash integer speeds
       inks: ['G'],
       solvents: ['water'],
       directions: ['E'],
-      previewByDefault: true,
       target: boardToTargetSpecs(impossibleTarget),
       canonicalSolution: [
         { type: 'dot', ink: 'G', x: 1, y: 2 },
