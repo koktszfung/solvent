@@ -43,13 +43,13 @@ class SoundEngine {
     osc.stop(now + 0.12);
   }
 
-  public playWash(isEthanol: boolean, hitWax: boolean, hasDeep: boolean): void {
+  public playWash(isEthanol: boolean, hitWax: boolean, hasDeep: boolean, speedScale = 1): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
 
     // Gentle filtered noise sweep simulating capillary wicking across cotton paper
-    const dur = 0.55;
+    const dur = Math.max(0.32, Math.min(0.95, 0.55 / Math.max(0.5, speedScale)));
     const sampleCount = Math.floor(ctx.sampleRate * dur);
     const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
     const data = buffer.getChannelData(0);
@@ -80,8 +80,9 @@ class SoundEngine {
 
     // Soft glass-bell separation partials
     const notes = isEthanol ? [587.33, 698.46, 880] : [523.25, 659.25, 783.99];
+    const step = dur * 0.16;
     notes.forEach((freq, i) => {
-      const t = now + 0.12 + i * 0.085;
+      const t = now + dur * 0.2 + i * step;
       const osc = ctx.createOscillator();
       const g = ctx.createGain();
       osc.type = 'triangle';
@@ -96,7 +97,7 @@ class SoundEngine {
     });
 
     if (hitWax) {
-      const t = now + 0.34;
+      const t = now + dur * 0.62;
       const osc = ctx.createOscillator();
       const g = ctx.createGain();
       osc.type = 'sine';
@@ -112,7 +113,7 @@ class SoundEngine {
     }
 
     if (hasDeep) {
-      const t = now + 0.42;
+      const t = now + dur * 0.76;
       const osc = ctx.createOscillator();
       const g = ctx.createGain();
       osc.type = 'sine';

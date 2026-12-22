@@ -20,13 +20,11 @@ import {
 } from './progression';
 import {
   SaveState,
-  addSavedNote,
   createDefaultSave,
-  getVisibleNotesForLevel,
   hasCelebratedSignature,
   loadLevelProgram,
   markSignatureCelebrated,
-  removeSavedNote,
+  parseSaveJson,
   saveLevelProgram,
 } from './storage';
 
@@ -69,12 +67,17 @@ describe('Progressive hints & solver arithmetic consistency (28-level v3 campaig
     }
   });
 
-  it('keeps 2-1 subtitle concise ("Heavy hand.") with no extra explanatory sentence and no preview teaching notes', () => {
+  it('keeps teachingNote strictly on 1-1 only and keeps 2-1 subtitle concise ("Heavy hand.")', () => {
+    const lvl11 = CAMPAIGN_LEVELS.find((l) => l.id === '1-1')!;
     const lvl21 = CAMPAIGN_LEVELS.find((l) => l.id === '2-1')!;
+    expect(lvl11.teachingNote).toBeDefined();
     expect(lvl21.subtitle).toBe('Heavy hand.');
     expect(lvl21.teachingNote).toBeUndefined();
 
     for (const lvl of CAMPAIGN_LEVELS) {
+      if (lvl.id !== '1-1') {
+        expect(lvl.teachingNote).toBeUndefined();
+      }
       expect((lvl.subtitle + ' ' + (lvl.teachingNote ?? '')).toLowerCase()).not.toContain('preview');
       expect((lvl.subtitle + ' ' + (lvl.teachingNote ?? '')).toLowerCase()).not.toContain('ghost pin');
     }
@@ -112,7 +115,7 @@ describe('Progressive hints & solver arithmetic consistency (28-level v3 campaig
   });
 });
 
-describe('Campaign gating, spoiler-safe Free Play, and Field Guide (Ch.1–6, no Pin/Preview)', () => {
+describe('Campaign gating, spoiler-safe Free Play, and Field Guide (Ch.1–6, scoped preview, no Lab Notes)', () => {
   it('locks chapters 2-6 and separates Free Play access from chapter/guide spoilers', () => {
     const save = emptySave();
 
@@ -178,7 +181,7 @@ describe('Campaign gating, spoiler-safe Free Play, and Field Guide (Ch.1–6, no
     expect(isCampaignComplete(save)).toBe(true);
   });
 
-  it('covers all 6 chapters in Field Guide with zero Ghost Pin, zero Preview, zero fractions, and updated shortcuts', () => {
+  it('covers all 6 chapters in Field Guide with scoped Ch.1 single-direction preview, swappable wash bars, zero Lab Notes, zero Ghost Pin', () => {
     expect(GUIDE_MECHANISMS.length).toBe(6);
     expect(GUIDE_MECHANISMS.some((m) => m.unlockChapter === 6)).toBe(true);
 
@@ -194,49 +197,65 @@ describe('Campaign gating, spoiler-safe Free Play, and Field Guide (Ch.1–6, no
     expect(ch1Guide[0].bodyHtml).toContain('Bottom-Left');
     expect(ch1Guide[0].bodyHtml).toContain('Bottom-Right');
     expect(ch1Text).toContain('ghost');
+    expect(ch1Text).toContain('single-direction');
+    expect(ch1Text).toContain('no preview');
 
     const ch3Text = GUIDE_MECHANISMS.find((m) => m.unlockChapter === 3)!.bodyHtml.toLowerCase();
-    expect(ch3Text).toContain('drag the wash bar');
+    expect(ch3Text).toContain('past a neighbour bar');
+    expect(ch3Text).toContain('swap');
 
     for (const entry of GUIDE_MECHANISMS) {
       const full = (entry.title + ' ' + entry.bodyHtml).toLowerCase();
       expect(full).not.toMatch(/1\/4|1\/2|3\/4|quarter-fraction|8-cell|short · 4|long · 8/);
-      expect(full).not.toContain('preview');
       expect(full).not.toContain('ghost pin');
+      expect(full).not.toContain('lab notes');
+      if (entry.unlockChapter >= 2) {
+        expect(full).not.toContain('preview');
+      }
     }
 
     const ch1Shortcuts = buildUnlockedShortcutsHtml(1).toLowerCase();
     expect(ch1Shortcuts).not.toContain('solvent');
     expect(ch1Shortcuts).not.toContain('preview');
     expect(ch1Shortcuts).not.toContain('ghost pin');
+    expect(ch1Shortcuts).not.toContain('notes');
     expect(ch1Shortcuts).toContain('wash immediately');
     expect(ch1Shortcuts).toContain('play / pause');
     expect(ch1Shortcuts).toContain('prev / next');
 
     const ch4Shortcuts = buildUnlockedShortcutsHtml(4).toLowerCase();
     expect(ch4Shortcuts).toContain('solvent');
+    expect(ch4Shortcuts).not.toContain('notes');
   });
 });
 
-describe('Persistent Lab Notebook, Per-Level Programmes & Celebrated Solve Tracking', () => {
-  it('keeps global notes across levels and scopes per-level notes cleanly', () => {
-    const save = emptySave();
+describe('Save Migration (Legacy Lab Notes Dropped), Per-Level Programmes & Celebrated Solve Tracking', () => {
+  it('cleanly ignores and drops legacy notebook data from old saves without crashing', () => {
+    const legacyJson = JSON.stringify({
+      levels: { '1-1': { completed: true, bestMoves: 2 } },
+      lastLevelId: '2-1',
+      soundEnabled: false,
+      showLetterLabels: true,
+      freePlayUnlocked: true,
+      freePlaySpoilersUnlocked: false,
+      notebook: {
+        global: [{ id: 'n1', text: 'Black: ●1 ◆2 ▲3', createdAt: 1700000000000 }],
+        byLevel: { '1-1': [{ id: 'n2', text: 'Drop C5', createdAt: 1700000000001 }] },
+      },
+      savedPrograms: {},
+      celebratedSignatures: { '1-1': ['sig-1'] },
+    });
 
-    const g1 = addSavedNote(save, 'Black (H₂O): ●1 ◆2 ▲3', 'global', '1-1');
-    expect(g1.added).toBe(true);
-    expect(addSavedNote(save, 'Black (H₂O): ●1 ◆2 ▲3', 'global', '1-1').added).toBe(false);
-
-    const l1 = addSavedNote(save, 'Drop first at C5', 'level', '1-1');
-    expect(l1.added).toBe(true);
-
-    expect(getVisibleNotesForLevel(save, '1-1').length).toBe(2);
-    const on12 = getVisibleNotesForLevel(save, '1-2');
-    expect(on12.length).toBe(1);
-    expect(on12[0].note.text).toBe('Black (H₂O): ●1 ◆2 ▲3');
-
-    expect(removeSavedNote(save, g1.note!.id, 'global', '1-2')).toBe(true);
-    expect(getVisibleNotesForLevel(save, '1-2').length).toBe(0);
-    expect(getVisibleNotesForLevel(save, '1-1').length).toBe(1);
+    const parsed = parseSaveJson(legacyJson);
+    expect(parsed.levels['1-1']).toEqual({ completed: true, bestMoves: 2 });
+    expect(parsed.lastLevelId).toBe('2-1');
+    expect(parsed.soundEnabled).toBe(false);
+    expect(parsed.showLetterLabels).toBe(true);
+    expect(parsed.freePlayUnlocked).toBe(true);
+    expect(parsed.seenTimelineHint).toBe(false);
+    expect(hasCelebratedSignature(parsed, '1-1', 'sig-1')).toBe(true);
+    expect('notebook' in (parsed as unknown as Record<string, unknown>)).toBe(false);
+    expect(JSON.stringify(parsed)).not.toContain('notebook');
   });
 
   it('persists programmes and playhead turns when navigating away and back, and remembers celebrated solves', () => {

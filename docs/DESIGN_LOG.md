@@ -228,3 +228,31 @@ Building on the shipped 28-level v3 campaign and one-moment rendering model, thi
    - **Count-neutral target brackets & mixed Deep badges:** Unmatched target brackets always use one neutral warm charcoal-umber (`#685D4E`) rather than repeating pigment colours across 4 corners; pigment identity and counts appear exclusively via centre glyphs/letters plus explicit pigment-coloured `×2` badges for both single and mixed Deep targets (`1/1/1`, `1/1`, `2/1`, `2/2/1`, Labels ON and OFF).
    - **Small leaks fixed:** green target-match ticks appear strictly on the final turn (never intermediate turns); Solved-banner `Replay` replays the animation non-destructively (and `Reset` is Undo-able); per-level programmes and playheads persist across level navigation; tapping separated board pigments in Select/Solved mode selects and scrolls their timeline row into view; past/future ghosts have boosted legibility without becoming solid; and `2-1 Double Dose` keeps only `"Heavy hand."` without the extra teaching note.
 
+---
+
+## 10. Final Subtraction, Verbosity Cuts, Finish Replay Performance & Swappable Wash Bars
+
+Following live playtesting of `3ed5c51`, this pass removes the remaining visual redundancy, elevates Finish Replay into a genuine chromatographic performance, speeds up rewind navigation, restores training-wheel preview strictly where it leaks nothing, and unlocks drag-to-swap wash reordering:
+
+1. **Lab Notes & Target Minimap Removed:**
+   - Deleted Lab Notes completely (topbar button, modal overlay, `L` shortcut, Field Guide references, and `notebook` storage types); `parseSaveJson()` cleanly ignores and drops legacy `notebook` data from existing saves without errors.
+   - Deleted both desktop and mobile `TARGET` minimap panels and legend copy (`Corners = Target`, `Double ring = Deep`); targets already live directly on the paper as count-neutral brackets. Kept only a single compact totals line (e.g. `●1 ◆1 ▲1`) integrated into the board header, reclaiming vertical and horizontal space for larger, constant-size paper cells.
+2. **UI Verbosity Cuts:**
+   - Removed repeated chrome from the play screen: footer credits (retained verbatim in Field Guide), timeline instruction banner & duplicate floating `T1` pill, `"Tap to place · drag drop to move"`, `"Arrow washes Water now"`, `"Water armed"`, `"(H₂O)"`, `"WASH & PLAYBACK"`, touch ink keyboard hints, wash toast speed recaps (at most `"Water →"`), solved panel's duplicate `"Optimal"` and repeated par, and the `1-1` teaching callout once solved.
+   - Shortened header pill to level ID only (`1-1`), combined chapter + title onto a single line (`Ch.1 First Wash · First Bloom`), simplified ink buttons to colour + shape chips (keeping ink names for screen readers via `.sr-only`), shortened `"1. Dot Ink"` / `"2. Solvent"` to `INK` / `SOLVENT` after Chapter 1, condensed the solved panel to one line (`★ Optimal · 2 moves`), and shortened `"Field Guide & Credits"` to `"Field Guide"`.
+   - Gated timeline retiming guidance to a one-time floating hint on first timeline interaction (`seenTimelineHint`), and moved cell pigment composition behind long-press inspection.
+3. **Finish Replay as Performance (Zero Skip Text):**
+   - Every fresh solve — including when triggered by the final wash or by retiming an earlier turn — plays the whole programme once from blank paper as a chromatographic performance: target brackets fade away as replay begins, watercolour trails linger as fading ribbons across washes so the full separation geometry reads at once, the final wash slows to `0.6×` (`3-4 Still Life` slows and holds on the final Purple drop), ribbons fade, the paper gently dries (warm tone shift + sharpened spot edges), and ghost origins fade last before the one-line solved banner appears.
+   - Removed all `"tap to skip"` copy everywhere in UI and strings; tapping/keypress still skips silently, completion/star record immediately even if skipped, `prefers-reduced-motion` is respected, and re-entry / scrubbing / manual Play never retrigger Finish Replay.
+4. **Quicker Time-Reversed Rewind (`src/engine/animation.ts`):**
+   - Raised rewind speed scale to `1.75×` on single-wash rewinds (`computeRewindSpeedScale(1) = 1.75`) and up to `3.2×` on multi-wash rewinds while keeping exact frame-for-frame canonical time-reversal (retracting trails, splitting Deep spots, never an opposite wash or teleport).
+5. **Scoped Single-Direction Preview (`1-1` & `1-2` Only):**
+   - Restored landing preview strictly on levels with a single wash direction (`level.directions.length === 1`: `1-1 First Bloom` and `1-2 Missing Middle`), visible immediately on touch after placing ink (not hover-only) as training wheels for the `1·2·3` speed ladder. From `1-3 Rising Tide` onward: zero preview, zero toggle.
+6. **Playtest Polish Fixes:**
+   - Made Select mode (`↖`) and ink selection mutually exclusive so only one control reads active at a time.
+   - Tapping separated pigments on the board reveals and scrolls their timeline row into view (with smooth scroll preservation across renders).
+   - Boosted past/future ghost legibility with cream halos and hollow dashed future styling while fixing mid-wash `ghostRefTurn` / `cornerTurn` so future-turn drops never render solid while the playhead is earlier.
+7. **Drag-to-Swap Wash Bars (`reorderWash` in `src/engine/timeline.ts`, `src/ui/timelineView.ts`):**
+   - Dragging a wash bar past an adjacent neighbour's centre smoothly slides the neighbour aside and swaps the two washes' order while every drop keeps its exact turn (`|a| W→ |b| E↓ |c|` → `|a| E↓ |b| W→ |c|`). Live re-simulation updates the board immediately, `playheadTurn` stays unchanged, and Undo restores the prior order cleanly.
+
+

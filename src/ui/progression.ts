@@ -148,13 +148,15 @@ export const GUIDE_MECHANISMS: readonly GuideMechanism[] = [
         (<code>← ↑ ↓ →</code>) to insert that wash at the current playhead turn and watch it sweep
         immediately. Every wash moves pigments by exact integer speeds:
         Blue ● <code>1</code> · Pink ◆ <code>2</code> · Yellow ▲ <code>3</code> cells in Water.
+        Single-direction opening sheets show dotted landing previews to build intuition for the
+        <code>1 · 2 · 3</code> ladder; once multiple directions unlock, there is no preview.
       </p>
       <p>
         <strong>3. One-Moment Board &amp; Rewind</strong> — the sheet renders one moment only:
         present spots are <strong>solid</strong>, while past and future drops appear as
-        <strong>ghosts</strong> (selectable and draggable). Use <code>⏪</code> Prev,
-        <code>⏯</code> Play/Pause, and <code>⏩</code> Next (or tap any turn header) to step forward
-        or watch time play in exact reverse.
+        <strong>ghosts</strong> (selectable and draggable). Long-press any cell to inspect its
+        pigment composition. Use <code>⏪</code> Prev, <code>⏯</code> Play/Pause, and
+        <code>⏩</code> Next (or tap any turn header) to step forward or rewind in exact reverse.
       </p>
     `,
   },
@@ -193,28 +195,28 @@ export const GUIDE_MECHANISMS: readonly GuideMechanism[] = [
         turn does not matter).
       </p>
       <p>
-        <strong>Retime drops or washes:</strong> drag any drop pill horizontally across a wash gate
-        to move that single drop, or <strong>drag the wash bar itself</strong> left or right across
-        adjacent turn columns to regroup drops relative to that wash in one gesture (bars keep their
-        order; tap a wash pill to edit, swap, or delete it).
+        <strong>Retime drops or swap washes:</strong> drag any drop pill horizontally across a wash
+        gate to move that single drop, drag a wash bar across an adjacent turn column to regroup
+        drops relative to that wash, or <strong>drag a wash bar past a neighbour bar</strong> to
+        swap their wash order while every drop keeps its turn (tap a wash pill to edit or delete).
       </p>
     `,
   },
   {
     id: 'second-solvent',
     unlockChapter: 4,
-    title: 'Second Solvent — Ethanol (EtOH)',
+    title: 'Second Solvent — Ethanol',
     bodyHtml: `
       <p>
         <strong>Ethanol</strong> rotates the pigment speed order relative to water:
       </p>
       <ul class="guide-list">
         <li>
-          <strong>Water (H₂O):</strong> Blue ● <code>1</code> · Pink ◆ <code>2</code> · Yellow ▲
+          <strong>Water:</strong> Blue ● <code>1</code> · Pink ◆ <code>2</code> · Yellow ▲
           <code>3</code>
         </li>
         <li>
-          <strong>Ethanol (EtOH):</strong> Yellow ▲ <code>1</code> · Blue ● <code>2</code> ·
+          <strong>Ethanol:</strong> Yellow ▲ <code>1</code> · Blue ● <code>2</code> ·
           Pink ◆ <code>3</code>
         </li>
       </ul>
@@ -242,8 +244,8 @@ export const GUIDE_MECHANISMS: readonly GuideMechanism[] = [
         directions, Deep (×2) reinforcement, late-drop timing, both solvents, and wax barriers.
       </p>
       <p>
-        Rely on your chromatographic intuition, the solvent speed bar, Lab Notes, time-reversed
-        rewinding, and the programme timeline.
+        Rely on your chromatographic intuition, the solvent speed bar, time-reversed rewinding, and
+        the programme timeline.
       </p>
     `,
   },
@@ -260,7 +262,6 @@ export function buildUnlockedShortcutsHtml(highestChapter: number): string {
     parts.push('<kbd>W</kbd>/<kbd>E</kbd> Solvent');
   }
   parts.push('<kbd>Del</kbd> Remove selected drop');
-  parts.push('<kbd>L</kbd> Notes');
   parts.push('<kbd>Z</kbd> Undo');
   parts.push('<kbd>R</kbd> Reset');
   parts.push('<kbd>H</kbd> Hint');

@@ -9,9 +9,16 @@ import {
   LevelDef,
   Pigment,
   SolventId,
+  WashResult,
   pigmentSpeed,
 } from './types';
-import { createBoardFromLevel, isLevelSolved, replayActions } from './simulator';
+import {
+  cellTotal,
+  createBoardFromLevel,
+  isLevelSolved,
+  replayActions,
+  simulateWash,
+} from './simulator';
 
 export interface ProgramDrop {
   id: number;
@@ -398,6 +405,64 @@ export function swapWashes(
     },
     changed: true,
   };
+}
+
+/**
+ * Reorder a wash bar from `fromIndex` to `toIndex` while keeping every drop anchored to its
+ * exact turn index. For adjacent indices (`|fromIndex - toIndex| === 1`), identical to swapWashes.
+ */
+export function reorderWash(
+  state: ProgramState,
+  fromIndex: number,
+  toIndex: number
+): { next: ProgramState; changed: boolean } {
+  if (
+    fromIndex === toIndex ||
+    fromIndex < 0 ||
+    toIndex < 0 ||
+    fromIndex >= state.washes.length ||
+    toIndex >= state.washes.length
+  ) {
+    return { next: state, changed: false };
+  }
+  const nextWashes = state.washes.map((w) => ({ ...w }));
+  const [moved] = nextWashes.splice(fromIndex, 1);
+  nextWashes.splice(toIndex, 0, moved);
+  return {
+    next: {
+      drops: state.drops.map((d) => ({ ...d })),
+      washes: nextWashes,
+      nextId: state.nextId,
+    },
+    changed: true,
+  };
+}
+
+/**
+ * Preview training wheels are enabled ONLY on single-direction opening levels (e.g. Ch. 1 1-1 & 1-2),
+ * where a single direction leaks nothing and teaches the 1·2·3 speed ladder on both touch & desktop.
+ * From the first multi-direction level onward: zero preview, zero toggle.
+ */
+export function isSingleDirectionPreviewLevel(
+  level: Pick<LevelDef, 'directions'>
+): boolean {
+  return level.directions.length === 1;
+}
+
+/**
+ * Compute the 1-wash landing preview for a single-direction level from the current live board.
+ * Returns null on every multi-direction level or when no solid pigment is on the board.
+ */
+export function computeSingleDirectionPreview(
+  level: Pick<LevelDef, 'directions'>,
+  board: BoardState,
+  solvent: SolventId
+): WashResult | null {
+  if (!isSingleDirectionPreviewLevel(level)) return null;
+  const hasPigment = board.cells.some((c) => cellTotal(c) > 0);
+  if (!hasPigment) return null;
+  const dir = level.directions[0];
+  return simulateWash(board, { type: 'run', solvent, dir });
 }
 
 /**

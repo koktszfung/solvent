@@ -11,12 +11,12 @@ import {
   PIGMENT_META,
   SOLVENT_META,
   SolventId,
+  WashResult,
   formatCoord,
-  pigmentSpeed,
 } from './engine/types';
 import {
+  applyDot,
   cellTotal,
-  cellsEqual,
   createBoardFromLevel,
   createTargetBoard,
   isLevelSolved,
@@ -29,6 +29,7 @@ import {
   addWash,
   changeDropInk,
   cloneProgram,
+  computeSingleDirectionPreview,
   createInitialProgram,
   deleteDrop,
   deleteWash,
@@ -37,23 +38,31 @@ import {
   getDropsContributingToCell,
   getProgramMoveCount,
   hasSameInkAtCell,
+  isProgramSolved,
+  isSingleDirectionPreviewLevel,
   moveDropCell,
   moveDropTurn,
   programToActions,
+  reorderWash,
   shiftWashGate,
   swapWashes,
+  traceDropThroughProgram,
   updateWash,
 } from './engine/timeline';
 import {
   BASE_WASH_TOTAL_MS,
-  FINISH_POST_SETTLE_MS,
+  FINISH_BRACKET_FADE_MS,
+  FINISH_DRY_HOLD_MS,
   FINISH_PRE_SETTLE_MS,
   INTER_STEP_BEAT_MS,
   PlaybackStep,
+  buildFinishReplaySteps,
   buildForwardTransitionSteps,
   buildFullProgramPlaybackSteps,
   buildReverseTransitionSteps,
   computeCanonicalProgress,
+  computeRewindSpeedScale,
+  easeOutCubic,
   getStepDurationMs,
   recordDropBeatStep,
   recordWashStep,
@@ -63,12 +72,13 @@ import {
   ActivePlaybackVisual,
   BoardDragVisual,
   DotRipple,
+  FinishPerformanceVisual,
   HoldPickerVisual,
+  ReplayRibbon,
   cellCenterPx,
   computeBoardGeometry,
   pixelToCell,
   renderPaperCanvas,
-  renderTargetMiniCanvas,
   resolveHoldPickerCorner,
 } from './ui/renderer';
 import { OpusTimelineView } from './ui/timelineView';
@@ -93,14 +103,11 @@ import {
   requiredClearsForChapter,
 } from './ui/progression';
 import {
-  addSavedNote,
-  getVisibleNotesForLevel,
   hasCelebratedSignature,
   loadLevelProgram,
   loadSave,
   markSignatureCelebrated,
   recordCompletion,
-  removeSavedNote,
   saveLevelProgram,
   writeSave,
 } from './ui/storage';
@@ -117,8 +124,6 @@ const $ = <T extends HTMLElement>(id: string): T => {
 
 const paperSheetEl = $('paper-sheet');
 const paperCanvas = $<HTMLCanvasElement>('paper-canvas');
-const targetCanvasDesktop = $<HTMLCanvasElement>('target-canvas-desktop');
-const targetCanvasMobile = $<HTMLCanvasElement>('target-canvas-mobile');
 const playControlsWrapEl = $('play-controls-wrap');
 
 const levelCrumbEl = $('level-crumb');
@@ -137,8 +142,6 @@ const parPillMobileEl = $('par-pill-mobile');
 const btnUndo = $<HTMLButtonElement>('btn-undo');
 const btnReset = $<HTMLButtonElement>('btn-reset');
 const btnHint = $<HTMLButtonElement>('btn-hint');
-const btnNotesToggle = $<HTMLButtonElement>('btn-notes-toggle');
-const notesCountBadgeEl = $('notes-count-badge');
 const btnToolsMenu = $<HTMLButtonElement>('btn-tools-menu');
 const toolsPopoverEl = $('tools-popover');
 const btnLabelsToggle = $<HTMLButtonElement>('btn-labels-toggle');
@@ -157,26 +160,19 @@ const btnMoreHint = $<HTMLButtonElement>('btn-more-hint');
 const btnCloseHint = $<HTMLButtonElement>('btn-close-hint');
 
 const winBanner = $('win-banner');
-const winBadge = $('win-badge');
-const winHeadline = $('win-headline');
-const winSubline = $('win-subline');
+const winSummaryLine = $('win-summary-line');
 const btnReplayLevel = $<HTMLButtonElement>('btn-replay-level');
 const btnNextLevel = $<HTMLButtonElement>('btn-next-level');
 
 const opusTimelineHostEl = $('opus-timeline');
 const cellInspectorEl = $('cell-inspector');
-
 const pigmentBudgetEl = $('pigment-budget');
-const pigmentBudgetMobileEl = $('pigment-budget-mobile');
-const legendDeepNote = $('legend-deep-note');
-const legendWaxNote = $('legend-wax-note');
 
+const inkPanelTitleEl = $('ink-panel-title');
+const solventPanelTitleEl = $('solvent-panel-title');
 const btnSelectTool = $<HTMLButtonElement>('btn-select-tool');
 const inkTrayEl = $('ink-tray');
-const inkPanelHintEl = $('ink-panel-hint');
 const washCardEl = document.querySelector<HTMLElement>('.wash-card')!;
-const washStatusHintEl = $('wash-status-hint');
-const washInsertHintEl = $('wash-insert-hint');
 const waterSpeedStripEl = $('water-speed-strip');
 const solventBlockEl = $('solvent-block');
 const btnSolventWater = $<HTMLButtonElement>('btn-solvent-water');
@@ -188,16 +184,6 @@ const btnTransportPlay = $<HTMLButtonElement>('btn-transport-play');
 const btnTransportNext = $<HTMLButtonElement>('btn-transport-next');
 const trIconPlayEl = btnTransportPlay.querySelector<HTMLElement>('.tr-icon-play')!;
 const trIconPauseEl = btnTransportPlay.querySelector<HTMLElement>('.tr-icon-pause')!;
-
-// Notes Overlay Modal DOM
-const notesModal = $('notes-modal');
-const btnCloseNotes = $<HTMLButtonElement>('btn-close-notes');
-const btnNoteScopeGlobal = $<HTMLButtonElement>('btn-note-scope-global');
-const btnNoteScopeLevel = $<HTMLButtonElement>('btn-note-scope-level');
-const notesChipsRowEl = $('notes-chips-row');
-const notesFormEl = $<HTMLFormElement>('notes-form');
-const noteInputEl = $<HTMLInputElement>('note-input');
-const btnQuickRecord = $<HTMLButtonElement>('btn-quick-record');
 
 // Campaign Map Modal DOM
 const levelsModal = $('levels-modal');
@@ -257,13 +243,14 @@ interface BoardGesture {
   startTime: number;
   cell: { x: number; y: number };
   dropsAtCell: ProgramDrop[];
-  kind: 'pending' | 'dragging-drop' | 'hold-expanded';
+  kind: 'pending' | 'dragging-drop' | 'hold-expanded' | 'cell-inspect';
   dragDrop: ProgramDrop | null;
   lastValidCell: { x: number; y: number } | null;
   holdTimer: number | null;
 }
 
 const DRAG_THRESHOLD_PX = 8;
+const TAP_JITTER_PX = 18;
 const HOLD_VISUAL_START_MS = 75;
 const HOLD_TRIGGER_MS = 350;
 
@@ -298,17 +285,23 @@ let playbackTargetTurn: number | null = null;
 let playbackBeatTimerId: number | null = null;
 let finishPreSettleTimerId: number | null = null;
 let finishPostSettleTimerId: number | null = null;
-let finishPendingInfo: { moves: number; par: number } | null = null;
+let finishPendingInfo: { moves: number; par: number; celebrate: boolean } | null = null;
 let manualStartedFromBlank = false;
+
+// Finish Replay performance choreography state
+let finishReplayStartedAt: number | null = null;
+let finishDryStartedAt: number | null = null;
+let replayRibbons: ReplayRibbon[] = [];
 
 let hoverCell: { x: number; y: number } | null = null;
 let showLetterLabels = saveState.showLetterLabels;
-let noteSaveScope: 'global' | 'level' = 'global';
 
-// Interactive gesture visuals
+// Interactive gesture & long-press pigment-composition inspect state
 let boardGesture: BoardGesture | null = null;
 let boardDragVisual: BoardDragVisual | null = null;
 let holdPickerVisual: HoldPickerVisual | null = null;
+let inspectCell: { x: number; y: number } | null = null;
+let inspectUntil = 0;
 
 let statusFlashText: string | null = null;
 let statusFlashUntil = 0;
@@ -337,8 +330,12 @@ function persistCurrentProgram(): void {
   saveLevelProgram(saveState, currentLevel.id, program, playheadTurn);
 }
 
+function clamp01(v: number): number {
+  return Math.max(0, Math.min(1, v));
+}
+
 // ============================================================================
-// UNIFIED PLAYBACK, PAUSE, TIME-REVERSAL & FINISH PLAYBACK ENGINE
+// UNIFIED PLAYBACK, PAUSE, TIME-REVERSAL & FINISH REPLAY PERFORMANCE ENGINE
 // ============================================================================
 function isFinishPlaybackActive(): boolean {
   return playbackMode === 'finish';
@@ -380,16 +377,22 @@ function clearPlaybackTimers(): void {
   }
 }
 
+function resetFinishPerformanceState(): void {
+  finishReplayStartedAt = null;
+  finishDryStartedAt = null;
+  replayRibbons = [];
+}
+
 function clampPlayhead(): void {
   playheadTurn = Math.max(0, Math.min(program.washes.length, playheadTurn));
 }
 
 function playSoundForStep(step: PlaybackStep): void {
   if (step.kind === 'wash') {
+    const speedScale = BASE_WASH_TOTAL_MS / Math.max(1, getStepDurationMs(step));
     if (step.direction === 'forward') {
-      sound.playWash(step.run.solvent === 'ethanol', step.hitAnyWax, step.hasDeepResult);
+      sound.playWash(step.run.solvent === 'ethanol', step.hitAnyWax, step.hasDeepResult, speedScale);
     } else {
-      const speedScale = BASE_WASH_TOTAL_MS / Math.max(1, getStepDurationMs(step));
       sound.playReverseWash(step.run.solvent === 'ethanol', speedScale);
     }
   } else if (step.direction === 'forward') {
@@ -411,6 +414,7 @@ function cancelAndSettleAnimation(): void {
   const pausedStep = activeStep?.step ?? null;
 
   clearPlaybackTimers();
+  resetFinishPerformanceState();
   activeStep = null;
   playbackQueue = [];
   playbackPaused = false;
@@ -434,13 +438,14 @@ function cancelAndSettleAnimation(): void {
 }
 
 /**
- * Skip active Finish Playback (on tap, Space/Esc, or transport tap):
- * completion/star was ALREADY recorded immediately on solve; jump to final sheet & show banner.
+ * Silently jump Finish Replay to the settled dried chromatogram + solved banner on tap/key.
+ * Completion/star was ALREADY recorded immediately on solve. Never advertised in UI.
  */
 function skipFinishPlayback(): void {
   if (playbackMode !== 'finish') return;
   const info = finishPendingInfo;
   clearPlaybackTimers();
+  resetFinishPerformanceState();
   activeStep = null;
   playbackQueue = [];
   playbackPaused = false;
@@ -455,7 +460,7 @@ function skipFinishPlayback(): void {
   timelineView.scrollToTurn(playheadTurn);
 
   if (info && isDisplayedSolved()) {
-    finalizeSolvedPresentation(info.moves, info.par, true);
+    finalizeSolvedPresentation(info.moves, info.par, info.celebrate);
   } else {
     evaluateProgramSolve('quiet');
   }
@@ -511,23 +516,26 @@ function finishPlaybackSequence(): void {
   timelineView.scrollToTurn(playheadTurn);
 
   if (mode === 'finish') {
-    // Brief settle on the completed sheet before showing solved banner, pulse & chime
+    // Hold on the settled sheet while ribbons fade, paper dries, spot edges sharpen & ghost origins fade last
+    finishDryStartedAt = performance.now();
     finishPostSettleTimerId = window.setTimeout(() => {
       finishPostSettleTimerId = null;
+      resetFinishPerformanceState();
       playbackMode = 'idle';
       finishPendingInfo = null;
       if (finishInfo && isDisplayedSolved()) {
-        finalizeSolvedPresentation(finishInfo.moves, finishInfo.par, true);
+        finalizeSolvedPresentation(finishInfo.moves, finishInfo.par, finishInfo.celebrate);
       } else {
         evaluateProgramSolve('quiet');
       }
       scheduleRender();
-    }, FINISH_POST_SETTLE_MS);
+    }, FINISH_DRY_HOLD_MS);
     syncDynamicUI();
     scheduleRender();
     return;
   }
 
+  resetFinishPerformanceState();
   playbackMode = 'idle';
   finishPendingInfo = null;
 
@@ -549,6 +557,9 @@ function startStepQueue(
   opts?: { startedFromBlank?: boolean }
 ): void {
   clearPlaybackTimers();
+  if (mode !== 'finish') {
+    resetFinishPerformanceState();
+  }
   activeStep = null;
   playbackPaused = false;
   playbackMode = mode;
@@ -571,8 +582,8 @@ function startStepQueue(
 }
 
 /**
- * Play the whole programme from blank paper (Turn 1 drops -> washes -> final drops).
- * Used by manual Play (`⏯`) and Solved-Banner `Replay` (never destructively clears programme!).
+ * Play the whole programme from blank paper via transport Play (`⏯` / Space).
+ * Uses normal transient trails; never destructively clears the programme and never retriggers Finish Replay.
  */
 function startManualPlaybackFromStart(): void {
   if (program.drops.length === 0 && program.washes.length === 0) return;
@@ -601,8 +612,55 @@ function startManualPlaybackFromStart(): void {
 }
 
 /**
+ * Solved-banner `Replay`: non-destructively replays the Finish Replay performance from blank paper
+ * (lingering ribbons, slowed final wash, drying chromatogram) and returns to the solved banner.
+ */
+function startSolvedPerformanceReplay(): void {
+  if (program.drops.length === 0 && program.washes.length === 0) return;
+  if (playbackMode === 'finish') {
+    skipFinishPlayback();
+    return;
+  }
+  cancelAndSettleAnimation();
+  timelineView.closePopovers();
+  winBanner.classList.add('hidden');
+
+  const moves = getProgramMoveCount(program);
+  const par = currentLevel.canonicalSolution.length;
+
+  if (prefersReducedMotion()) {
+    playheadTurn = program.washes.length;
+    syncDerivedBoard();
+    finalizeSolvedPresentation(moves, par, false);
+    scheduleRender();
+    return;
+  }
+
+  clearPlaybackTimers();
+  resetFinishPerformanceState();
+  activeStep = null;
+  playbackPaused = false;
+  playbackMode = 'finish';
+  playbackTargetTurn = program.washes.length;
+  finishPendingInfo = { moves, par, celebrate: false };
+  finishReplayStartedAt = performance.now();
+
+  const steps = buildFinishReplaySteps(currentLevel, program);
+  board = createBoardFromLevel(currentLevel);
+  playheadTurn = 0;
+  playbackQueue = steps;
+  timelineView.scrollToTurn(0);
+
+  if (playbackQueue.length === 0) {
+    finishPlaybackSequence();
+  } else {
+    launchNextQueuedStep();
+  }
+}
+
+/**
  * Pause / Resume / Start whole-programme Play (`⏯` & Space):
- * - During Finish Playback: skips Finish Playback cleanly to solved banner.
+ * - During Finish Replay: silently settles to solved chromatogram + banner.
  * - While playing: freezes mid-wash or mid-drop cleanly (preserving exact elapsed ms).
  * - While paused: resumes seamlessly from exact frozen frame & playhead.
  * - While idle: plays entire programme from Turn 1 (blank paper).
@@ -614,7 +672,6 @@ function togglePlayPause(): void {
   }
 
   if (isActivelyPlaying()) {
-    // Freeze cleanly on exact frame
     if (activeStep) {
       const elapsed = Math.max(
         0,
@@ -634,7 +691,6 @@ function togglePlayPause(): void {
   }
 
   if (playbackPaused) {
-    // Resume seamlessly from exact frozen frame
     playbackPaused = false;
     sound.playTick(640);
     if (activeStep) {
@@ -655,10 +711,8 @@ function togglePlayPause(): void {
 }
 
 /**
- * Step one moment backward (`⏪` & `[`) with EXACT time-reversal:
- * - If paused mid-wash/drop, reverses smoothly from current canonical progress `u` back to `0`.
- * - Otherwise un-lands drops at `playheadTurn` (if any) and plays wash `playheadTurn - 1` backwards
- *   at base speed (exact temporal inverse of Next/Play).
+ * Step one moment backward (`⏪` & `[`) with brisk EXACT time-reversal (~1.75x single wash,
+ * speeding up further per wash on multi-wash rewinds, never teleported, never opposite-dir wash).
  */
 function stepBackPlayhead(): void {
   if (playbackMode === 'finish') {
@@ -666,7 +720,6 @@ function stepBackPlayhead(): void {
     return;
   }
 
-  // If paused mid-step, smoothly reverse from current canonical progress `u` down to 0
   if (playbackPaused && activeStep) {
     const curStep = activeStep.step;
     const u = computeCanonicalProgress(
@@ -678,9 +731,10 @@ function stepBackPlayhead(): void {
     playbackQueue = [];
     playbackMode = 'step';
     manualStartedFromBlank = false;
+    const revScale = computeRewindSpeedScale(1);
 
     if (curStep.kind === 'wash') {
-      const revStep = recordWashStep(currentLevel, program, curStep.washIndex, 'reverse', 1);
+      const revStep = recordWashStep(currentLevel, program, curStep.washIndex, 'reverse', revScale);
       const dur = getStepDurationMs(revStep);
       activeStep = {
         step: revStep,
@@ -691,7 +745,13 @@ function stepBackPlayhead(): void {
       playbackTargetTurn = curStep.washIndex;
       playSoundForStep(revStep);
     } else {
-      const revDrop = recordDropBeatStep(currentLevel, program, curStep.turnIndex, 'reverse', 1);
+      const revDrop = recordDropBeatStep(
+        currentLevel,
+        program,
+        curStep.turnIndex,
+        'reverse',
+        revScale
+      );
       if (revDrop) {
         const dur = getStepDurationMs(revDrop);
         activeStep = {
@@ -701,7 +761,9 @@ function stepBackPlayhead(): void {
           pausedElapsedMs: null,
         };
         if (curStep.turnIndex > 0) {
-          playbackQueue = [recordWashStep(currentLevel, program, curStep.turnIndex - 1, 'reverse', 1)];
+          playbackQueue = [
+            recordWashStep(currentLevel, program, curStep.turnIndex - 1, 'reverse', revScale),
+          ];
           playbackTargetTurn = curStep.turnIndex - 1;
         } else {
           playbackTargetTurn = 0;
@@ -716,19 +778,20 @@ function stepBackPlayhead(): void {
     return;
   }
 
-  // Already rewinding? Extend target back by 1 more turn smoothly!
+  // Already rewinding? Extend target back by 1 more turn at accelerated multi-wash rewind speed!
   if (
     playbackMode === 'step' &&
     activeStep?.step.direction === 'reverse' &&
     playbackTargetTurn !== null &&
     playbackTargetTurn > 0
   ) {
+    const queuedWashes = playbackQueue.filter((s) => s.kind === 'wash').length + 2;
     const extra = buildReverseTransitionSteps(
       currentLevel,
       program,
       playbackTargetTurn,
       playbackTargetTurn - 1,
-      1
+      computeRewindSpeedScale(queuedWashes)
     );
     playbackQueue.push(...extra);
     playbackTargetTurn -= 1;
@@ -861,7 +924,7 @@ function stepForwardOneWash(): void {
 /**
  * Animate playhead to `targetTurn` (tapping any Turn header in the timeline):
  * - Later turn: plays washes forward sequentially.
- * - Earlier turn: plays exact time-reversed multi-wash rewind (last wash first, scaled gently, NEVER teleports).
+ * - Earlier turn: plays brisk exact time-reversed multi-wash rewind (last wash first, NEVER teleports).
  */
 function setPlayheadTo(targetTurn: number): void {
   const clamped = Math.max(0, Math.min(program.washes.length, targetTurn));
@@ -897,10 +960,13 @@ function setPlayheadTo(targetTurn: number): void {
 }
 
 /**
- * Trigger automatic Finish Playback once per fresh solve:
- * - Completion & star recorded IMMEDIATELY (even if player skips!).
- * - Short settle -> full programme playback from blank paper -> short settle -> banner, pulse & sound.
+ * Trigger Finish Replay performance once per fresh solve:
+ * - Completion & star recorded IMMEDIATELY (even if skipped silently).
+ * - Target brackets fade away as replay begins; trails linger as watercolour ribbons;
+ *   final wash slows (~0.6x); sheet holds, ribbons fade, paper dries & spot edges sharpen,
+ *   ghost origins fade last; then solved banner, subtle pulse & chime appear.
  * - Respects `prefers-reduced-motion: reduce`.
+ * - ZERO "tap to skip" text anywhere.
  */
 function triggerFinishPlayback(moves: number, par: number, sig: string): void {
   const prevNaturalChapter = getNaturalHighestUnlockedChapter(saveState);
@@ -913,32 +979,42 @@ function triggerFinishPlayback(moves: number, par: number, sig: string): void {
 
   hoverCell = null;
   selectedDropId = null;
+  inspectCell = null;
+  statusFlashText = null;
   hintBanner.classList.add('hidden');
+  timelineView.hideFirstInteractionHint();
 
   if (prefersReducedMotion()) {
+    playheadTurn = program.washes.length;
+    syncDerivedBoard();
+    persistCurrentProgram();
+    timelineView.scrollToTurn(playheadTurn);
     finalizeSolvedPresentation(moves, par, true);
     scheduleRender();
     return;
   }
 
   clearPlaybackTimers();
+  resetFinishPerformanceState();
   activeStep = null;
   playbackQueue = [];
   playbackPaused = false;
   playbackMode = 'finish';
   playbackTargetTurn = program.washes.length;
-  finishPendingInfo = { moves, par };
+  finishPendingInfo = { moves, par, celebrate: true };
   winBanner.classList.add('hidden');
 
   syncDynamicUI();
   scheduleRender();
 
-  // Short settle before playing the whole programme from blank paper
+  // Brief settle before curtains rise on the full-programme performance
   finishPreSettleTimerId = window.setTimeout(() => {
     finishPreSettleTimerId = null;
     if (playbackMode !== 'finish') return;
 
-    const steps = buildFullProgramPlaybackSteps(currentLevel, program, 1);
+    finishReplayStartedAt = performance.now();
+    replayRibbons = [];
+    const steps = buildFinishReplaySteps(currentLevel, program);
     board = createBoardFromLevel(currentLevel);
     playheadTurn = 0;
     playbackQueue = steps;
@@ -969,6 +1045,17 @@ function finalizeSolvedPresentation(moves: number, par: number, withCelebration:
 // OPUS MAGNUM TIMELINE VIEW WIRING
 // ============================================================================
 const timelineView = new OpusTimelineView(opusTimelineHostEl, {
+  onFirstInteraction: () => {
+    if (
+      !saveState.seenTimelineHint &&
+      (program.drops.length > 0 || program.washes.length > 0) &&
+      !isFinishPlaybackActive()
+    ) {
+      saveState.seenTimelineHint = true;
+      writeSave(saveState);
+      timelineView.showFirstInteractionHint('Drag drops or wash bars to retime & swap');
+    }
+  },
   onSelectDrop: (dropId) => {
     if (isFinishPlaybackActive()) {
       skipFinishPlayback();
@@ -1012,7 +1099,7 @@ const timelineView = new OpusTimelineView(opusTimelineHostEl, {
     if (!target) return;
     const check = changeDropInk(program, dropId, newInk);
     if (check.rejectedReason === 'same-ink-same-cell') {
-      flashStatus(`${INK_META[newInk].name} is already placed in that cell.`);
+      flashStatus(`${INK_META[newInk].name} already on ${formatCoord(target.x, target.y)}`);
       return;
     }
     if (!check.changed) return;
@@ -1063,12 +1150,6 @@ const timelineView = new OpusTimelineView(opusTimelineHostEl, {
         if (earliest < playheadTurn) {
           playheadTurn = earliest;
         }
-        const d = program.drops.find((x) => x.id === dropId);
-        if (d) {
-          flashStatus(
-            `Shifted ${INK_META[d.ink].shortName} ${formatCoord(d.x, d.y)} to T${targetTurn + 1}`
-          );
-        }
       }
     }
     clampPlayhead();
@@ -1099,13 +1180,10 @@ const timelineView = new OpusTimelineView(opusTimelineHostEl, {
     timelineView.scrollToDrop(dropId);
     scheduleRender();
   },
-  onDragWashStart: (washIndex) => {
+  onDragWashStart: () => {
     if (isFinishPlaybackActive()) skipFinishPlayback();
     cancelAndSettleAnimation();
     washDragOriginProgram = cloneProgram(program);
-    if (playheadTurn > washIndex) {
-      playheadTurn = washIndex;
-    }
     dragPreviewProgram = cloneProgram(program);
     syncDerivedBoard();
     scheduleRender();
@@ -1133,17 +1211,6 @@ const timelineView = new OpusTimelineView(opusTimelineHostEl, {
         if (playheadTurn > washIndex) {
           playheadTurn = washIndex;
         }
-        const w = program.washes[washIndex];
-        const wLabel = w
-          ? `${SOLVENT_META[w.solvent].formula}${DIR_META[w.dir].arrow}`
-          : `W${washIndex + 1}`;
-        const n = res.movedDropIds.length;
-        flashStatus(
-          `Moved ${n} ${n === 1 ? 'drop' : 'drops'} ${delta === 1 ? 'before' : 'after'} ${wLabel}`
-        );
-      } else {
-        const emptyTurnNum = delta === 1 ? washIndex + 2 : washIndex + 1;
-        flashStatus(`T${emptyTurnNum} is already empty — no drops to regroup.`, 1600);
       }
     }
     clampPlayhead();
@@ -1151,6 +1218,38 @@ const timelineView = new OpusTimelineView(opusTimelineHostEl, {
     syncDerivedBoard();
     evaluateProgramSolve('finish-playback-if-fresh');
     timelineView.scrollToTurn(playheadTurn);
+    scheduleRender();
+  },
+  onDragWashSwapPreview: (fromIndex, toIndex) => {
+    const origin = washDragOriginProgram ?? program;
+    if (fromIndex === toIndex) {
+      dragPreviewProgram = cloneProgram(origin);
+      sound.playTick(560);
+    } else {
+      const res = reorderWash(origin, fromIndex, toIndex);
+      dragPreviewProgram = res.next;
+      sound.playTick(740);
+    }
+    // Playhead turn remains strictly unchanged while re-simulating the swapped wash order!
+    syncDerivedBoard();
+    scheduleRender();
+  },
+  onDragWashSwapCommit: (fromIndex, toIndex) => {
+    dragPreviewProgram = null;
+    washDragOriginProgram = null;
+    if (fromIndex !== toIndex) {
+      const res = reorderWash(program, fromIndex, toIndex);
+      if (res.changed) {
+        pushUndoSnapshot();
+        program = res.next;
+        sound.playTick(780);
+      }
+    }
+    // Playhead turn stays unchanged; board re-simulates immediately with new wash order
+    clampPlayhead();
+    persistCurrentProgram();
+    syncDerivedBoard();
+    evaluateProgramSolve('finish-playback-if-fresh');
     scheduleRender();
   },
   onSetPlayhead: (turn) => {
@@ -1180,10 +1279,7 @@ const timelineView = new OpusTimelineView(opusTimelineHostEl, {
     if (!res.changed) return;
     pushUndoSnapshot();
     program = res.next;
-    const earliest = Math.min(indexA, indexB);
-    if (playheadTurn > earliest) {
-      playheadTurn = earliest;
-    }
+    // Playhead turn stays unchanged; board re-simulates immediately
     persistCurrentProgram();
     sound.playTick(680);
     syncDerivedBoard();
@@ -1251,7 +1347,7 @@ function boardHasAnyPigment(b: BoardState): boolean {
   return false;
 }
 
-function flashStatus(msg: string, durationMs = 2400): void {
+function flashStatus(msg: string, durationMs = 1800): void {
   statusFlashText = msg;
   statusFlashUntil = performance.now() + durationMs;
   updateCellInspector();
@@ -1260,6 +1356,72 @@ function flashStatus(msg: string, durationMs = 2400): void {
 function scheduleRender(): void {
   if (rafId !== null) return;
   rafId = requestAnimationFrame(renderFrame);
+}
+
+function computeFinishPerformanceVisual(now: number, solved: boolean): FinishPerformanceVisual | null {
+  if (playbackMode === 'finish') {
+    const bracketAlpha =
+      finishReplayStartedAt === null
+        ? 1
+        : 1 - easeOutCubic(clamp01((now - finishReplayStartedAt) / FINISH_BRACKET_FADE_MS));
+
+    if (finishDryStartedAt !== null) {
+      const dryProgress = clamp01((now - finishDryStartedAt) / FINISH_DRY_HOLD_MS);
+      const ribbonAlpha = 1 - easeOutCubic(clamp01((dryProgress - 0.05) / 0.67));
+      const dryAmount = easeOutCubic(clamp01((dryProgress - 0.15) / 0.8));
+      // Ghost origins fade LAST
+      const originAlpha = 1 - easeOutCubic(clamp01((dryProgress - 0.42) / 0.58));
+      return {
+        ribbons: replayRibbons,
+        ribbonAlpha,
+        targetBracketAlpha: bracketAlpha,
+        originAlpha,
+        dryAmount,
+      };
+    }
+
+    return {
+      ribbons: replayRibbons,
+      ribbonAlpha: 1,
+      targetBracketAlpha: bracketAlpha,
+      originAlpha: 1,
+      dryAmount: 0,
+    };
+  }
+
+  if (solved) {
+    // Clean, dried chromatogram once solved
+    return {
+      ribbons: [],
+      ribbonAlpha: 0,
+      targetBracketAlpha: 0,
+      originAlpha: 0,
+      dryAmount: 1,
+    };
+  }
+
+  return null;
+}
+
+function computeScopedLandingPreview(solved: boolean): WashResult | null {
+  if (solved || isPlaybackEngaged() || holdPickerVisual) return null;
+  if (!isSingleDirectionPreviewLevel(currentLevel)) return null;
+
+  // Primary: live solid drops already placed on paper (works on touch immediately after placing ink!)
+  const livePreview = computeSingleDirectionPreview(currentLevel, board, selectedSolvent);
+  if (livePreview) return livePreview;
+
+  // Secondary (desktop hover before placing first drop): preview hovered ink drop
+  if (
+    hoverCell &&
+    !selectToolActive &&
+    !board.wax[hoverCell.y * board.width + hoverCell.x]
+  ) {
+    const hypothetical = applyDot(board, selectedInk, hoverCell.x, hoverCell.y);
+    return computeSingleDirectionPreview(currentLevel, hypothetical, selectedSolvent);
+  }
+
+  return null;
 }
 
 function renderFrame(now: number): void {
@@ -1279,6 +1441,23 @@ function renderFrame(now: number): void {
         const finished = activeStep.step;
         activeStep = null;
 
+        // Accumulate lingering watercolour ribbons during Finish Replay ONLY
+        if (playbackMode === 'finish' && finished.kind === 'wash') {
+          for (const m of finished.motions) {
+            if (m.actualSteps > 0) {
+              replayRibbons.push({
+                pigment: m.pigment,
+                count: m.count,
+                fromX: m.fromX,
+                fromY: m.fromY,
+                toX: m.toX,
+                toY: m.toY,
+                washIndex: finished.washIndex,
+              });
+            }
+          }
+        }
+
         if (finished.kind === 'wash') {
           playheadTurn = finished.targetTurnAfter;
           board = finished.direction === 'forward' ? finished.postWashBoard : finished.preBoard;
@@ -1289,7 +1468,6 @@ function renderFrame(now: number): void {
 
         const nextStep = playbackQueue[0];
         if (nextStep) {
-          // Seamless 0ms handoff between a wash and its immediately paired drop-beat
           const immediatePair =
             (finished.kind === 'wash' &&
               finished.direction === 'forward' &&
@@ -1313,7 +1491,7 @@ function renderFrame(now: number): void {
           } else {
             const beatMs =
               finished.direction === 'reverse'
-                ? Math.round(INTER_STEP_BEAT_MS * 0.65)
+                ? Math.round(INTER_STEP_BEAT_MS * 0.5)
                 : INTER_STEP_BEAT_MS;
             syncDynamicUI();
             playbackBeatTimerId = window.setTimeout(() => {
@@ -1332,6 +1510,16 @@ function renderFrame(now: number): void {
     }
   }
 
+  // Keep animating Finish Replay bracket fade & sheet drying smoothly every frame
+  if (playbackMode === 'finish') {
+    if (finishReplayStartedAt !== null && now - finishReplayStartedAt < FINISH_BRACKET_FADE_MS + 40) {
+      needsMoreFrames = true;
+    }
+    if (finishDryStartedAt !== null && now - finishDryStartedAt < FINISH_DRY_HOLD_MS + 40) {
+      needsMoreFrames = true;
+    }
+  }
+
   if (ripples.length > 0) {
     ripples = ripples.filter((r) => now - r.startTime < r.durationMs);
     if (ripples.length > 0) needsMoreFrames = true;
@@ -1345,8 +1533,13 @@ function renderFrame(now: number): void {
     }
   }
 
-  // Smooth press-and-hold charging ring (75..350ms) and expand animation (135ms)
-  if (boardGesture && boardGesture.kind === 'pending' && boardGesture.holdTimer !== null) {
+  // Smooth press-and-hold charging ring for stacked cells (75..350ms) and expand animation (135ms)
+  if (
+    boardGesture &&
+    boardGesture.kind === 'pending' &&
+    boardGesture.holdTimer !== null &&
+    boardGesture.dropsAtCell.length >= 2
+  ) {
     const heldMs = now - boardGesture.startTime;
     if (heldMs >= HOLD_VISUAL_START_MS) {
       const chargeProgress = Math.min(
@@ -1378,6 +1571,11 @@ function renderFrame(now: number): void {
     updateCellInspector();
   }
 
+  if (inspectCell && now >= inspectUntil) {
+    inspectCell = null;
+    updateCellInspector();
+  }
+
   const effProg = getEffectiveProgram();
   const activeTurn = getActiveTurn();
   const solved = isDisplayedSolved();
@@ -1390,8 +1588,18 @@ function renderFrame(now: number): void {
     if (hoveredDrop) highlightDropId = hoveredDrop.id;
   }
 
+  let selectedSpotCells: Array<{ x: number; y: number }> | undefined;
+  if (highlightDropId !== null && !animVisual) {
+    const tr = traceDropThroughProgram(currentLevel, effProg, highlightDropId, activeTurn);
+    if (tr && tr.finalPositions.length > 0) {
+      selectedSpotCells = tr.finalPositions.map((p) => ({ x: p.x, y: p.y }));
+    }
+  }
+
   const hasQueuedWashes = activeTurn < effProg.washes.length;
   const suppressMatchTicks = isPlaybackEngaged() || dragPreviewProgram !== null;
+  const finishPerf = computeFinishPerformanceVisual(now, solved);
+  const landingPreview = computeScopedLandingPreview(solved);
 
   renderPaperCanvas(paperCanvas, {
     board,
@@ -1408,20 +1616,18 @@ function renderFrame(now: number): void {
     isSolved: solved,
     programDrops: effProg.drops,
     selectedDropId: highlightDropId,
+    selectedSpotCells,
+    landingPreview,
+    finishPerformance: finishPerf,
     boardDrag: boardDragVisual,
     holdPicker: holdPickerVisual,
-    isInspectingEarlierTurn: hasQueuedWashes,
+    isInspectingEarlierTurn: !isFinishPlaybackActive() && hasQueuedWashes,
     suppressMatchTicks,
   });
 
   if (needsMoreFrames) {
     scheduleRender();
   }
-}
-
-function renderTargetPanels(): void {
-  renderTargetMiniCanvas(targetCanvasDesktop, targetBoard, showLetterLabels);
-  renderTargetMiniCanvas(targetCanvasMobile, targetBoard, showLetterLabels);
 }
 
 // ============================================================================
@@ -1477,7 +1683,6 @@ function loadLevel(index: number, updateUrl = false): void {
   const candidate = CAMPAIGN_LEVELS[clamped];
   if (!isLevelUnlocked(saveState, candidate)) return;
 
-  // Save outgoing level's programme before navigating away
   if (hasBooted) {
     cancelAndSettleAnimation();
     persistCurrentProgram();
@@ -1497,6 +1702,7 @@ function loadLevel(index: number, updateUrl = false): void {
   }
 
   clearPlaybackTimers();
+  resetFinishPerformanceState();
   activeStep = null;
   playbackQueue = [];
   playbackPaused = false;
@@ -1506,8 +1712,8 @@ function loadLevel(index: number, updateUrl = false): void {
   manualStartedFromBlank = false;
   clearActiveBoardGesture();
   timelineView.closePopovers();
+  timelineView.hideFirstInteractionHint();
 
-  // Restore any persisted programme for this level (never triggers Finish Playback on re-entry!)
   const restored = loadLevelProgram(saveState, currentLevel);
   program = restored.program;
   playheadTurn = restored.playheadTurn;
@@ -1526,6 +1732,7 @@ function loadLevel(index: number, updateUrl = false): void {
   solvedPulseAt = null;
   lastUnlockedChapterNotice = null;
   hoverCell = null;
+  inspectCell = null;
   selectToolActive = false;
   statusFlashText = null;
 
@@ -1541,9 +1748,7 @@ function loadLevel(index: number, updateUrl = false): void {
 
   closeToolsPopover();
   syncAllUI();
-  // Quietly evaluate restored programme (shows solved banner without retriggering Finish Playback)
   evaluateProgramSolve('quiet');
-  renderTargetPanels();
   scheduleRender();
 }
 
@@ -1556,7 +1761,6 @@ function resetLevel(): void {
   cancelAndSettleAnimation();
   if (getProgramMoveCount(program) === 0) return;
 
-  // Make Reset reversible via Undo so work is never accidentally lost without recourse
   pushUndoSnapshot();
   sound.playUndo();
 
@@ -1569,6 +1773,7 @@ function resetLevel(): void {
   selectToolActive = false;
   selectedSolvent = currentLevel.solvents[0];
   hoverCell = null;
+  inspectCell = null;
   solvedPulseAt = null;
   lastUnlockedChapterNotice = null;
   ripples = [];
@@ -1618,7 +1823,7 @@ function placeNewDrop(ink: InkId, x: number, y: number): boolean {
   const res = addDrop(program, ink, x, y, targetTurn);
 
   if (res.rejectedReason === 'same-ink-same-cell' || !res.drop) {
-    flashStatus(`${INK_META[ink].name} is already on ${formatCoord(x, y)}.`);
+    flashStatus(`${INK_META[ink].name} already on ${formatCoord(x, y)}`);
     return false;
   }
 
@@ -1649,10 +1854,10 @@ function placeNewDrop(ink: InkId, x: number, y: number): boolean {
 }
 
 /**
- * Immediate direction wash (§3):
- * Tapping ← ↑ ↓ → immediately inserts a wash of the armed solvent at the current playhead turn
- * (splitting the programme there — never silently appending at the end), updates the timeline,
- * and plays the forward smear animation advancing the playhead past the new wash.
+ * Immediate direction wash:
+ * Tapping ← ↑ ↓ → immediately inserts a wash of the armed solvent at the current playhead turn,
+ * updates the timeline, and plays the forward smear animation advancing the playhead past it.
+ * Toast at most concise "Water →" / "Ethanol ↓" when inserting mid-programme (no speed recap!).
  */
 function performImmediateWash(dir: Direction): void {
   if (isFinishPlaybackActive()) {
@@ -1664,7 +1869,7 @@ function performImmediateWash(dir: Direction): void {
   if (!currentLevel.directions.includes(dir)) return;
 
   if (!boardHasAnyPigment(board)) {
-    flashStatus('Place at least one drop of ink on the paper before washing.');
+    flashStatus('Drop ink first');
     return;
   }
 
@@ -1678,11 +1883,7 @@ function performImmediateWash(dir: Direction): void {
   const arrivalTurn = afterTurn + 1;
 
   if (wasInsertingMidProgram) {
-    flashStatus(
-      `Inserted ${SOLVENT_META[selectedSolvent].formula}${DIR_META[dir].arrow} after T${
-        afterTurn + 1
-      }`
-    );
+    flashStatus(`${SOLVENT_META[selectedSolvent].name} ${DIR_META[dir].arrow}`, 1200);
   }
 
   if (prefersReducedMotion()) {
@@ -1695,51 +1896,52 @@ function performImmediateWash(dir: Direction): void {
     return;
   }
 
-  // Persist optimistically at arrivalTurn so reloads mid-wash keep the newly inserted wash
   saveLevelProgram(saveState, currentLevel.id, program, arrivalTurn);
   const steps = buildForwardTransitionSteps(currentLevel, program, afterTurn, arrivalTurn, 1);
   startStepQueue(steps, arrivalTurn, 'step');
 }
 
 /**
- * Derive solved state strictly from the current programme at the final turn.
- * - Fresh solve (signature never celebrated for this level):
- *   - `finish-playback-if-fresh`: records completion/star immediately, then plays full programme
- *     from blank paper once, then shows solved banner/pulse/sound.
- *   - `direct-celebrate-if-fresh`: used when manual Play JUST played the whole programme from
- *     blank paper and uncovered a fresh solve — records immediately and celebrates right away.
+ * Derive solved state strictly from the current programme.
+ * - Fresh solve (including via retiming an earlier turn!):
+ *   records completion/star immediately, plays Finish Replay performance once, then shows banner.
  * - Already-celebrated solve (re-entry, scrubbing, editing back to celebrated state, manual Play):
- *   shows solved banner quietly with ZERO retrigger of Finish Playback!
+ *   shows solved banner quietly when playhead is at the end with ZERO retrigger!
  */
 function evaluateProgramSolve(mode: SolveEvaluationMode): void {
-  const solved = isDisplayedSolved();
+  const fullProgramSolved =
+    dragPreviewProgram === null &&
+    !isPlaybackEngaged() &&
+    isProgramSolved(currentLevel, program);
 
-  if (solved) {
+  if (fullProgramSolved) {
     const sig = getProgramSignature(program);
     const moves = getProgramMoveCount(program);
     const par = currentLevel.canonicalSolution.length;
     const alreadyCelebrated = hasCelebratedSignature(saveState, currentLevel.id, sig);
 
-    if (!alreadyCelebrated) {
-      if (mode === 'finish-playback-if-fresh') {
-        triggerFinishPlayback(moves, par, sig);
-        return;
-      }
-
-      const prevNaturalChapter = getNaturalHighestUnlockedChapter(saveState);
-      recordCompletion(saveState, currentLevel.id, moves);
-      markSignatureCelebrated(saveState, currentLevel.id, sig);
-      syncLevelTitleChrome();
-      const newNaturalChapter = getNaturalHighestUnlockedChapter(saveState);
-      lastUnlockedChapterNotice =
-        newNaturalChapter > prevNaturalChapter ? newNaturalChapter : null;
-
-      finalizeSolvedPresentation(moves, par, mode === 'direct-celebrate-if-fresh');
+    if (!alreadyCelebrated && mode === 'finish-playback-if-fresh') {
+      triggerFinishPlayback(moves, par, sig);
       return;
     }
 
-    finalizeSolvedPresentation(moves, par, false);
-    return;
+    if (isDisplayedSolved()) {
+      if (!alreadyCelebrated) {
+        const prevNaturalChapter = getNaturalHighestUnlockedChapter(saveState);
+        recordCompletion(saveState, currentLevel.id, moves);
+        markSignatureCelebrated(saveState, currentLevel.id, sig);
+        syncLevelTitleChrome();
+        const newNaturalChapter = getNaturalHighestUnlockedChapter(saveState);
+        lastUnlockedChapterNotice =
+          newNaturalChapter > prevNaturalChapter ? newNaturalChapter : null;
+
+        finalizeSolvedPresentation(moves, par, mode === 'direct-celebrate-if-fresh');
+        return;
+      }
+
+      finalizeSolvedPresentation(moves, par, false);
+      return;
+    }
   }
 
   winBanner.classList.add('hidden');
@@ -1750,21 +1952,17 @@ function populateWinBanner(moves: number, par: number): void {
   const totalSolved = getTotalSolvedCount(saveState);
   const campaignDone = isCampaignComplete(saveState);
 
-  winHeadline.textContent = `Solved in ${moves} ${moves === 1 ? 'move' : 'moves'}`;
-
   const unlockSuffix = lastUnlockedChapterNotice
     ? ` · Ch.${lastUnlockedChapterNotice} unlocked`
     : campaignDone
-      ? ` · All ${CAMPAIGN_LEVELS.length} sheets matched`
+      ? ` · All ${CAMPAIGN_LEVELS.length} matched`
       : '';
 
+  const movesWord = moves === 1 ? 'move' : 'moves';
   if (moves <= par) {
-    winBadge.textContent = 'Optimal ★';
-    winSubline.textContent = `Par ${par} ★ · Optimal match${unlockSuffix}`;
+    winSummaryLine.textContent = `★ Optimal · ${moves} ${movesWord}${unlockSuffix}`;
   } else {
-    winBadge.textContent = 'Sheet Matched';
-    const over = moves - par;
-    winSubline.textContent = `Par ${par} · Trim ${over} ${over === 1 ? 'move' : 'moves'} for optimal${unlockSuffix}`;
+    winSummaryLine.textContent = `Matched · ${moves} ${movesWord} (Par ${par})${unlockSuffix}`;
   }
 
   const isLast = currentLevelIndex === CAMPAIGN_LEVELS.length - 1;
@@ -1772,7 +1970,7 @@ function populateWinBanner(moves: number, par: number): void {
   if (campaignDone) {
     btnNextLevel.textContent = 'Campaign Complete ★';
   } else if (isLast) {
-    btnNextLevel.textContent = `Open Map (${totalSolved}/${CAMPAIGN_LEVELS.length})`;
+    btnNextLevel.textContent = `Map (${totalSolved}/${CAMPAIGN_LEVELS.length})`;
   } else if (nextIdx !== null && nextIdx === currentLevelIndex + 1) {
     btnNextLevel.textContent = 'Next Level →';
   } else if (nextIdx !== null) {
@@ -1785,40 +1983,34 @@ function populateWinBanner(moves: number, par: number): void {
 // ============================================================================
 // UI RENDERING & SYNC
 // ============================================================================
-function buildBottleSVG(color: string, active: boolean): string {
-  return `
-    <svg class="bottle-svg" viewBox="0 0 32 40" fill="none" aria-hidden="true">
-      <rect x="11" y="2" width="10" height="5" rx="1.5" fill="${active ? '#25201B' : '#6A6053'}" />
-      <path d="M12 7h8v4.5l5.5 6.5a4 4 0 0 1 1 2.6V33a4 4 0 0 1-4 4H9.5a4 4 0 0 1-4-4V20.6a4 4 0 0 1 1-2.6L12 11.5V7Z" fill="#FAF7F0" stroke="${active ? '#25201B' : '#8C806E'}" stroke-width="1.6"/>
-      <path d="M7.3 21.5h17.4V33a2.4 2.4 0 0 1-2.4 2.4H9.7A2.4 2.4 0 0 1 7.3 33V21.5Z" fill="${color}" />
-      <ellipse cx="16" cy="21.5" rx="8.7" ry="1.8" fill="${color}" opacity="0.82"/>
-      <path d="M10.5 23.5v8.5" stroke="#FFFFFF" stroke-width="1.5" stroke-linecap="round" opacity="0.34"/>
-    </svg>
-  `;
-}
-
 function renderInkTray(): void {
   inkTrayEl.innerHTML = '';
   inkTrayEl.classList.toggle('single-ink', currentLevel.inks.length === 1);
-  btnSelectTool.classList.toggle('hidden', currentLevel.inks.length <= 1);
+  // Keep Select tool available whenever multiple inks exist OR at least one drop is placed
+  const showSelectTool = currentLevel.inks.length > 1 || program.drops.length > 0;
+  btnSelectTool.classList.toggle('hidden', !showSelectTool);
 
   const solventOrder = SOLVENT_META[selectedSolvent].order;
   const finishLocked = isFinishPlaybackActive();
   const disabled = isDisplayedSolved() || finishLocked;
 
   btnSelectTool.disabled = disabled;
+  btnSelectTool.classList.toggle('active', selectToolActive);
   btnSelectTool.setAttribute('aria-pressed', String(selectToolActive));
 
   for (const inkId of currentLevel.inks) {
     const meta = INK_META[inkId];
-    // Selected ink ALWAYS retains its active black border in EVERY mode (including Select mode!)
-    const isActive = inkId === selectedInk;
+    // Mutually exclusive active state (§6): when Select mode is active, NO ink reads as active!
+    const isActive = !selectToolActive && inkId === selectedInk;
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.id = `btn-ink-${inkId}`;
     btn.className = `ink-bottle-btn${isActive ? ' active' : ''}`;
     btn.setAttribute('role', 'radio');
     btn.setAttribute('aria-checked', String(isActive));
+    const pigmentNames = meta.pigments.map((p) => PIGMENT_META[p].name).join(', ');
+    btn.setAttribute('aria-label', `${meta.name} ink (${pigmentNames})`);
+    btn.title = `${meta.name} (${meta.keyHint})`;
     btn.disabled = disabled;
 
     const orderedPigments = solventOrder.filter((p) => meta.pigments.includes(p));
@@ -1826,22 +2018,15 @@ function renderInkTray(): void {
       .map((p) => {
         const pm = PIGMENT_META[p];
         const label = showLetterLabels ? `${pm.symbol}${p}` : pm.symbol;
-        return `<span class="recipe-pip pip-${p}" title="${pm.name}">${label}</span>`;
+        return `<span class="recipe-pip pip-${p}" aria-hidden="true">${label}</span>`;
       })
       .join('');
 
     btn.innerHTML = `
-      ${buildBottleSVG(meta.bottleColor, isActive)}
-      <div class="bottle-info">
-        <div class="bottle-top-row">
-          <span class="bottle-name-wrap">
-            <span class="bottle-swatch-dot" style="background:${meta.bottleColor}" aria-hidden="true"></span>
-            <span class="bottle-name">${meta.name}</span>
-          </span>
-          <span class="bottle-key">${meta.keyHint}</span>
-        </div>
-        <div class="bottle-recipe">${pipsHtml}</div>
-      </div>
+      <span class="sr-only">${meta.name}</span>
+      <span class="ink-chip-swatch" style="--ink-chip-color:${meta.bottleColor}" aria-hidden="true"></span>
+      <span class="bottle-recipe">${pipsHtml}</span>
+      <span class="bottle-key" aria-hidden="true">${meta.keyHint}</span>
     `;
 
     btn.addEventListener('click', () => {
@@ -1866,11 +2051,10 @@ function renderPigmentBudget(): void {
   const items = PIGMENTS.filter((p) => totals[p] > 0)
     .map(
       (p) =>
-        `<span class="budget-pip glyph-${p.toLowerCase()}" title="${PIGMENT_META[p].name} total in target">${PIGMENT_META[p].symbol}${totals[p]}</span>`
+        `<span class="budget-pip glyph-${p.toLowerCase()}" aria-label="${PIGMENT_META[p].name} ${totals[p]}">${PIGMENT_META[p].symbol}${totals[p]}</span>`
     )
     .join('');
   pigmentBudgetEl.innerHTML = items;
-  pigmentBudgetMobileEl.innerHTML = items;
 }
 
 function describeCellState(c: CellState): string {
@@ -1882,10 +2066,69 @@ function describeCellState(c: CellState): string {
   return parts.length > 0 ? parts.join(' + ') : 'Empty';
 }
 
+function formatLongPressCellComposition(x: number, y: number): string {
+  const idx = y * board.width + x;
+  const coord = formatCoord(x, y);
+
+  if (board.wax[idx]) {
+    return `${coord} · Wax barrier`;
+  }
+
+  const live = board.cells[idx];
+  const target = targetBoard.cells[idx];
+  const hasLive = cellTotal(live) > 0;
+  const hasTarget = cellTotal(target) > 0;
+  const activeTurn = getActiveTurn();
+  const drops = getDropsAtCell(program, x, y);
+
+  const segments: string[] = [coord];
+  if (drops.length > 0) {
+    const dropDesc = drops
+      .map((d) => {
+        const im = INK_META[d.ink];
+        const comp = im.pigments.map((p) => PIGMENT_META[p].symbol).join('');
+        const phase = d.turn === activeTurn ? '' : d.turn < activeTurn ? ' past' : ' next';
+        return `${im.name} (${comp}) T${d.turn + 1}${phase}`;
+      })
+      .join(' + ');
+    segments.push(dropDesc);
+  }
+  if (hasLive) {
+    segments.push(describeCellState(live));
+  }
+  if (hasTarget && !isDisplayedSolved()) {
+    segments.push(`Target: ${describeCellState(target)}`);
+  }
+  if (!hasLive && !hasTarget && drops.length === 0) {
+    segments.push('Empty');
+  }
+  return segments.join(' · ');
+}
+
+function updateTeachingNoteVisibility(): void {
+  const solved = isDisplayedSolved();
+  const hasFirstSolve = Boolean(saveState.levels[currentLevel.id]?.completed);
+  const inspectorVisible = !cellInspectorEl.classList.contains('hidden');
+  const shouldShow =
+    Boolean(currentLevel.teachingNote) &&
+    !hasFirstSolve &&
+    !solved &&
+    !isFinishPlaybackActive() &&
+    !inspectorVisible;
+
+  if (shouldShow && currentLevel.teachingNote) {
+    teachingNoteEl.textContent = currentLevel.teachingNote;
+    teachingNoteEl.classList.remove('hidden');
+  } else {
+    teachingNoteEl.classList.add('hidden');
+  }
+}
+
 function updateCellInspector(): void {
+  // Never display any skip text or status banner during Finish Replay!
   if (isFinishPlaybackActive()) {
-    cellInspectorEl.textContent = 'Sheet matched · playing back… tap to skip';
-    cellInspectorEl.classList.remove('hidden');
+    cellInspectorEl.classList.add('hidden');
+    updateTeachingNoteVisibility();
     return;
   }
 
@@ -1893,58 +2136,40 @@ function updateCellInspector(): void {
     const im = INK_META[boardDragVisual.ink];
     const dest = formatCoord(boardDragVisual.toX, boardDragVisual.toY);
     cellInspectorEl.textContent = boardDragVisual.blocked
-      ? `Blocked: cannot place ${im.shortName} at ${dest}`
-      : `Moving ${im.name} → ${dest}`;
+      ? `Blocked at ${dest}`
+      : `${im.name} → ${dest}`;
     cellInspectorEl.classList.remove('hidden');
+    updateTeachingNoteVisibility();
+    return;
+  }
+
+  // Long-press expanded stacked-cell picker shows hovered ink's pigment composition
+  if (holdPickerVisual?.phase === 'expanded' && holdPickerVisual.hoveredInk) {
+    const im = INK_META[holdPickerVisual.hoveredInk];
+    const comp = im.pigments.map((p) => `${PIGMENT_META[p].symbol} ${PIGMENT_META[p].name}`).join(' + ');
+    cellInspectorEl.textContent = `${im.name} · ${comp}`;
+    cellInspectorEl.classList.remove('hidden');
+    updateTeachingNoteVisibility();
+    return;
+  }
+
+  // Long-press on any cell reveals pigment composition on demand (§2)
+  if (inspectCell && performance.now() < inspectUntil) {
+    cellInspectorEl.textContent = formatLongPressCellComposition(inspectCell.x, inspectCell.y);
+    cellInspectorEl.classList.remove('hidden');
+    updateTeachingNoteVisibility();
     return;
   }
 
   if (statusFlashText && performance.now() < statusFlashUntil) {
     cellInspectorEl.textContent = statusFlashText;
     cellInspectorEl.classList.remove('hidden');
+    updateTeachingNoteVisibility();
     return;
   }
 
-  if (!hoverCell) {
-    cellInspectorEl.classList.add('hidden');
-    return;
-  }
-
-  cellInspectorEl.classList.remove('hidden');
-  const { x, y } = hoverCell;
-  const idx = y * board.width + x;
-  const coord = formatCoord(x, y);
-
-  if (board.wax[idx]) {
-    cellInspectorEl.textContent = `${coord} · Wax barrier — pigments stop dead`;
-    return;
-  }
-
-  const live = board.cells[idx];
-  const target = targetBoard.cells[idx];
-  const hasTarget = cellTotal(target) > 0;
-  const activeTurn = getActiveTurn();
-  const isFinalTurn = activeTurn === program.washes.length && !isPlaybackEngaged();
-  const isMatch = hasTarget && isFinalTurn && cellsEqual(live, target);
-  const drops = getDropsAtCell(program, x, y);
-  const dropPrefix =
-    drops.length > 0
-      ? `Drops: ${drops
-          .map((d) => {
-            const phase =
-              d.turn === activeTurn ? 'now' : d.turn < activeTurn ? 'past' : 'next';
-            return `${INK_META[d.ink].shortName}(T${d.turn + 1} ${phase})`;
-          })
-          .join('+')} · `
-      : '';
-
-  if (isDisplayedSolved()) {
-    cellInspectorEl.textContent = `${coord} · ${dropPrefix}Matched: ${describeCellState(live)}`;
-  } else if (hasTarget) {
-    cellInspectorEl.textContent = `${coord} · ${dropPrefix}Paper: ${describeCellState(live)} · Target: ${describeCellState(target)}${isMatch ? ' ✓' : ''}`;
-  } else {
-    cellInspectorEl.textContent = `${coord} · ${dropPrefix}${describeCellState(live)}`;
-  }
+  cellInspectorEl.classList.add('hidden');
+  updateTeachingNoteVisibility();
 }
 
 function updateLevelNavButtons(): void {
@@ -1964,26 +2189,6 @@ function updateLevelNavButtons(): void {
     const solved = getChapterSolvedCount(saveState, currentLevel.chapter);
     btnNextLevelTop.title = `Solve ${req} sheets in Chapter ${currentLevel.chapter} (${solved}/${req}) to unlock Chapter ${nextLvl.chapter}`;
   }
-}
-
-function syncNotesBadge(): void {
-  const visibleCount = getVisibleNotesForLevel(saveState, currentLevel.id).length;
-  notesCountBadgeEl.textContent = String(visibleCount);
-  notesCountBadgeEl.classList.toggle('hidden', visibleCount === 0);
-  btnNotesToggle.setAttribute('aria-expanded', String(!notesModal.classList.contains('hidden')));
-}
-
-function getPlaybackStatusLabel(): string | null {
-  if (playbackMode === 'finish') return 'Solved · Playback';
-  if (playbackPaused) return 'Paused';
-  if (activeStep) {
-    return activeStep.step.direction === 'reverse' ? 'Rewinding' : 'Playing';
-  }
-  if (playbackBeatTimerId !== null) {
-    const nextDir = playbackQueue[0]?.direction;
-    return nextDir === 'reverse' ? 'Rewinding' : 'Playing';
-  }
-  return null;
 }
 
 function syncDynamicUI(): void {
@@ -2006,9 +2211,10 @@ function syncDynamicUI(): void {
   movesReadoutEl.classList.toggle('is-inspecting', hasQueuedWashes);
   movesReadoutMobileEl.classList.toggle('is-inspecting', hasQueuedWashes);
 
+  // Show Par pill in header ONLY when previously completed & not currently displaying solved banner (no repetition!)
   const prog = saveState.levels[currentLevel.id];
   const par = currentLevel.canonicalSolution.length;
-  if (prog?.completed) {
+  if (prog?.completed && !solved && !finishPlaying) {
     const parText = `Par ${par}${prog.bestMoves <= par ? ' ★' : ''}`;
     parPillEl.classList.remove('hidden');
     parPillEl.textContent = parText;
@@ -2038,24 +2244,6 @@ function syncDynamicUI(): void {
   btnReset.disabled = moveCount === 0 || finishPlaying;
   updateLevelNavButtons();
 
-  if (selectToolActive) {
-    inkPanelHintEl.textContent = 'Select · tap pigment or stacked cell';
-  } else {
-    inkPanelHintEl.textContent = 'Tap to place · drag drop to move';
-  }
-
-  const sMeta = SOLVENT_META[selectedSolvent];
-  washStatusHintEl.textContent = `${sMeta.name} armed`;
-  if (finishPlaying) {
-    washInsertHintEl.textContent = 'Playing solve…';
-  } else if (playbackPaused) {
-    washInsertHintEl.textContent = 'Paused · tap ▶ to resume';
-  } else if (hasQueuedWashes) {
-    washInsertHintEl.textContent = `Arrow inserts ${sMeta.formula} after T${activeTurn + 1}`;
-  } else {
-    washInsertHintEl.textContent = `Arrow washes ${sMeta.name} now`;
-  }
-
   const solventControlsDisabled = solved || finishPlaying;
   washCardEl.classList.toggle('is-ethanol', selectedSolvent === 'ethanol');
   btnSolventWater.classList.toggle('active', selectedSolvent === 'water');
@@ -2070,15 +2258,14 @@ function syncDynamicUI(): void {
   const singleDir = currentLevel.directions.length === 1;
   dirPadEl.classList.toggle('single-dir', singleDir);
   const dirsDisabled = solved || finishPlaying || !currentBoardHasPigment;
+  const sMeta = SOLVENT_META[selectedSolvent];
   for (const d of dirButtons) {
     const b = $<HTMLButtonElement>(`btn-dir-${d}`);
     const unlocked = currentLevel.directions.includes(d);
     b.classList.toggle('hidden', !unlocked);
     b.disabled = dirsDisabled;
     const dMeta = DIR_META[d];
-    b.title = hasQueuedWashes
-      ? `Insert ${sMeta.name} ${dMeta.arrow} after T${activeTurn + 1} (${dMeta.label})`
-      : `Wash ${sMeta.name} ${dMeta.arrow} immediately (${dMeta.label})`;
+    b.title = `${sMeta.name} ${dMeta.arrow} (${dMeta.label})`;
   }
 
   // Thumb-sized transport buttons (right cluster — ALWAYS visible, NO jump-to-end!)
@@ -2110,21 +2297,17 @@ function syncDynamicUI(): void {
   btnTransportPlay.setAttribute('aria-pressed', String(showPauseIcon));
   btnTransportPlay.setAttribute(
     'aria-label',
-    finishPlaying
-      ? 'Skip finish playback'
-      : showPauseIcon
-        ? 'Pause playback'
-        : playbackPaused
-          ? 'Resume playback'
-          : 'Play programme from Turn 1'
-  );
-  btnTransportPlay.title = finishPlaying
-    ? 'Skip playback (Space)'
-    : showPauseIcon
-      ? 'Pause mid-wash (Space)'
+    showPauseIcon
+      ? 'Pause playback'
       : playbackPaused
-        ? 'Resume playback (Space)'
-        : 'Play whole programme from Turn 1 (Space)';
+        ? 'Resume playback'
+        : 'Play programme'
+  );
+  btnTransportPlay.title = showPauseIcon
+    ? 'Pause (Space)'
+    : playbackPaused
+      ? 'Resume (Space)'
+      : 'Play programme (Space)';
 
   renderInkTray();
   timelineView.render({
@@ -2132,10 +2315,8 @@ function syncDynamicUI(): void {
     level: currentLevel,
     selectedDropId,
     playheadTurn: activeTurn,
-    playbackLabel: getPlaybackStatusLabel(),
     disabled: finishPlaying,
   });
-  syncNotesBadge();
   updateCellInspector();
 }
 
@@ -2157,15 +2338,17 @@ function closeToolsPopover(): void {
 function syncLevelTitleChrome(): void {
   const levelNameVisible = isLevelNameRevealed(saveState, currentLevel);
   const displayTitle = levelNameVisible ? currentLevel.title : `Sheet ${currentLevel.id}`;
-  levelCrumbEl.textContent = `${currentLevel.id} · ${displayTitle}`;
+  // Header pill shortened to level number only (§2)
+  levelCrumbEl.textContent = currentLevel.id;
 
+  // Chapter + title on one crisp line (§2)
   if (currentLevel.isInterlude) {
     chapterKickerEl.textContent = 'Interlude';
   } else {
     const chLabel = isChapterNameRevealed(saveState, currentLevel.chapter)
       ? currentLevel.chapterTitle
       : getNeutralChapterName(currentLevel.chapter);
-    chapterKickerEl.textContent = `Chapter ${currentLevel.chapter} · ${chLabel}`;
+    chapterKickerEl.textContent = `Ch.${currentLevel.chapter} ${chLabel}`;
   }
   levelTitleEl.textContent = displayTitle;
 }
@@ -2174,23 +2357,18 @@ function syncAllUI(): void {
   syncLevelTitleChrome();
   levelSubtitleEl.textContent = currentLevel.subtitle;
 
-  if (currentLevel.teachingNote) {
-    teachingNoteEl.textContent = currentLevel.teachingNote;
-    teachingNoteEl.classList.remove('hidden');
+  // "1. DOT INK" / "2. SOLVENT" in Chapter 1 -> "INK" / "SOLVENT" after Chapter 1 (§2)
+  if (currentLevel.chapter === 1) {
+    inkPanelTitleEl.textContent = '1. Dot Ink';
+    solventPanelTitleEl.textContent = '2. Solvent';
   } else {
-    teachingNoteEl.classList.add('hidden');
+    inkPanelTitleEl.textContent = 'Ink';
+    solventPanelTitleEl.textContent = 'Solvent';
   }
 
   const showSolvent = currentLevel.solvents.length > 1;
   solventBlockEl.classList.toggle('hidden', !showSolvent);
   waterSpeedStripEl.classList.toggle('hidden', showSolvent);
-
-  const hasDeepInChapter =
-    currentLevel.chapter >= 2 ||
-    currentLevel.target.some((t) => (t.B ?? 0) >= 2 || (t.P ?? 0) >= 2 || (t.Y ?? 0) >= 2);
-  const hasWax = currentLevel.wax.length > 0;
-  legendDeepNote.classList.toggle('hidden', !hasDeepInChapter);
-  legendWaxNote.classList.toggle('hidden', !hasWax);
 
   hintBanner.classList.add('hidden');
   winBanner.classList.add('hidden');
@@ -2211,83 +2389,6 @@ function showHintStage(stage: number): void {
   hintTextEl.textContent = h.text;
   btnMoreHint.classList.toggle('hidden', clamped >= levelHints.length);
   hintBanner.classList.remove('hidden');
-}
-
-// ============================================================================
-// PERSISTENT LAB NOTES OVERLAY MODAL
-// ============================================================================
-function renderNotesModal(): void {
-  btnNoteScopeGlobal.classList.toggle('active', noteSaveScope === 'global');
-  btnNoteScopeGlobal.setAttribute('aria-checked', String(noteSaveScope === 'global'));
-  btnNoteScopeLevel.classList.toggle('active', noteSaveScope === 'level');
-  btnNoteScopeLevel.setAttribute('aria-checked', String(noteSaveScope === 'level'));
-  btnNoteScopeLevel.textContent = `Sheet ${currentLevel.id}`;
-
-  const visibleNotes = getVisibleNotesForLevel(saveState, currentLevel.id);
-  notesChipsRowEl.innerHTML = '';
-
-  if (visibleNotes.length === 0) {
-    const empty = document.createElement('span');
-    empty.className = 'notes-empty-hint';
-    empty.textContent = 'No notes yet. Notes persist across sheets & reloads.';
-    notesChipsRowEl.appendChild(empty);
-    return;
-  }
-
-  for (const entry of visibleNotes) {
-    const chip = document.createElement('span');
-    chip.className = `discovery-chip${entry.scope === 'level' ? ' is-level-scope' : ''}`;
-
-    if (entry.scope === 'level') {
-      const tag = document.createElement('span');
-      tag.className = 'chip-scope-tag';
-      tag.textContent = currentLevel.id;
-      chip.appendChild(tag);
-    }
-
-    const textSpan = document.createElement('span');
-    textSpan.className = 'chip-text';
-    textSpan.textContent = entry.note.text;
-
-    const delBtn = document.createElement('button');
-    delBtn.type = 'button';
-    delBtn.className = 'chip-remove-btn';
-    delBtn.setAttribute('aria-label', `Remove note: ${entry.note.text}`);
-    delBtn.textContent = '×';
-    delBtn.addEventListener('click', () => {
-      removeSavedNote(saveState, entry.note.id, entry.scope, currentLevel.id);
-      renderNotesModal();
-      syncNotesBadge();
-    });
-
-    chip.appendChild(textSpan);
-    chip.appendChild(delBtn);
-    notesChipsRowEl.appendChild(chip);
-  }
-}
-
-function openNotesModal(): void {
-  closeToolsPopover();
-  timelineView.closePopovers();
-  renderNotesModal();
-  notesModal.classList.remove('hidden');
-  syncNotesBadge();
-  requestAnimationFrame(() => noteInputEl.focus());
-}
-
-function closeNotesModal(): void {
-  notesModal.classList.add('hidden');
-  syncNotesBadge();
-}
-
-function addDiscoveryNote(rawText: string): void {
-  const res = addSavedNote(saveState, rawText, noteSaveScope, currentLevel.id);
-  if (!res.added) {
-    if (rawText.trim()) flashStatus('Note already saved.');
-    return;
-  }
-  renderNotesModal();
-  syncNotesBadge();
 }
 
 // ============================================================================
@@ -2493,7 +2594,7 @@ function closeGuideModal(): void {
 }
 
 // ============================================================================
-// UNIFIED BOARD POINTER STATE MACHINE (TAP / DRAG / STACKED HOLD-EXPAND)
+// UNIFIED BOARD POINTER STATE MACHINE (TAP / DRAG / LONG-PRESS INSPECT & PICKER)
 // ============================================================================
 function getCanvasLocalPoint(ev: PointerEvent): { px: number; py: number; rect: DOMRect } | null {
   const rect = paperCanvas.getBoundingClientRect();
@@ -2516,7 +2617,7 @@ paperCanvas.addEventListener('pointerdown', (ev) => {
 
   if (ev.button !== 0 && ev.pointerType === 'mouse') return;
 
-  // Tap anywhere on paper skips Finish Playback immediately!
+  // Tap anywhere on paper silently settles Finish Replay!
   if (isFinishPlaybackActive()) {
     ev.preventDefault();
     skipFinishPlayback();
@@ -2535,10 +2636,6 @@ paperCanvas.addEventListener('pointerdown', (ev) => {
 
   const cell = getCanvasCellFromPointer(ev);
   if (!cell) return;
-  if (board.wax[cell.y * board.width + cell.x]) {
-    flashStatus(`${formatCoord(cell.x, cell.y)} is wax — cannot drop ink here.`, 1600);
-    return;
-  }
 
   const activeTurn = getActiveTurn();
   const dropsAtCell = getDropsAtCell(program, cell.x, cell.y);
@@ -2569,7 +2666,8 @@ paperCanvas.addEventListener('pointerdown', (ev) => {
     holdTimer: null,
   };
 
-  // Stacked cell (2+ drops): arm press-and-hold quadrant selector (~350ms)
+  // Stacked cell (2+ drops): press-and-hold (~350ms) expands 4-corner quadrant selector
+  // Any other cell (spot / drop / target / wax): press-and-hold (~350ms) reveals pigment composition (§2)
   if (dropsAtCell.length >= 2) {
     gesture.holdTimer = window.setTimeout(() => {
       if (!boardGesture || boardGesture.pointerId !== ev.pointerId) return;
@@ -2597,9 +2695,23 @@ paperCanvas.addEventListener('pointerdown', (ev) => {
           // Ignore unsupported haptics
         }
       }
+      updateCellInspector();
       scheduleRender();
     }, HOLD_TRIGGER_MS);
     scheduleRender();
+  } else {
+    gesture.holdTimer = window.setTimeout(() => {
+      if (!boardGesture || boardGesture.pointerId !== ev.pointerId) return;
+      if (boardGesture.kind !== 'pending') return;
+
+      boardGesture.holdTimer = null;
+      boardGesture.kind = 'cell-inspect';
+      inspectCell = cell;
+      inspectUntil = Infinity;
+      sound.playTick(520);
+      updateCellInspector();
+      scheduleRender();
+    }, HOLD_TRIGGER_MS);
   }
 
   boardGesture = gesture;
@@ -2612,7 +2724,6 @@ paperCanvas.addEventListener('pointermove', (ev) => {
     const changed = cell?.x !== hoverCell?.x || cell?.y !== hoverCell?.y;
     if (changed) {
       hoverCell = cell;
-      updateCellInspector();
       scheduleRender();
     }
     return;
@@ -2638,10 +2749,22 @@ paperCanvas.addEventListener('pointermove', (ev) => {
       pointerDx: dx,
       pointerDy: dy,
     };
-    if (resolved.hoveredInk !== prevInk && resolved.hoveredInk !== null) {
-      sound.playTick(760);
+    if (resolved.hoveredInk !== prevInk) {
+      if (resolved.hoveredInk !== null) sound.playTick(760);
+      updateCellInspector();
     }
     scheduleRender();
+    return;
+  }
+
+  // 1b. Long-press cell composition inspection: allow sliding finger across cells to inspect!
+  if (boardGesture.kind === 'cell-inspect') {
+    const cell = getCanvasCellFromPointer(ev);
+    if (cell && (cell.x !== inspectCell?.x || cell.y !== inspectCell?.y)) {
+      inspectCell = cell;
+      updateCellInspector();
+      scheduleRender();
+    }
     return;
   }
 
@@ -2650,15 +2773,18 @@ paperCanvas.addEventListener('pointermove', (ev) => {
     ev.clientY - boardGesture.startClientY
   );
 
-  // 2. Pending gesture crosses drag threshold BEFORE hold triggers -> cancel hold & start drag
-  if (boardGesture.kind === 'pending' && movedPx > DRAG_THRESHOLD_PX) {
+  // 2. Pending gesture crosses drag threshold BEFORE hold triggers
+  const canDragDrop = boardGesture.dragDrop !== null && !isDisplayedSolved();
+  const threshold = canDragDrop ? DRAG_THRESHOLD_PX : TAP_JITTER_PX;
+
+  if (boardGesture.kind === 'pending' && movedPx > threshold) {
     if (boardGesture.holdTimer !== null) {
       window.clearTimeout(boardGesture.holdTimer);
       boardGesture.holdTimer = null;
     }
     holdPickerVisual = null;
 
-    if (boardGesture.dragDrop) {
+    if (canDragDrop && boardGesture.dragDrop) {
       cancelAndSettleAnimation();
       boardGesture.kind = 'dragging-drop';
       const d = boardGesture.dragDrop;
@@ -2710,12 +2836,6 @@ paperCanvas.addEventListener('pointermove', (ev) => {
         blocked: true,
         isGhost,
       };
-      if (sameInkCollision) {
-        flashStatus(
-          `${INK_META[drop.ink].name} already occupies ${formatCoord(cell.x, cell.y)}`,
-          1200
-        );
-      }
       updateCellInspector();
       scheduleRender();
       return;
@@ -2755,6 +2875,15 @@ function handleBoardPointerFinish(ev: PointerEvent, canceled: boolean): void {
     gesture.holdTimer = null;
   }
 
+  // 0. Release from Long-Press Cell Composition Inspect
+  if (gesture.kind === 'cell-inspect') {
+    clearActiveBoardGesture();
+    inspectUntil = performance.now() + 2000;
+    updateCellInspector();
+    scheduleRender();
+    return;
+  }
+
   // 1. Release from Expanded Hold-Picker
   if (gesture.kind === 'hold-expanded') {
     const picker = holdPickerVisual;
@@ -2764,12 +2893,6 @@ function handleBoardPointerFinish(ev: PointerEvent, canceled: boolean): void {
       if (chosen) {
         selectedDropId = chosen.id;
         sound.playTick(840);
-        const phase =
-          chosen.turn === playheadTurn ? 'Now' : chosen.turn < playheadTurn ? 'Past' : 'Next';
-        flashStatus(
-          `Selected ${INK_META[chosen.ink].name} ${formatCoord(chosen.x, chosen.y)} (T${chosen.turn + 1} · ${phase})`,
-          1800
-        );
       }
     }
     syncDynamicUI();
@@ -2809,10 +2932,6 @@ function handleBoardPointerFinish(ev: PointerEvent, canceled: boolean): void {
           startTime: performance.now(),
           durationMs: 320,
         });
-        flashStatus(
-          `Moved ${INK_META[drop.ink].shortName} to ${formatCoord(finalCell.x, finalCell.y)}`,
-          1800
-        );
       }
     }
 
@@ -2825,7 +2944,7 @@ function handleBoardPointerFinish(ev: PointerEvent, canceled: boolean): void {
     return;
   }
 
-  // 3. Clean Tap (< 8px move, < 350ms hold)
+  // 3. Clean Tap (< threshold move, < 350ms hold)
   clearActiveBoardGesture();
   if (canceled) {
     scheduleRender();
@@ -2841,6 +2960,11 @@ function handleBoardPointerFinish(ev: PointerEvent, canceled: boolean): void {
   const { x, y } = endCell;
   hoverCell = ev.pointerType === 'mouse' ? endCell : null;
 
+  if (board.wax[y * board.width + x]) {
+    flashStatus(`${formatCoord(x, y)} is wax`, 1400);
+    return;
+  }
+
   const activeTurn = getActiveTurn();
   const dropsAtCell = gesture.dropsAtCell;
   const solved = isDisplayedSolved();
@@ -2848,9 +2972,11 @@ function handleBoardPointerFinish(ev: PointerEvent, canceled: boolean): void {
   // 3a. In Select mode or Solved state: tapping a separated pigment OR origin drop selects & reveals its timeline row!
   if (selectToolActive || solved) {
     const contributors = getDropsContributingToCell(currentLevel, program, x, y, activeTurn);
+    const presentOriginDrops = dropsAtCell.filter((d) => d.turn === activeTurn);
+    const ghostOriginDrops = dropsAtCell.filter((d) => d.turn !== activeTurn);
     const combined: ProgramDrop[] = [];
     const seen = new Set<number>();
-    for (const d of [...dropsAtCell, ...contributors]) {
+    for (const d of [...presentOriginDrops, ...contributors, ...ghostOriginDrops]) {
       if (!seen.has(d.id)) {
         seen.add(d.id);
         combined.push(d);
@@ -2876,15 +3002,6 @@ function handleBoardPointerFinish(ev: PointerEvent, canceled: boolean): void {
       sound.playTick(720 + nextIdx * 55);
     }
 
-    if (selectedDropId !== null) {
-      const chosen = combined.find((d) => d.id === selectedDropId)!;
-      const phase =
-        chosen.turn === activeTurn ? 'Now' : chosen.turn < activeTurn ? 'Past' : 'Next';
-      flashStatus(
-        `${INK_META[chosen.ink].name} ${formatCoord(chosen.x, chosen.y)} (T${chosen.turn + 1} · ${phase})`,
-        1800
-      );
-    }
     syncDynamicUI();
     if (selectedDropId !== null) {
       timelineView.scrollToDrop(selectedDropId);
@@ -2909,22 +3026,14 @@ function handleBoardPointerFinish(ev: PointerEvent, canceled: boolean): void {
     return;
   }
 
-  // Otherwise: select or cycle through the drops in this cell (fixed corner order G -> V -> O -> K)
-  // AND reveal its timeline row!
+  // Otherwise: select or cycle through drops in canonical corner order (G -> V -> O -> K) & reveal timeline row!
   if (dropsAtCell.length === 1) {
     selectedDropId = selectedIdx === 0 ? null : dropsAtCell[0].id;
     sound.playTick(720);
   } else {
     const nextIdx = selectedIdx < 0 ? 0 : (selectedIdx + 1) % dropsAtCell.length;
     selectedDropId = dropsAtCell[nextIdx].id;
-    const chosen = dropsAtCell[nextIdx];
     sound.playTick(720 + nextIdx * 55);
-    const phase =
-      chosen.turn === playheadTurn ? 'Now' : chosen.turn < playheadTurn ? 'Past' : 'Next';
-    flashStatus(
-      `${INK_META[chosen.ink].name} ${formatCoord(chosen.x, chosen.y)} (T${chosen.turn + 1} ${phase} · ${nextIdx + 1}/${dropsAtCell.length} · hold to pick)`,
-      1800
-    );
   }
   syncDynamicUI();
   if (selectedDropId !== null) {
@@ -2941,13 +3050,12 @@ window.addEventListener('pointercancel', (ev) => handleBoardPointerFinish(ev, tr
 paperCanvas.addEventListener('pointerleave', () => {
   if (!boardGesture && hoverCell !== null) {
     hoverCell = null;
-    updateCellInspector();
     scheduleRender();
   }
 });
 
 // ============================================================================
-// TOOL, IMMEDIATE WASH, TRANSPORT, NOTES, MAP, GUIDE & KEYBOARD LISTENERS
+// TOOL, IMMEDIATE WASH, TRANSPORT, MAP, GUIDE & KEYBOARD LISTENERS
 // ============================================================================
 btnSelectTool.addEventListener('click', () => {
   if (isFinishPlaybackActive()) {
@@ -3021,46 +3129,6 @@ btnCloseHint.addEventListener('click', () => {
   hintBanner.classList.add('hidden');
 });
 
-btnNotesToggle.addEventListener('click', () => {
-  if (notesModal.classList.contains('hidden')) {
-    openNotesModal();
-  } else {
-    closeNotesModal();
-  }
-});
-
-btnCloseNotes.addEventListener('click', closeNotesModal);
-notesModal.addEventListener('click', (ev) => {
-  if (ev.target === notesModal) closeNotesModal();
-});
-
-btnNoteScopeGlobal.addEventListener('click', () => {
-  noteSaveScope = 'global';
-  renderNotesModal();
-});
-
-btnNoteScopeLevel.addEventListener('click', () => {
-  noteSaveScope = 'level';
-  renderNotesModal();
-});
-
-btnQuickRecord.addEventListener('click', () => {
-  const im = INK_META[selectedInk];
-  const sm = SOLVENT_META[selectedSolvent];
-  const speeds = sm.order
-    .filter((p) => im.pigments.includes(p))
-    .map((p) => `${PIGMENT_META[p].symbol}${pigmentSpeed(selectedSolvent, p)}`)
-    .join(' ');
-  addDiscoveryNote(`${im.name} (${sm.formula}): ${speeds}`);
-});
-
-notesFormEl.addEventListener('submit', (ev) => {
-  ev.preventDefault();
-  if (!noteInputEl.value.trim()) return;
-  addDiscoveryNote(noteInputEl.value);
-  noteInputEl.value = '';
-});
-
 btnToolsMenu.addEventListener('click', (ev) => {
   ev.stopPropagation();
   const willOpen = toolsPopoverEl.classList.contains('hidden');
@@ -3084,7 +3152,6 @@ btnLabelsToggle.addEventListener('click', () => {
   writeSave(saveState);
   syncToolsPopoverState();
   renderInkTray();
-  renderTargetPanels();
   scheduleRender();
 });
 
@@ -3105,8 +3172,8 @@ btnNextLevelTop.addEventListener('click', () => {
   }
 });
 
-// Solved-banner Replay plays the programme animation from blank paper (NEVER destructively clears!)
-btnReplayLevel.addEventListener('click', () => startManualPlaybackFromStart());
+// Solved-banner Replay plays the performance from blank paper (NEVER destructively clears!)
+btnReplayLevel.addEventListener('click', () => startSolvedPerformanceReplay());
 
 btnNextLevel.addEventListener('click', () => {
   if (isCampaignComplete(saveState)) {
@@ -3194,16 +3261,12 @@ btnGuideSpoilersHide.addEventListener('click', () => {
   renderGuideModalContent();
 });
 
-// Keyboard shortcuts (strictly bypasses INPUT / TEXTAREA; NO jump-to-end shortcut!)
+// Keyboard shortcuts (NO Lab Notes shortcut, NO preview toggle, NO jump-to-end!)
 window.addEventListener('keydown', (ev) => {
   if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
   const targetEl = ev.target as HTMLElement | null;
   const tag = targetEl?.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA' || targetEl?.isContentEditable) {
-    if (ev.key === 'Escape') {
-      targetEl?.blur();
-      closeNotesModal();
-    }
     return;
   }
 
@@ -3216,8 +3279,11 @@ window.addEventListener('keydown', (ev) => {
     timelineView.closePopovers();
     closeLevelsModal();
     closeGuideModal();
-    closeNotesModal();
     hintBanner.classList.add('hidden');
+    if (inspectCell) {
+      inspectCell = null;
+      updateCellInspector();
+    }
     if (selectedDropId !== null) {
       selectedDropId = null;
       syncDynamicUI();
@@ -3228,8 +3294,7 @@ window.addEventListener('keydown', (ev) => {
 
   if (
     !levelsModal.classList.contains('hidden') ||
-    !guideModal.classList.contains('hidden') ||
-    !notesModal.classList.contains('hidden')
+    !guideModal.classList.contains('hidden')
   ) {
     return;
   }
@@ -3257,10 +3322,7 @@ window.addEventListener('keydown', (ev) => {
   } else if (key === 'h') {
     ev.preventDefault();
     btnHint.click();
-  } else if (key === 'l') {
-    ev.preventDefault();
-    btnNotesToggle.click();
-  } else if (key === 's' && currentLevel.inks.length > 1) {
+  } else if (key === 's' && (currentLevel.inks.length > 1 || program.drops.length > 0)) {
     ev.preventDefault();
     btnSelectTool.click();
   } else if ((ev.key === 'Delete' || ev.key === 'Backspace') && selectedDropId !== null) {
@@ -3337,13 +3399,10 @@ window.addEventListener('keydown', (ev) => {
 
 // Resize observer keeps canvas & map scroll affordances razor-sharp
 const resizeObserver = new ResizeObserver(() => {
-  renderTargetPanels();
   updateMapScrollAffordance();
   scheduleRender();
 });
 resizeObserver.observe(paperCanvas);
-resizeObserver.observe(targetCanvasDesktop);
-resizeObserver.observe(targetCanvasMobile);
 resizeObserver.observe(levelsGridContainer);
 
 // Boot

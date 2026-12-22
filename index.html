@@ -39,7 +39,7 @@
             <h1 class="brand-title">SOLVENT</h1>
             <span class="map-pill"><span class="map-pill-word">Map </span>▾</span>
           </button>
-          <span class="level-crumb" id="level-crumb">1-1 · First Bloom</span>
+          <span class="level-crumb" id="level-crumb">1-1</span>
         </div>
 
         <div class="topbar-actions">
@@ -61,25 +61,13 @@
               <span aria-hidden="true">?</span>
               <span class="btn-text">Hint</span>
             </button>
-            <button
-              id="btn-notes-toggle"
-              class="icon-btn notes-icon-btn"
-              type="button"
-              title="Lab Notes (L)"
-              aria-label="Open Lab Notes"
-              aria-expanded="false"
-            >
-              <span aria-hidden="true">✎</span>
-              <span class="btn-text">Notes</span>
-              <span class="pill-count-badge hidden" id="notes-count-badge" aria-label="Saved notes count">0</span>
-            </button>
             <div class="tools-menu-wrap">
               <button
                 id="btn-tools-menu"
                 class="icon-btn"
                 type="button"
-                title="More options & Field Guide"
-                aria-label="More options and Field Guide"
+                title="Options & Field Guide"
+                aria-label="Options and Field Guide"
                 aria-expanded="false"
                 aria-controls="tools-popover"
               >
@@ -108,7 +96,7 @@
                 </button>
                 <div class="menu-divider"></div>
                 <button id="btn-guide" class="menu-item-btn" type="button" role="menuitem">
-                  <span>Field Guide &amp; Credits</span>
+                  <span>Field Guide</span>
                   <span class="menu-arrow" aria-hidden="true">→</span>
                 </button>
               </div>
@@ -121,16 +109,13 @@
       <main class="workbench">
         <section class="paper-column" aria-label="Chromatography Sheet">
           <div class="level-header-bar">
-            <div class="level-heading-group">
-              <div class="chapter-kicker-row">
-                <div class="chapter-kicker" id="chapter-kicker">Chapter 1 · First Wash</div>
-                <div class="moves-readout mobile-moves-slot" id="moves-readout-mobile" aria-live="polite">
-                  <span class="moves-text" id="moves-text-mobile">Moves <strong>0</strong></span>
-                  <span class="par-pill hidden" id="par-pill-mobile"></span>
-                </div>
-              </div>
-              <div class="level-title-row">
+            <div class="level-title-row">
+              <div class="level-identity-line">
+                <span class="chapter-inline" id="chapter-kicker">Ch.1 First Wash</span>
+                <span class="title-sep" aria-hidden="true">·</span>
                 <h2 class="level-title" id="level-title">First Bloom</h2>
+              </div>
+              <div class="level-header-right">
                 <div class="level-nav-arrows">
                   <button
                     id="btn-prev-level"
@@ -151,22 +136,20 @@
                     ›
                   </button>
                 </div>
+                <div class="moves-readout mobile-moves-slot" id="moves-readout-mobile" aria-live="polite">
+                  <span class="moves-text" id="moves-text-mobile">Moves <strong>0</strong></span>
+                  <span class="par-pill hidden" id="par-pill-mobile"></span>
+                </div>
               </div>
-              <p class="level-subtitle" id="level-subtitle">
-                Wet paper.
-              </p>
-              <p class="teaching-note hidden" id="teaching-note"></p>
             </div>
 
-            <!-- Compact Target Card shown inline on mobile, hidden on desktop -->
-            <div class="mobile-target-mini" aria-label="Target preview">
-              <span class="mini-label">Target</span>
-              <canvas id="target-canvas-mobile" width="108" height="108"></canvas>
-              <div class="pigment-budget mini-budget" id="pigment-budget-mobile" aria-label="Target pigment counts"></div>
+            <div class="level-meta-row">
+              <p class="level-subtitle" id="level-subtitle">Wet paper.</p>
+              <div class="pigment-budget board-target-totals" id="pigment-budget" aria-label="Target pigment totals"></div>
             </div>
           </div>
 
-          <!-- Filter Paper Stage (comfortable tap size preserved at all times!) -->
+          <!-- Filter Paper Stage (constant comfortable tap size across all states!) -->
           <div class="paper-stage-frame" id="paper-stage-frame">
             <div class="paper-sheet" id="paper-sheet">
               <canvas
@@ -175,65 +158,22 @@
               ></canvas>
             </div>
 
-            <!-- Zero-layout-shift floating cell readout / status toast -->
+            <!-- 1-1 teaching callout (zero layout shift; shown only until first solve) -->
+            <p class="teaching-note hidden" id="teaching-note"></p>
+
+            <!-- Zero-layout-shift floating callout (long-press pigment composition / drag / status) -->
             <div class="cell-inspector hidden" id="cell-inspector" aria-live="polite"></div>
           </div>
 
-          <!-- ONE OPUS MAGNUM PROGRAMME TIMELINE (Y = drops, X = turns split by washes) -->
+          <!-- ONE OPUS MAGNUM PROGRAMME TIMELINE (Y = drops, X = turns split by swappable washes) -->
           <div class="opus-timeline-shell" id="opus-timeline"></div>
         </section>
 
         <!-- RIGHT (DESKTOP) / COMPACT BOTTOM DOCK (MOBILE) -->
         <aside class="controls-column" id="controls-column" aria-label="Laboratory Controls">
-          <!-- Desktop Target Reference Card -->
-          <section class="panel-card target-card-desktop" aria-label="Target pattern">
-            <div class="panel-head">
-              <h3 class="panel-title">Target</h3>
-              <div class="pigment-budget" id="pigment-budget" aria-label="Target pigment counts"></div>
-            </div>
-            <div class="target-panel-body">
-              <div class="target-canvas-wrap">
-                <canvas id="target-canvas-desktop" width="180" height="180"></canvas>
-              </div>
-              <div class="legend-column">
-                <div class="legend-item">
-                  <span class="legend-glyph glyph-b" aria-hidden="true">●</span>
-                  <span class="legend-name">Blue</span>
-                </div>
-                <div class="legend-item">
-                  <span class="legend-glyph glyph-p" aria-hidden="true">◆</span>
-                  <span class="legend-name">Pink</span>
-                </div>
-                <div class="legend-item">
-                  <span class="legend-glyph glyph-y" aria-hidden="true">▲</span>
-                  <span class="legend-name">Yellow</span>
-                </div>
-                <div class="legend-divider" id="legend-divider"></div>
-                <div class="legend-note">
-                  <span class="target-bracket-swatch" aria-hidden="true"></span>
-                  <span>Corners = Target</span>
-                </div>
-                <div class="legend-note" id="legend-deep-note">
-                  <span class="double-ring-swatch" aria-hidden="true"></span>
-                  <span>Double ring = Deep (×2)</span>
-                </div>
-                <div class="legend-note hidden" id="legend-wax-note">
-                  <span class="wax-swatch" aria-hidden="true"></span>
-                  <span>Wax stops pigment dead</span>
-                </div>
-              </div>
-            </div>
-          </section>
-
-          <!-- Solved Banner (swaps cleanly with ink/solvent tray while keeping transport row fixed!) -->
+          <!-- Solved Banner (one crisp line + Replay/Next Level; swaps cleanly with play controls!) -->
           <div id="win-banner" class="win-banner hidden" role="status" aria-live="polite">
-            <div class="win-banner-main">
-              <span class="win-badge" id="win-badge">Optimal ★</span>
-              <div class="win-copy">
-                <strong id="win-headline">Solved in 2 moves</strong>
-                <span id="win-subline">Par 2 ★ · Optimal match</span>
-              </div>
-            </div>
+            <div class="win-summary-line" id="win-summary-line">★ Optimal · 2 moves</div>
             <div class="win-actions">
               <button id="btn-replay-level" class="btn-secondary" type="button">Replay</button>
               <button id="btn-next-level" class="btn-primary" type="button">Next Level →</button>
@@ -244,15 +184,14 @@
           <div class="play-controls-wrap" id="play-controls-wrap">
             <section class="panel-card inks-card" aria-label="Ink bottles and selection tool">
               <div class="panel-head">
-                <h3 class="panel-title">1. Dot Ink</h3>
-                <span class="panel-hint" id="ink-panel-hint">Tap cell to place · drag to move</span>
+                <h3 class="panel-title" id="ink-panel-title">1. Dot Ink</h3>
               </div>
               <div class="ink-bar-wrap">
                 <button
                   id="btn-select-tool"
                   class="side-tool-btn"
                   type="button"
-                  title="Select / cycle drops or board pigments without placing ink (S)"
+                  title="Select drops or board pigments (S)"
                   aria-label="Select tool"
                   aria-pressed="false"
                 >
@@ -264,15 +203,14 @@
 
             <section class="panel-card solvent-card" aria-label="Solvent selection">
               <div class="panel-head">
-                <h3 class="panel-title">2. Solvent</h3>
-                <span class="panel-hint" id="wash-status-hint">Tap arrow to wash</span>
+                <h3 class="panel-title" id="solvent-panel-title">2. Solvent</h3>
               </div>
 
               <!-- Water-only armed strip (Ch.1–3) -->
-              <div class="water-speed-strip is-armed" id="water-speed-strip" aria-label="Water armed — pigment speeds">
+              <div class="water-speed-strip is-armed" id="water-speed-strip" aria-label="Water pigment speeds">
                 <span class="speed-strip-left">
                   <span class="seg-dot seg-dot-water" aria-hidden="true"></span>
-                  <span class="speed-strip-label">Water (H₂O)</span>
+                  <span class="speed-strip-label">Water</span>
                 </span>
                 <span class="speed-pips-inline">
                   <span class="sp-b">●1</span>
@@ -327,22 +265,18 @@
 
           <!-- Always-Visible Control Row: Immediate Wash Directions (left) + Thumb-Sized Transport (right) -->
           <section class="panel-card wash-card" aria-label="Wash directions and playback transport">
-            <div class="panel-head">
-              <h3 class="panel-title">Wash &amp; Playback</h3>
-              <span class="panel-hint" id="wash-insert-hint">Inserts at playhead</span>
-            </div>
             <div class="wash-action-row" id="wash-action-row">
               <div class="dir-pad" id="dir-pad" role="group" aria-label="Immediate wash direction">
-                <button id="btn-dir-W" class="dir-btn" type="button" data-dir="W" title="Wash Left immediately (←)" aria-label="Wash Left immediately">
+                <button id="btn-dir-W" class="dir-btn" type="button" data-dir="W" title="Wash Left (←)" aria-label="Wash Left">
                   ←
                 </button>
-                <button id="btn-dir-N" class="dir-btn" type="button" data-dir="N" title="Wash Up immediately (↑)" aria-label="Wash Up immediately">
+                <button id="btn-dir-N" class="dir-btn" type="button" data-dir="N" title="Wash Up (↑)" aria-label="Wash Up">
                   ↑
                 </button>
-                <button id="btn-dir-S" class="dir-btn" type="button" data-dir="S" title="Wash Down immediately (↓)" aria-label="Wash Down immediately">
+                <button id="btn-dir-S" class="dir-btn" type="button" data-dir="S" title="Wash Down (↓)" aria-label="Wash Down">
                   ↓
                 </button>
-                <button id="btn-dir-E" class="dir-btn" type="button" data-dir="E" title="Wash Right immediately (→)" aria-label="Wash Right immediately">
+                <button id="btn-dir-E" class="dir-btn" type="button" data-dir="E" title="Wash Right (→)" aria-label="Wash Right">
                   →
                 </button>
               </div>
@@ -352,7 +286,7 @@
                   id="btn-transport-prev"
                   class="transport-btn"
                   type="button"
-                  title="Previous moment — time-reversed rewind ([)"
+                  title="Previous moment ([)"
                   aria-label="Previous moment"
                 >
                   <svg class="tr-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -363,7 +297,7 @@
                   id="btn-transport-play"
                   class="transport-btn transport-btn-play"
                   type="button"
-                  title="Play / Pause whole programme (Space)"
+                  title="Play / Pause programme (Space)"
                   aria-label="Play programme"
                   aria-pressed="false"
                 >
@@ -379,7 +313,7 @@
                   id="btn-transport-next"
                   class="transport-btn"
                   type="button"
-                  title="Next moment — step forward one wash (])"
+                  title="Next moment (])"
                   aria-label="Next moment"
                 >
                   <svg class="tr-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -391,12 +325,6 @@
           </section>
         </aside>
       </main>
-
-      <footer class="colophon">
-        <span class="colophon-group">Concept: Muse · Playtest &amp; feedback: Don</span>
-        <span class="sep" aria-hidden="true">·</span>
-        <span class="colophon-group">Build: Gemini / Antigravity</span>
-      </footer>
     </div>
 
     <!-- NON-SHRINKING FLOATING HINT OVERLAY CARD (keeps full-size paper visible!) -->
@@ -416,58 +344,6 @@
         </div>
       </div>
       <div class="hint-text" id="hint-text"></div>
-    </div>
-
-    <!-- LAB NOTES OVERLAY SHEET (scrolls internally while dragging is inactive; zero board shrinkage) -->
-    <div id="notes-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="notes-modal-title">
-      <div class="modal-card notes-modal-card">
-        <div class="modal-header">
-          <div>
-            <h2 id="notes-modal-title" class="modal-title">Lab Notes</h2>
-            <p class="modal-subtitle">Saved automatically across sheets &amp; reloads</p>
-          </div>
-          <button id="btn-close-notes" class="modal-close-btn" type="button" aria-label="Close">×</button>
-        </div>
-        <div class="notes-modal-body">
-          <div class="notes-scope-group" role="radiogroup" aria-label="Note save scope">
-            <span class="notes-scope-label">Save to:</span>
-            <button
-              id="btn-note-scope-global"
-              class="scope-pill active"
-              type="button"
-              role="radio"
-              aria-checked="true"
-            >
-              Notebook
-            </button>
-            <button
-              id="btn-note-scope-level"
-              class="scope-pill"
-              type="button"
-              role="radio"
-              aria-checked="false"
-            >
-              Sheet 1-1
-            </button>
-          </div>
-          <div class="notes-chips-row" id="notes-chips-row"></div>
-          <form class="notes-input-row" id="notes-form">
-            <input
-              id="note-input"
-              class="compact-note-input"
-              type="text"
-              maxlength="80"
-              placeholder="Add a lab note…"
-              aria-label="New discovery note"
-              autocomplete="off"
-            />
-            <button id="btn-quick-record" class="mini-pill-btn" type="button" title="Save current ink & solvent rule">
-              + Ink
-            </button>
-            <button class="mini-pill-btn primary-pill" type="submit">Add</button>
-          </form>
-        </div>
-      </div>
     </div>
 
     <!-- CHAPTER & LEVEL MAP MODAL (with scroll fade + arrow cue & spoiler-safe Free Play level names) -->
@@ -516,7 +392,7 @@
       </div>
     </div>
 
-    <!-- PROGRESS-GATED FIELD GUIDE & CREDITS MODAL (with sticky footer spoiler reveal!) -->
+    <!-- PROGRESS-GATED FIELD GUIDE MODAL (with sticky footer spoiler reveal & credits!) -->
     <div id="guide-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="guide-modal-title">
       <div class="modal-card guide-modal-card">
         <div class="modal-header">

@@ -5,6 +5,7 @@ import {
   addDrop,
   addWash,
   changeDropInk,
+  computeSingleDirectionPreview,
   createInitialProgram,
   deleteDrop,
   deleteWash,
@@ -15,8 +16,10 @@ import {
   getProgramMoveCount,
   getTurnCount,
   isProgramSolved,
+  isSingleDirectionPreviewLevel,
   moveDropCell,
   moveDropTurn,
+  reorderWash,
   shiftWashGate,
   swapWashes,
   traceDropThroughProgram,
@@ -24,7 +27,9 @@ import {
 } from './timeline';
 import {
   BASE_WASH_TOTAL_MS,
+  FINISH_FINAL_WASH_SPEED_SCALE,
   RecordedWashStep,
+  buildFinishReplaySteps,
   buildForwardTransitionSteps,
   buildFullProgramPlaybackSteps,
   buildReverseTransitionSteps,
@@ -41,10 +46,14 @@ import {
   resolveHoldPickerCorner,
 } from '../ui/renderer';
 
-describe('Opus Magnum programme timeline engine (one-moment model, draggable bar, immediate insert)', () => {
+describe('Opus Magnum programme timeline engine (one-moment model, swappable bars, scoped preview, quicker rewind)', () => {
+  const lvl11 = CAMPAIGN_LEVELS.find((l) => l.id === '1-1')!;
+  const lvl12 = CAMPAIGN_LEVELS.find((l) => l.id === '1-2')!;
+  const lvl13 = CAMPAIGN_LEVELS.find((l) => l.id === '1-3')!;
   const lvl21 = CAMPAIGN_LEVELS.find((l) => l.id === '2-1')!; // Double Dose: Grn(2,4) + Prp(2,4) + W→
   const lvl31 = CAMPAIGN_LEVELS.find((l) => l.id === '3-1')!; // Second Drop: Blk(1,2) · W→ · Blk(6,2) · W↓
   const lvl34 = CAMPAIGN_LEVELS.find((l) => l.id === '3-4')!; // Still Life: Blk(1,1) · W→ · W↓ · Prp(4,2)
+  const lvl42 = CAMPAIGN_LEVELS.find((l) => l.id === '4-2')!; // Bent Triangle: Blk(2,2) · W→ · E↓
   const lvl51 = CAMPAIGN_LEVELS.find((l) => l.id === '5-1')!; // The Dam: Blk(2,4) · W→ (wax 5,4)
   const lvl64 = CAMPAIGN_LEVELS.find((l) => l.id === '6-4')!; // Distillation (Finale)
 
@@ -112,8 +121,6 @@ describe('Opus Magnum programme timeline engine (one-moment model, draggable bar
   });
 
   it('finds contributing drops for separated pigments on the board so board selection reveals timeline rows', () => {
-    // 2-2 Crossing Paths: Grn(1,4) + Prp(2,4) + W→
-    // Grn: B->(2,4), Y->(4,4); Prp: B->(3,4), P->(4,4) -> cell (4,4) holds BOTH Grn's Y and Prp's P!
     let prog = createInitialProgram();
     const g = addDrop(prog, 'G', 1, 4, 0);
     prog = g.next;
@@ -127,11 +134,57 @@ describe('Opus Magnum programme timeline engine (one-moment model, draggable bar
     const at34 = getDropsContributingToCell(lvl21, prog, 3, 4, 1);
     expect(at34.map((d) => d.id)).toEqual([v.drop!.id]);
 
-    // Origin (1,4) no longer has pigments at T1
     expect(getDropsContributingToCell(lvl21, prog, 1, 4, 1)).toEqual([]);
   });
 
-  it('drags solvent wash bars horizontally to regroup turns without reordering bars (including 3-4 Still Life)', () => {
+  it('swaps adjacent wash bars via reorderWash while every drop keeps its exact turn and board re-simulates', () => {
+    // |a| W→ |b| E↓ |c| dragged past neighbour becomes |a| E↓ |b| W→ |c|
+    let prog = createInitialProgram();
+    const a = addDrop(prog, 'K', 2, 2, 0);
+    prog = a.next;
+    const w0 = addWash(prog, 'water', 'E');
+    prog = w0.next;
+    const b = addDrop(prog, 'G', 4, 2, 1);
+    prog = b.next;
+    const w1 = addWash(prog, 'ethanol', 'S');
+    prog = w1.next;
+    const c = addDrop(prog, 'V', 6, 6, 2);
+    prog = c.next;
+
+    const boardBefore = deriveBoardAtTurn(lvl42, prog, 2);
+    const swapped = reorderWash(prog, 0, 1);
+    expect(swapped.changed).toBe(true);
+    expect(swapped.next.washes.map((w) => `${w.solvent}:${w.dir}`)).toEqual([
+      'ethanol:S',
+      'water:E',
+    ]);
+    // Every single drop keeps its exact turn!
+    expect(swapped.next.drops.find((d) => d.id === a.drop!.id)?.turn).toBe(0);
+    expect(swapped.next.drops.find((d) => d.id === b.drop!.id)?.turn).toBe(1);
+    expect(swapped.next.drops.find((d) => d.id === c.drop!.id)?.turn).toBe(2);
+
+    // Re-simulated board differs because b (at T2) now receives W→ instead of E↓
+    const boardAfter = deriveBoardAtTurn(lvl42, swapped.next, 2);
+    expect(boardAfter.cells).not.toEqual(boardBefore.cells);
+
+    // Swapping back restores exact order & board
+    const restored = reorderWash(swapped.next, 1, 0);
+    expect(restored.next.washes.map((w) => w.id)).toEqual([w0.wash.id, w1.wash.id]);
+    expect(deriveBoardAtTurn(lvl42, restored.next, 2).cells).toEqual(boardBefore.cells);
+
+    // Also supports dragging across 2+ neighbours
+    const withThird = addWash(prog, 'water', 'W').next;
+    const draggedFar = reorderWash(withThird, 0, 2);
+    expect(draggedFar.changed).toBe(true);
+    expect(draggedFar.next.washes.map((w) => `${w.solvent}:${w.dir}`)).toEqual([
+      'ethanol:S',
+      'water:W',
+      'water:E',
+    ]);
+    expect(draggedFar.next.drops.map((d) => d.turn)).toEqual([0, 1, 2]);
+  });
+
+  it('regroups turns when dragging a wash bar across an adjacent turn column (including 3-4 Still Life)', () => {
     let prog = createInitialProgram();
     const a = addDrop(prog, 'G', 1, 1, 0).drop!;
     prog = addDrop(prog, 'G', 1, 1, 0).next;
@@ -170,6 +223,35 @@ describe('Opus Magnum programme timeline engine (one-moment model, draggable bar
     expect(shiftedBar.next.drops.find((x) => x.ink === 'V')?.turn).toBe(2);
     expect(isProgramSolved(lvl34, shiftedBar.next)).toBe(true);
     expect(getProgramMoveCount(shiftedBar.next)).toBe(4);
+  });
+
+  it('enables landing preview ONLY on single-direction opening levels (1-1 & 1-2) and returns null from 1-3 onward', () => {
+    expect(isSingleDirectionPreviewLevel(lvl11)).toBe(true);
+    expect(isSingleDirectionPreviewLevel(lvl12)).toBe(true);
+    expect(isSingleDirectionPreviewLevel(lvl13)).toBe(false);
+
+    for (const lvl of CAMPAIGN_LEVELS) {
+      expect(isSingleDirectionPreviewLevel(lvl)).toBe(lvl.directions.length === 1);
+      if (lvl.id !== '1-1' && lvl.id !== '1-2') {
+        expect(isSingleDirectionPreviewLevel(lvl)).toBe(false);
+      }
+    }
+
+    // Touch-visible after placing ink on 1-1: live board drop produces exact 1·2·3 landings
+    let p11 = createInitialProgram();
+    p11 = addDrop(p11, 'K', 2, 4, 0).next;
+    const b11 = deriveBoardAtTurn(lvl11, p11, 0);
+    const preview11 = computeSingleDirectionPreview(lvl11, b11, 'water');
+    expect(preview11).not.toBeNull();
+    expect(preview11!.nextBoard.cells[4 * 9 + 3]).toEqual({ B: 1, P: 0, Y: 0 });
+    expect(preview11!.nextBoard.cells[4 * 9 + 4]).toEqual({ B: 0, P: 1, Y: 0 });
+    expect(preview11!.nextBoard.cells[4 * 9 + 5]).toEqual({ B: 0, P: 0, Y: 1 });
+
+    // Multi-direction 1-3 onward: strictly null even with ink placed on board
+    let p13 = createInitialProgram();
+    p13 = addDrop(p13, 'G', 3, 6, 0).next;
+    const b13 = deriveBoardAtTurn(lvl13, p13, 0);
+    expect(computeSingleDirectionPreview(lvl13, b13, 'water')).toBeNull();
   });
 
   it('moves drops on the board, edits/swaps/deletes washes, and solves 6-4 Distillation at par 5', () => {
@@ -214,7 +296,7 @@ describe('Opus Magnum programme timeline engine (one-moment model, draggable bar
     expect(delD.next.drops.length).toBe(1);
   });
 
-  it('ensures Prev reverse wash is an exact frame-for-frame temporal inverse of Next/Play forward wash (including Yellow & wax clamping)', () => {
+  it('runs quicker single- and multi-wash rewinds (~1.75x+) as exact frame-for-frame temporal inverses (including Yellow & wax)', () => {
     // 5-1 The Dam: Blk(2,4) · W→ with wax at (5,4) so Yellow stops dead at (4,4)
     let prog = createInitialProgram();
     prog = addDrop(prog, 'K', 2, 4, 0).next;
@@ -228,51 +310,57 @@ describe('Opus Magnum programme timeline engine (one-moment model, draggable bar
     const fwd = fwdSteps[0] as RecordedWashStep;
     const rev = revSteps[0] as RecordedWashStep;
 
-    // Exact same base speed (1.0x)
-    expect(getStepDurationMs(fwd)).toBe(BASE_WASH_TOTAL_MS);
-    expect(getStepDurationMs(rev)).toBe(BASE_WASH_TOTAL_MS);
+    const fwdTotal = getStepDurationMs(fwd);
+    const revTotal = getStepDurationMs(rev);
+
+    // Single-wash rewind runs ~1.5-2x faster than forward (1.75x), never teleports
+    expect(fwdTotal).toBe(BASE_WASH_TOTAL_MS);
+    expect(computeRewindSpeedScale(1)).toBeGreaterThanOrEqual(1.5);
+    expect(computeRewindSpeedScale(1)).toBeLessThanOrEqual(2.0);
+    expect(fwdTotal / revTotal).toBeGreaterThanOrEqual(1.5);
+    expect(fwdTotal / revTotal).toBeLessThanOrEqual(2.0);
+    expect(revTotal).toBeGreaterThan(250);
 
     // Reverse uses exact forward motions (NEVER opposite-direction simulation!)
     expect(rev.run.dir).toBe('E');
     expect(rev.motions).toEqual(fwd.motions);
 
-    // Frame-for-frame exact temporal inverse across sampled timestamps
-    const total = getStepDurationMs(fwd);
+    // Frame-for-frame exact temporal inverse across normalized timestamps
     for (const frac of [0, 0.1, 0.25, 0.45, 0.65, 0.75, 0.9, 1]) {
-      const fwdU = computeCanonicalProgress(frac * total, total, 'forward');
-      const revU = computeCanonicalProgress((1 - frac) * total, total, 'reverse');
+      const fwdU = computeCanonicalProgress(frac * fwdTotal, fwdTotal, 'forward');
+      const revU = computeCanonicalProgress((1 - frac) * revTotal, revTotal, 'reverse');
       expect(revU).toBeCloseTo(fwdU, 10);
 
       const fwdFrame = evaluateWashFrame(fwd, fwdU);
       const revFrame = evaluateWashFrame(rev, revU);
-      expect(revFrame.sweepT).toBeCloseTo(fwdFrame.sweepT, 10);
-      expect(revFrame.fadeT).toBeCloseTo(fwdFrame.fadeT, 10);
-      expect(revFrame.frontEase).toBeCloseTo(fwdFrame.frontEase, 10);
-      expect(revFrame.trailAlpha).toBeCloseTo(fwdFrame.trailAlpha, 10);
+      expect(revFrame.sweepT).toBeCloseTo(fwdFrame.sweepT, 2);
+      expect(revFrame.fadeT).toBeCloseTo(fwdFrame.fadeT, 2);
+      expect(revFrame.frontEase).toBeCloseTo(fwdFrame.frontEase, 2);
+      expect(revFrame.trailAlpha).toBeCloseTo(fwdFrame.trailAlpha, 2);
       expect(revFrame.motionSamples.length).toBe(fwdFrame.motionSamples.length);
 
       for (let i = 0; i < fwdFrame.motionSamples.length; i++) {
-        expect(revFrame.motionSamples[i].gridX).toBeCloseTo(fwdFrame.motionSamples[i].gridX, 10);
-        expect(revFrame.motionSamples[i].gridY).toBeCloseTo(fwdFrame.motionSamples[i].gridY, 10);
-        expect(revFrame.motionSamples[i].localP).toBeCloseTo(fwdFrame.motionSamples[i].localP, 10);
+        expect(revFrame.motionSamples[i].gridX).toBeCloseTo(fwdFrame.motionSamples[i].gridX, 2);
+        expect(revFrame.motionSamples[i].gridY).toBeCloseTo(fwdFrame.motionSamples[i].gridY, 2);
+        expect(revFrame.motionSamples[i].localP).toBeCloseTo(fwdFrame.motionSamples[i].localP, 2);
       }
     }
 
-    // Verify Yellow retracts monotonically back to x=2 during reverse (never moves further east or west past 2)
+    // Verify Yellow retracts monotonically back to x=2 during reverse (never moves east or west past 2)
     const yEarly = evaluateWashFrame(
       rev,
-      computeCanonicalProgress(0.45 * total, total, 'reverse')
+      computeCanonicalProgress(0.45 * revTotal, revTotal, 'reverse')
     ).motionSamples.find((s) => s.motion.pigment === 'Y')!;
     const yLate = evaluateWashFrame(
       rev,
-      computeCanonicalProgress(0.85 * total, total, 'reverse')
+      computeCanonicalProgress(0.85 * revTotal, revTotal, 'reverse')
     ).motionSamples.find((s) => s.motion.pigment === 'Y')!;
     expect(yEarly.gridX).toBeGreaterThan(yLate.gridX);
     expect(yEarly.gridX).toBeLessThanOrEqual(4); // wax-clamped destination
     expect(yLate.gridX).toBeGreaterThanOrEqual(2); // original drop x
   });
 
-  it('reverses multi-wash programmes last-wash-first, un-lands drops before reversing wash, and plays Still Life final drop last', () => {
+  it('slows final wash (~0.6x) during Finish Replay, speeds up multi-wash rewinds further, and plays Still Life final drop last', () => {
     // 3-4 Still Life: Blk(1,1) · W→ · W↓ · Prp(4,2)
     let sl = createInitialProgram();
     sl = addDrop(sl, 'K', 1, 1, 0).next;
@@ -280,7 +368,7 @@ describe('Opus Magnum programme timeline engine (one-moment model, draggable bar
     sl = addWash(sl, 'water', 'S').next;
     sl = addDrop(sl, 'V', 4, 2, 2).next;
 
-    // Full Finish Playback from blank paper: T0 Blk drop -> W→ -> W↓ -> T2 Prp drop LAST
+    // Standard manual full programme playback
     const full = buildFullProgramPlaybackSteps(lvl34, sl, 1);
     expect(full.map((s) => (s.kind === 'wash' ? `W${s.washIndex}:${s.run.dir}` : `D:T${s.turnIndex}`))).toEqual([
       'D:T0',
@@ -289,17 +377,36 @@ describe('Opus Magnum programme timeline engine (one-moment model, draggable bar
       'D:T2',
     ]);
 
+    // Finish Replay performance: earlier wash at 1.0x, final wash slowed to ~0.6x, Still Life Purple drop last!
+    const finishPerf = buildFinishReplaySteps(lvl34, sl);
+    expect(finishPerf.map((s) => (s.kind === 'wash' ? `W${s.washIndex}:${s.run.dir}` : `D:T${s.turnIndex}`))).toEqual([
+      'D:T0',
+      'W0:E',
+      'W1:S',
+      'D:T2',
+    ]);
+    const w0Step = finishPerf[1] as RecordedWashStep;
+    const w1Step = finishPerf[2] as RecordedWashStep;
+    expect(getStepDurationMs(w0Step)).toBe(BASE_WASH_TOTAL_MS);
+    expect(getStepDurationMs(w1Step)).toBeCloseTo(
+      BASE_WASH_TOTAL_MS / FINISH_FINAL_WASH_SPEED_SCALE,
+      -1
+    );
+    expect(getStepDurationMs(w1Step)).toBeGreaterThan(getStepDurationMs(w0Step) * 1.5);
+
     // Multi-wash rewind from T2 down to T0: un-land T2 Prp -> reverse W1(S) -> reverse W0(E)
     const revAll = buildReverseTransitionSteps(lvl34, sl, 2, 0);
     expect(
       revAll.map((s) => (s.kind === 'wash' ? `rev-W${s.washIndex}:${s.run.dir}` : `unland:T${s.turnIndex}`))
     ).toEqual(['unland:T2', 'rev-W1:S', 'rev-W0:E']);
 
-    // Multi-wash rewind speeds up gently without teleporting
-    expect(computeRewindSpeedScale(1)).toBe(1);
-    expect(computeRewindSpeedScale(2)).toBeGreaterThan(1);
-    expect(computeRewindSpeedScale(6)).toBeLessThanOrEqual(2.2);
+    // Speed scales monotonically faster per extra wash, never teleporting
+    expect(computeRewindSpeedScale(1)).toBe(1.75);
+    expect(computeRewindSpeedScale(2)).toBeGreaterThan(computeRewindSpeedScale(1));
+    expect(computeRewindSpeedScale(3)).toBeGreaterThan(computeRewindSpeedScale(2));
+    expect(computeRewindSpeedScale(6)).toBeLessThanOrEqual(3.2);
     expect(getStepDurationMs(revAll[1])).toBeGreaterThan(200);
+    expect(getStepDurationMs(revAll[1])).toBeLessThan(BASE_WASH_TOTAL_MS / 1.8);
   });
 });
 

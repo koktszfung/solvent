@@ -11,6 +11,7 @@ import {
 import { ProgramDrop, ProgramState, ProgramWash, hasSameInkAtCell } from '../engine/timeline';
 
 export interface TimelineViewCallbacks {
+  onFirstInteraction?: () => void;
   onSelectDrop: (dropId: number | null) => void;
   onDeleteDrop: (dropId: number) => void;
   onChangeDropInk: (dropId: number, newInk: InkId) => void;
@@ -21,6 +22,8 @@ export interface TimelineViewCallbacks {
   onDragWashStart: (washIndex: number) => void;
   onDragWashPreview: (washIndex: number, delta: -1 | 0 | 1) => void;
   onDragWashCommit: (washIndex: number, delta: -1 | 0 | 1) => void;
+  onDragWashSwapPreview: (fromIndex: number, toIndex: number) => void;
+  onDragWashSwapCommit: (fromIndex: number, toIndex: number) => void;
   onSetPlayhead: (turn: number) => void;
   onUpdateWash: (washId: number, patch: { solvent?: SolventId; dir?: Direction }) => void;
   onSwapWashes: (indexA: number, indexB: number) => void;
@@ -33,8 +36,6 @@ export interface TimelineRenderParams {
   selectedDropId: number | null;
   /** Playhead turn index in [0..washes.length] */
   playheadTurn: number;
-  /** Current playback status for subtle timeline bar feedback */
-  playbackLabel?: string | null;
   disabled: boolean;
 }
 
@@ -45,15 +46,22 @@ interface TurnColumnMetric {
   center: number;
 }
 
+interface WashGateMetric {
+  index: number;
+  left: number;
+  right: number;
+  center: number;
+}
+
 /**
  * Opus Magnum-style Programme Timeline:
- * - X axis = Time: Turn columns (T1, T2, ...) separated by vertical draggable Solvent Wash gates.
+ * - X axis = Time: Turn columns (T1, T2, ...) separated by vertical draggable Solvent Wash bars.
  * - Y axis = Ink drops: one row per drop, uniquely identified by (ink, cell).
  * - Fixed-height viewport with persistent dual-axis scroll affordances (custom scrollbar thumbs,
- *   edge fades, interactive chevrons, partial next row/col peek, and overflow count badges).
+ *   edge fades, interactive chevrons, partial next row/col peek, and floating overflow count badges).
  * - Drag any drop pill horizontally across wash gates to change its turn (with edge auto-scroll).
- * - Drag any solvent wash bar horizontally across an adjacent turn column to regroup drops
- *   relative to that wash without reordering bars (with edge auto-scroll).
+ * - Drag any solvent wash bar horizontally across an adjacent turn column to regroup drops, OR
+ *   drag it past a neighbour bar's centre to swap wash order (neighbour slides aside; drops keep turns).
  * - Tappable turn headers smoothly animate forward or rewind in exact time-reversal.
  */
 export class OpusTimelineView {
@@ -64,11 +72,11 @@ export class OpusTimelineView {
   private readonly popoverEl: HTMLElement;
   private readonly dragGhostEl: HTMLElement;
 
-  // Header playhead readout + overflow count badges
-  private readonly playheadBadgeEl: HTMLElement;
-  private readonly playbackStateEl: HTMLElement;
+  // Floating overflow count badges & one-time first-interaction retiming hint
   private readonly rowsBadgeEl: HTMLElement;
   private readonly turnsBadgeEl: HTMLElement;
+  private readonly firstHintEl: HTMLElement;
+  private firstHintTimerId: number | null = null;
 
   // Scroll affordance chevrons & persistent custom scrollbar thumbs
   private readonly chevLeftEl: HTMLButtonElement;
@@ -87,23 +95,13 @@ export class OpusTimelineView {
   private openInkPopoverDropId: number | null = null;
   private lastParams: TimelineRenderParams | null = null;
   private isDraggingHorizontal = false;
+  private pendingScrollTarget: { top: number; left: number; expiresAt: number } | null = null;
 
   constructor(host: HTMLElement, callbacks: TimelineViewCallbacks) {
     this.host = host;
     this.callbacks = callbacks;
 
     this.host.innerHTML = `
-      <div class="om-bar" id="om-bar">
-        <div class="om-bar-left">
-          <span class="om-playhead-badge" id="om-playhead-badge">T1</span>
-          <span class="om-playback-pill hidden" id="om-playback-pill"></span>
-        </div>
-        <div class="om-scroll-meta" id="om-scroll-meta">
-          <span class="om-count-badge hidden" id="om-rows-badge"></span>
-          <span class="om-count-badge hidden" id="om-turns-badge"></span>
-        </div>
-      </div>
-
       <div class="om-viewport" id="om-viewport">
         <div class="om-scroll-wrap" id="om-scroll-wrap">
           <div class="om-grid" id="om-grid" role="grid" aria-label="Programme timeline"></div>
@@ -126,6 +124,13 @@ export class OpusTimelineView {
           <div class="om-sb-thumb" id="om-sb-h-thumb"></div>
         </div>
 
+        <div class="om-float-meta" id="om-float-meta" aria-hidden="true">
+          <span class="om-count-badge hidden" id="om-rows-badge"></span>
+          <span class="om-count-badge hidden" id="om-turns-badge"></span>
+        </div>
+
+        <div class="om-first-hint hidden" id="om-first-hint" role="status" aria-live="polite"></div>
+
         <div class="om-wash-drag-ghost hidden" id="om-wash-drag-ghost" aria-hidden="true"></div>
       </div>
 
@@ -138,10 +143,9 @@ export class OpusTimelineView {
     this.popoverEl = this.host.querySelector<HTMLElement>('#om-popover')!;
     this.dragGhostEl = this.host.querySelector<HTMLElement>('#om-wash-drag-ghost')!;
 
-    this.playheadBadgeEl = this.host.querySelector<HTMLElement>('#om-playhead-badge')!;
-    this.playbackStateEl = this.host.querySelector<HTMLElement>('#om-playback-pill')!;
     this.rowsBadgeEl = this.host.querySelector<HTMLElement>('#om-rows-badge')!;
     this.turnsBadgeEl = this.host.querySelector<HTMLElement>('#om-turns-badge')!;
+    this.firstHintEl = this.host.querySelector<HTMLElement>('#om-first-hint')!;
 
     this.chevLeftEl = this.host.querySelector<HTMLButtonElement>('#om-chev-left')!;
     this.chevRightEl = this.host.querySelector<HTMLButtonElement>('#om-chev-right')!;
@@ -151,6 +155,15 @@ export class OpusTimelineView {
     this.sbVThumbEl = this.host.querySelector<HTMLElement>('#om-sb-v-thumb')!;
     this.sbHEl = this.host.querySelector<HTMLElement>('#om-sb-h')!;
     this.sbHThumbEl = this.host.querySelector<HTMLElement>('#om-sb-h-thumb')!;
+
+    // Notify host on first timeline interaction so retiming instructions appear once only
+    this.host.addEventListener(
+      'pointerdown',
+      () => {
+        this.callbacks.onFirstInteraction?.();
+      },
+      { capture: true }
+    );
 
     // Interactive chevron buttons
     this.chevLeftEl.addEventListener('click', () => {
@@ -194,6 +207,27 @@ export class OpusTimelineView {
     });
   }
 
+  public showFirstInteractionHint(text: string, durationMs = 3800): void {
+    if (this.firstHintTimerId !== null) {
+      window.clearTimeout(this.firstHintTimerId);
+      this.firstHintTimerId = null;
+    }
+    this.firstHintEl.textContent = text;
+    this.firstHintEl.classList.remove('hidden');
+    this.firstHintTimerId = window.setTimeout(() => {
+      this.firstHintTimerId = null;
+      this.firstHintEl.classList.add('hidden');
+    }, durationMs);
+  }
+
+  public hideFirstInteractionHint(): void {
+    if (this.firstHintTimerId !== null) {
+      window.clearTimeout(this.firstHintTimerId);
+      this.firstHintTimerId = null;
+    }
+    this.firstHintEl.classList.add('hidden');
+  }
+
   public closePopovers(): void {
     if (this.openWashPopoverId !== null || this.openInkPopoverDropId !== null) {
       this.openWashPopoverId = null;
@@ -204,11 +238,11 @@ export class OpusTimelineView {
   }
 
   /**
-   * Reveal a drop's row vertically and its pill's turn column horizontally in ONE atomic scrollTo
-   * (separate smooth scrollTo calls for top and left cancel each other in Chromium/WebKit).
+   * Reveal a drop's row vertically and its pill's turn column horizontally in ONE atomic scrollTo.
+   * Tracks `pendingScrollTarget` so an in-flight smooth scroll is never reverted by a re-render.
    */
   public scrollToDrop(dropId: number, smooth = true): void {
-    requestAnimationFrame(() => {
+    const applyReveal = () => {
       const wrap = this.scrollWrapEl;
       const label = this.gridEl.querySelector<HTMLElement>(`.om-row-label[data-drop-row="${dropId}"]`);
       const token = this.gridEl.querySelector<HTMLElement>(`.om-drop-token[data-drop-token="${dropId}"]`);
@@ -219,14 +253,26 @@ export class OpusTimelineView {
       if (nextTop !== null || nextLeft !== null) {
         const finalTop = nextTop ?? wrap.scrollTop;
         const finalLeft = nextLeft ?? wrap.scrollLeft;
-        wrap.scrollTo({
+        this.pendingScrollTarget = {
           top: finalTop,
           left: finalLeft,
-          behavior: smooth ? 'smooth' : 'auto',
-        });
+          expiresAt: performance.now() + 420,
+        };
+        if (smooth) {
+          wrap.scrollTo({
+            top: finalTop,
+            left: finalLeft,
+            behavior: 'smooth',
+          });
+        } else {
+          wrap.scrollTop = finalTop;
+          wrap.scrollLeft = finalLeft;
+        }
       }
       this.updateScrollAffordances();
-    });
+    };
+
+    requestAnimationFrame(applyReveal);
   }
 
   /**
@@ -238,6 +284,11 @@ export class OpusTimelineView {
       const th = this.gridEl.querySelector<HTMLElement>(`.om-turn-head[data-turn-col="${turnIndex}"]`);
       const nextLeft = th ? this.computeHorizontalRevealTarget(th) : null;
       if (nextLeft !== null) {
+        this.pendingScrollTarget = {
+          top: wrap.scrollTop,
+          left: nextLeft,
+          expiresAt: performance.now() + 420,
+        };
         wrap.scrollTo({
           top: wrap.scrollTop,
           left: nextLeft,
@@ -264,8 +315,8 @@ export class OpusTimelineView {
     const wrapRect = wrap.getBoundingClientRect();
     const elRect = el.getBoundingClientRect();
 
-    const visibleTop = wrapRect.top + headH + 4;
-    const visibleBottom = wrapRect.bottom - 14;
+    const visibleTop = wrapRect.top + headH + 2;
+    const visibleBottom = wrapRect.bottom - 10;
 
     let nextTop = wrap.scrollTop;
     if (elRect.top < visibleTop) {
@@ -363,7 +414,7 @@ export class OpusTimelineView {
       this.sbHThumbEl.style.transform = `translate3d(${offset}px, 0, 0)`;
     }
 
-    // Live overflow count badges ("4 of 8 rows", "T5 of T7")
+    // Floating overflow count badges (shown ONLY when scrolling is active)
     const params = this.lastParams;
     if (!params || (params.program.drops.length === 0 && params.program.washes.length === 0)) {
       this.rowsBadgeEl.classList.add('hidden');
@@ -383,7 +434,6 @@ export class OpusTimelineView {
       const rowEls = this.gridEl.querySelectorAll<HTMLElement>('.om-row-label');
       rowEls.forEach((el, idx) => {
         const r = el.getBoundingClientRect();
-        // Count rows whose majority (>=50%) is visible
         const overlap = Math.min(r.bottom, visBot) - Math.max(r.top, visTop);
         if (overlap >= r.height * 0.48) {
           visibleCount++;
@@ -429,25 +479,11 @@ export class OpusTimelineView {
     // Don't tear down DOM mid-horizontal-drag!
     if (this.isDraggingHorizontal) return;
 
-    const { program, level, selectedDropId, playheadTurn, playbackLabel, disabled } = params;
+    const { program, level, selectedDropId, playheadTurn, disabled } = params;
     const washes = program.washes;
     const drops = program.drops;
     const turnCount = washes.length + 1;
     const activeTurn = Math.max(0, Math.min(washes.length, playheadTurn));
-    const remainingWashes = washes.length - activeTurn;
-
-    // Update playhead status bar (transport lives in thumb-sized control row)
-    this.playheadBadgeEl.textContent =
-      turnCount > 1 ? `T${activeTurn + 1} / T${turnCount}` : 'T1';
-    this.playheadBadgeEl.classList.toggle('has-future', remainingWashes > 0);
-
-    if (playbackLabel) {
-      this.playbackStateEl.textContent = playbackLabel;
-      this.playbackStateEl.classList.remove('hidden');
-    } else {
-      this.playbackStateEl.textContent = '';
-      this.playbackStateEl.classList.add('hidden');
-    }
 
     // Close popovers if their target no longer exists
     if (
@@ -465,28 +501,13 @@ export class OpusTimelineView {
       this.popoverEl.classList.add('hidden');
     }
 
-    // Preserve scroll offsets across re-renders (0 is valid — never coerce via ||)
-    const prevTop = this.scrollWrapEl.scrollTop;
-    const prevLeft = this.scrollWrapEl.scrollLeft;
+    // Preserve scroll offsets across re-renders (respecting any active scrollToDrop target)
+    const now = performance.now();
+    const usePending = this.pendingScrollTarget && now < this.pendingScrollTarget.expiresAt;
+    const prevTop = usePending ? this.pendingScrollTarget!.top : this.scrollWrapEl.scrollTop;
+    const prevLeft = usePending ? this.pendingScrollTarget!.left : this.scrollWrapEl.scrollLeft;
 
     this.gridEl.innerHTML = '';
-
-    // Empty state: serene single-turn prompt inside fixed viewport
-    if (drops.length === 0 && washes.length === 0) {
-      this.gridEl.className = 'om-grid is-empty';
-      this.gridEl.style.gridTemplateColumns = '';
-      this.gridEl.innerHTML = `
-        <div class="om-empty-state">
-          <span class="om-empty-badge">T1</span>
-          <span class="om-empty-copy">Tap paper to drop ink · drag pills or wash bars to retime</span>
-        </div>
-      `;
-      this.scrollWrapEl.scrollTop = 0;
-      this.scrollWrapEl.scrollLeft = 0;
-      this.updateScrollAffordances();
-      return;
-    }
-
     this.gridEl.className = 'om-grid';
 
     // Build CSS Grid column template:
@@ -501,7 +522,8 @@ export class OpusTimelineView {
     this.gridEl.style.gridTemplateColumns = colTracks.join(' ');
 
     // ------------------------------------------------------------------------
-    // HEADER ROW: Drops label + Turn headers (T1..Tn) + Draggable Wash gates
+    // HEADER ROW: Drops label + Turn headers (T1..Tn) + Draggable/Swappable Wash bars
+    // Rendered consistently even when empty (zero floating T1 duplicate, zero instruction line!)
     // ------------------------------------------------------------------------
     const cornerHead = document.createElement('div');
     cornerHead.className = 'om-cell om-corner-head';
@@ -521,11 +543,11 @@ export class OpusTimelineView {
       th.dataset.turnCol = String(t);
       th.textContent = `T${t + 1}`;
       th.title = isActiveTurn
-        ? `Playhead is at Turn ${t + 1}`
+        ? `Turn ${t + 1}`
         : t > activeTurn
-          ? `Animate washes forward to Turn ${t + 1}`
-          : `Rewind playhead to Turn ${t + 1}`;
-      th.disabled = disabled;
+          ? `Step forward to Turn ${t + 1}`
+          : `Rewind to Turn ${t + 1}`;
+      th.disabled = disabled || washes.length === 0;
       th.addEventListener('click', () => {
         this.closePopovers();
         this.callbacks.onSetPlayhead(t);
@@ -549,7 +571,7 @@ export class OpusTimelineView {
         pill.dataset.washIndex = String(t);
         const sChar = w.solvent === 'water' ? 'W' : 'E';
         pill.innerHTML = `<span class="om-wash-text">${sChar}${DIR_META[w.dir].arrow}</span>`;
-        pill.title = `Wash ${t + 1}: ${SOLVENT_META[w.solvent].name} ${DIR_META[w.dir].arrow} · Drag horizontally to shift cut, or tap to edit`;
+        pill.title = `${SOLVENT_META[w.solvent].name} ${DIR_META[w.dir].arrow}`;
         pill.disabled = disabled;
 
         if (!disabled) {
@@ -583,10 +605,7 @@ export class OpusTimelineView {
       swatchBtn.type = 'button';
       swatchBtn.className = `om-swatch-btn${drop.turn !== activeTurn ? ' is-ghost-swatch' : ''}`;
       swatchBtn.style.setProperty('--drop-color', inkMeta.swatchColor);
-      swatchBtn.title =
-        level.inks.length > 1
-          ? `${inkMeta.name} — tap swatch to swap ink`
-          : `${inkMeta.name}`;
+      swatchBtn.title = level.inks.length > 1 ? `${inkMeta.name} — change ink` : `${inkMeta.name}`;
       swatchBtn.setAttribute('aria-label', `${inkMeta.name} ink at ${coord}`);
       swatchBtn.disabled = disabled;
       swatchBtn.addEventListener('click', (ev) => {
@@ -603,7 +622,7 @@ export class OpusTimelineView {
       nameBtn.type = 'button';
       nameBtn.className = 'om-row-select-btn';
       nameBtn.innerHTML = `<span class="om-row-ink">${inkMeta.shortName}</span><span class="om-row-coord">${coord}</span>`;
-      nameBtn.title = `${inkMeta.name} at ${coord} (Turn ${drop.turn + 1}) — tap to select`;
+      nameBtn.title = `${inkMeta.name} ${coord} (T${drop.turn + 1})`;
       nameBtn.disabled = disabled;
       nameBtn.addEventListener('click', () => {
         this.closePopovers();
@@ -628,7 +647,7 @@ export class OpusTimelineView {
       labelCell.appendChild(delBtn);
       this.gridEl.appendChild(labelCell);
 
-      // Turn slots + draggable vertical wash gate dividers for this drop row
+      // Turn slots + draggable/swappable vertical wash gate dividers for this drop row
       for (let t = 0; t < turnCount; t++) {
         const isPlayheadCol = t === activeTurn;
         const slotCell = document.createElement('div');
@@ -640,18 +659,18 @@ export class OpusTimelineView {
 
         if (t === drop.turn) {
           const token = document.createElement('div');
-          token.className = `om-drop-token${isSelected ? ' is-selected' : ''}${
-            drop.turn !== activeTurn ? ' is-ghost-token' : ''
-          }`;
+          const phaseClass = isFutureDrop
+            ? ' is-future-token'
+            : isPastDrop
+              ? ' is-past-token'
+              : '';
+          token.className = `om-drop-token${isSelected ? ' is-selected' : ''}${phaseClass}`;
           token.dataset.dropToken = String(drop.id);
           token.dataset.turn = String(t);
           token.style.setProperty('--drop-color', inkMeta.swatchColor);
           token.setAttribute('role', 'button');
           token.setAttribute('aria-pressed', String(isSelected));
-          token.setAttribute(
-            'aria-label',
-            `${inkMeta.name} ${coord} in Turn ${t + 1}. Tap to select, or drag horizontally across washes to retime.`
-          );
+          token.setAttribute('aria-label', `${inkMeta.name} ${coord} in Turn ${t + 1}`);
           token.innerHTML = `<span class="om-token-grip" aria-hidden="true"></span>`;
 
           if (!disabled) {
@@ -684,7 +703,7 @@ export class OpusTimelineView {
           }${t >= activeTurn ? ' is-future' : ''}${t === activeTurn ? ' is-next-wash' : ''}`;
           divider.dataset.washCol = String(t);
           divider.dataset.washId = String(w.id);
-          divider.title = `Drag ${SOLVENT_META[w.solvent].name} ${DIR_META[w.dir].arrow} bar horizontally to regroup turns`;
+          divider.title = `${SOLVENT_META[w.solvent].name} ${DIR_META[w.dir].arrow}`;
           if (!disabled) {
             this.attachWashBarDrag(divider, w, t, washes.length, level, false);
           }
@@ -738,6 +757,25 @@ export class OpusTimelineView {
       const left = r.left - wrapRect.left + scrollLeft;
       const right = r.right - wrapRect.left + scrollLeft;
       metrics.push({ turn: t, left, right, center: (left + right) / 2 });
+    }
+    return metrics;
+  }
+
+  /**
+   * Measure every wash gate column's content-space X coordinates relative to `scrollWrapEl`
+   * so dragging a wash bar past a neighbour's centre slides that neighbour aside cleanly.
+   */
+  private measureWashGatesInContentSpace(washCount: number): WashGateMetric[] {
+    const wrapRect = this.scrollWrapEl.getBoundingClientRect();
+    const scrollLeft = this.scrollWrapEl.scrollLeft;
+    const metrics: WashGateMetric[] = [];
+    for (let w = 0; w < washCount; w++) {
+      const wh = this.gridEl.querySelector<HTMLElement>(`.om-wash-head[data-wash-col="${w}"]`);
+      if (!wh) continue;
+      const r = wh.getBoundingClientRect();
+      const left = r.left - wrapRect.left + scrollLeft;
+      const right = r.right - wrapRect.left + scrollLeft;
+      metrics.push({ index: w, left, right, center: (left + right) / 2 });
     }
     return metrics;
   }
@@ -957,10 +995,13 @@ export class OpusTimelineView {
   }
 
   /**
-   * Draggable Solvent Bar: drag any wash pill or vertical wash divider horizontally across
-   * an adjacent turn column (T_{wIdx} to the left or T_{wIdx+1} to the right) to regroup all
-   * drops in that turn relative to this wash in one gesture, without ever crossing another bar.
-   * Short tap on the wash pill opens the wash edit/swap/delete popover.
+   * Draggable & Swappable Solvent Bar (§7):
+   * - Dragging past a neighbour wash bar's centre SWAPS their order: the neighbour bar smoothly
+   *   slides aside into the vacated slot, drops keep their exact turns, board re-simulates live,
+   *   and playhead turn stays unchanged.
+   * - Dragging only across an adjacent turn column (without crossing a neighbour bar) regroups
+   *   drops in that turn relative to this wash.
+   * - Short tap opens the wash edit/swap/delete popover.
    */
   private attachWashBarDrag(
     handleEl: HTMLElement,
@@ -985,36 +1026,32 @@ export class OpusTimelineView {
       let lastClientX = startX;
       let mode: 'pending' | 'dragging' | 'scrolling' = 'pending';
       let currentDelta: -1 | 0 | 1 = 0;
+      let currentSwapTarget: number = washIndex;
 
       const turnCols = this.measureTurnColumnsInContentSpace(totalWashes);
+      const gateMetrics = this.measureWashGatesInContentSpace(totalWashes);
       const leftCol = turnCols.find((c) => c.turn === washIndex);
       const rightCol = turnCols.find((c) => c.turn === washIndex + 1);
-      const gateEl = this.gridEl.querySelector<HTMLElement>(
-        `.om-wash-head[data-wash-col="${washIndex}"]`
-      );
-      const wrapRect0 = this.scrollWrapEl.getBoundingClientRect();
-      const gateCenterContentX = gateEl
-        ? gateEl.getBoundingClientRect().left +
-          gateEl.getBoundingClientRect().width / 2 -
-          wrapRect0.left +
-          this.scrollWrapEl.scrollLeft
+      const thisGate = gateMetrics.find((g) => g.index === washIndex);
+      const gateCenterContentX = thisGate
+        ? thisGate.center
         : leftCol && rightCol
           ? (leftCol.right + rightCol.left) / 2
           : 0;
 
-      const minBoundContentX = leftCol ? leftCol.left + 4 : gateCenterContentX - 34;
-      const maxBoundContentX = rightCol ? rightCol.right - 4 : gateCenterContentX + 34;
+      const firstColLeft = turnCols[0]?.left ?? gateCenterContentX - 40;
+      const lastColRight = turnCols[turnCols.length - 1]?.right ?? gateCenterContentX + 40;
       const leftSnapThreshold = leftCol ? leftCol.center : gateCenterContentX - 18;
       const rightSnapThreshold = rightCol ? rightCol.center : gateCenterContentX + 18;
 
-      const setSweepHighlight = (delta: -1 | 0 | 1, wallSide: 'left' | 'right' | null) => {
+      const clearSweepHighlight = () => {
         this.gridEl.querySelectorAll('.is-wash-sweep-target').forEach((el) => {
           el.classList.remove('is-wash-sweep-target', 'sweep-right', 'sweep-left');
         });
-        this.gridEl.querySelectorAll('.is-wall-bump').forEach((el) => {
-          el.classList.remove('is-wall-bump');
-        });
+      };
 
+      const setSweepHighlight = (delta: -1 | 0 | 1) => {
+        clearSweepHighlight();
         if (delta !== 0) {
           const sweptTurn = delta === 1 ? washIndex + 1 : washIndex;
           const dirClass = delta === 1 ? 'sweep-left' : 'sweep-right';
@@ -1022,16 +1059,58 @@ export class OpusTimelineView {
             .querySelectorAll(`[data-turn-col="${sweptTurn}"]`)
             .forEach((el) => el.classList.add('is-wash-sweep-target', dirClass));
         }
+      };
 
-        if (wallSide === 'left' && washIndex > 0) {
-          this.gridEl
-            .querySelectorAll(`[data-wash-col="${washIndex - 1}"]`)
-            .forEach((el) => el.classList.add('is-wall-bump'));
-        } else if (wallSide === 'right' && washIndex < totalWashes - 1) {
-          this.gridEl
-            .querySelectorAll(`[data-wash-col="${washIndex + 1}"]`)
-            .forEach((el) => el.classList.add('is-wall-bump'));
+      const applyNeighbourSlideTransforms = (targetIndex: number) => {
+        for (let k = 0; k < totalWashes; k++) {
+          if (k === washIndex) continue;
+          let shiftPx = 0;
+          if (targetIndex > washIndex && k > washIndex && k <= targetIndex) {
+            const fromG = gateMetrics[k];
+            const toG = gateMetrics[k - 1];
+            if (fromG && toG) shiftPx = toG.center - fromG.center;
+          } else if (targetIndex < washIndex && k >= targetIndex && k < washIndex) {
+            const fromG = gateMetrics[k];
+            const toG = gateMetrics[k + 1];
+            if (fromG && toG) shiftPx = toG.center - fromG.center;
+          }
+          const els = this.gridEl.querySelectorAll<HTMLElement>(`[data-wash-col="${k}"]`);
+          els.forEach((el) => {
+            if (shiftPx !== 0) {
+              el.style.transform = `translate3d(${Math.round(shiftPx)}px, 0, 0)`;
+              el.classList.add('is-swap-shifted');
+            } else {
+              el.style.transform = '';
+              el.classList.remove('is-swap-shifted');
+            }
+          });
         }
+      };
+
+      const clearNeighbourSlideTransforms = () => {
+        this.gridEl.querySelectorAll<HTMLElement>('[data-wash-col]').forEach((el) => {
+          el.style.transform = '';
+          el.classList.remove('is-swap-shifted');
+        });
+      };
+
+      const resolveSwapTarget = (pointerContentX: number): number => {
+        if (totalWashes <= 1) return washIndex;
+        let target = washIndex;
+        if (pointerContentX > gateCenterContentX) {
+          for (let j = washIndex + 1; j < gateMetrics.length; j++) {
+            if (pointerContentX >= gateMetrics[j].center) {
+              target = j;
+            }
+          }
+        } else if (pointerContentX < gateCenterContentX) {
+          for (let j = washIndex - 1; j >= 0; j--) {
+            if (pointerContentX <= gateMetrics[j].center) {
+              target = j;
+            }
+          }
+        }
+        return target;
       };
 
       const applyWashDragFrame = () => {
@@ -1039,20 +1118,34 @@ export class OpusTimelineView {
         const labelW = this.getStickyLabelWidth();
         const pointerContentX = lastClientX - wrapRect.left + this.scrollWrapEl.scrollLeft;
 
-        // Clamp strictly between leftTurn's left edge and rightTurn's right edge (never crossing neighbour bars!)
-        let wallSide: 'left' | 'right' | null = null;
-        let visualContentX = pointerContentX;
-        if (pointerContentX < minBoundContentX) {
-          visualContentX = minBoundContentX - Math.min(6, (minBoundContentX - pointerContentX) * 0.2);
-          wallSide = 'left';
-        } else if (pointerContentX > maxBoundContentX) {
-          visualContentX = maxBoundContentX + Math.min(6, (pointerContentX - maxBoundContentX) * 0.2);
-          wallSide = 'right';
-        }
-
+        // Free to drag across all wash bars within timeline bounds
+        const visualContentX = Math.max(
+          firstColLeft + 4,
+          Math.min(lastColRight - 4, pointerContentX)
+        );
         const viewportX = visualContentX - this.scrollWrapEl.scrollLeft;
         const clampedViewportX = Math.max(labelW + 2, Math.min(wrapRect.width - 4, viewportX));
         this.dragGhostEl.style.left = `${clampedViewportX}px`;
+
+        const nextSwapTarget = resolveSwapTarget(pointerContentX);
+        if (nextSwapTarget !== washIndex) {
+          // SWAP MODE: neighbour slides aside; drops keep their turns!
+          clearSweepHighlight();
+          applyNeighbourSlideTransforms(nextSwapTarget);
+          currentDelta = 0;
+          if (nextSwapTarget !== currentSwapTarget) {
+            currentSwapTarget = nextSwapTarget;
+            this.callbacks.onDragWashSwapPreview(washIndex, currentSwapTarget);
+          }
+          return;
+        }
+
+        // Between neighbour bars -> reset slides and evaluate single-turn regroup delta
+        if (currentSwapTarget !== washIndex) {
+          currentSwapTarget = washIndex;
+          clearNeighbourSlideTransforms();
+          this.callbacks.onDragWashSwapPreview(washIndex, washIndex);
+        }
 
         let nextDelta: -1 | 0 | 1 = 0;
         if (pointerContentX < leftSnapThreshold) {
@@ -1061,7 +1154,7 @@ export class OpusTimelineView {
           nextDelta = 1;
         }
 
-        setSweepHighlight(nextDelta, wallSide);
+        setSweepHighlight(nextDelta);
 
         if (nextDelta !== currentDelta) {
           currentDelta = nextDelta;
@@ -1126,12 +1219,17 @@ export class OpusTimelineView {
         this.gridEl.querySelectorAll('.is-dragging-wash').forEach((el) => {
           el.classList.remove('is-dragging-wash');
         });
-        setSweepHighlight(0, null);
+        clearSweepHighlight();
+        clearNeighbourSlideTransforms();
 
         if (mode === 'dragging') {
           this.isDraggingHorizontal = false;
-          const finalDelta: -1 | 0 | 1 = canceled ? 0 : currentDelta;
-          this.callbacks.onDragWashCommit(washIndex, finalDelta);
+          if (!canceled && currentSwapTarget !== washIndex) {
+            this.callbacks.onDragWashSwapCommit(washIndex, currentSwapTarget);
+          } else {
+            const finalDelta: -1 | 0 | 1 = canceled ? 0 : currentDelta;
+            this.callbacks.onDragWashCommit(washIndex, finalDelta);
+          }
         } else if (mode === 'pending' && !canceled) {
           // Short tap on wash pill (or divider) opens the wash edit/swap/delete popover
           const anchor = isHeaderPill
@@ -1189,7 +1287,7 @@ export class OpusTimelineView {
         const b = document.createElement('button');
         b.type = 'button';
         b.className = `om-pop-btn${solv === wash.solvent ? ' active' : ''}`;
-        b.textContent = SOLVENT_META[solv].formula;
+        b.textContent = SOLVENT_META[solv].name;
         b.addEventListener('click', () => {
           this.callbacks.onUpdateWash(wash.id, { solvent: solv });
         });
@@ -1285,7 +1383,7 @@ export class OpusTimelineView {
 
     const title = document.createElement('span');
     title.className = 'om-pop-title';
-    title.textContent = `Ink at ${formatCoord(drop.x, drop.y)}`;
+    title.textContent = `${formatCoord(drop.x, drop.y)}`;
     this.popoverEl.appendChild(title);
 
     const group = document.createElement('div');
@@ -1298,8 +1396,8 @@ export class OpusTimelineView {
       b.className = `om-pop-btn${inkId === drop.ink ? ' active' : ''}`;
       b.disabled = occupied;
       b.title = occupied
-        ? `${meta.name} is already placed at ${formatCoord(drop.x, drop.y)}`
-        : `Switch to ${meta.name}`;
+        ? `${meta.name} is already at ${formatCoord(drop.x, drop.y)}`
+        : meta.name;
       b.innerHTML = `<span class="om-pop-swatch" style="background:${meta.swatchColor}"></span>${meta.shortName}`;
       b.addEventListener('click', () => {
         this.closePopovers();
