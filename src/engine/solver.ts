@@ -10,12 +10,13 @@ import {
   pigmentSpeed,
 } from './types';
 import {
-  applyAction,
+  boardPigmentTotals,
   boardsMatch,
-  createEmptyBoard,
+  checkDropLegality,
+  createBoardFromLevel,
   createTargetBoard,
-  hasSameInkSameCell,
   simulateWash,
+  tryReplayActions,
 } from './simulator';
 
 export interface InkMultiset {
@@ -37,6 +38,7 @@ export interface SolverSolution {
   usesEthanol: boolean;
   usesWax: boolean;
   usesEdgeClamp: boolean;
+  usesQueue: boolean;
   distinctTimingSlots: number;
 }
 
@@ -52,10 +54,12 @@ export interface SolveResult {
   allOptimalUseWater: boolean;
   allOptimalUseEthanol: boolean;
   allOptimalUseWax: boolean;
+  allOptimalUseQueue: boolean;
+  anyOptimalUsesQueue: boolean;
   allOptimalUseUnwashed: boolean;
   anyOptimalUsesUnwashed: boolean;
   anyOptimalUsesEdgeClamp: boolean;
-  /** Number of distinct valid ink multisets that match target pigment totals */
+  /** Number of distinct valid ink multisets that match target-minus-printed pigment totals */
   validMultisetCount: number;
   searchMs: number;
   searchedUpToRuns: number;
@@ -66,7 +70,7 @@ export interface SolveOptions {
   maxSampleSolutions?: number;
   /** Optional upper bound on total moves to search (defaults to Infinity) */
   maxPar?: number;
-  /** Optional: forbid unwashed final dots (used to verify no wash-ending solution exists near par) */
+  /** Optional: forbid unwashed final dots */
   disallowUnwashed?: boolean;
 }
 
@@ -80,26 +84,27 @@ const INK_PIGMENT_INDICES: readonly (readonly number[])[] = [
 
 /**
  * Exact closed-form enumeration of all ink multisets whose pigment totals
- * equal (TB, TP, TY) using only `allowedInks`.
+ * equal (dB, dP, dY) using only `allowedInks`.
  */
 export function enumerateInkMultisets(
-  TB: number,
-  TP: number,
-  TY: number,
+  dB: number,
+  dP: number,
+  dY: number,
   allowedInks: readonly InkId[]
 ): InkMultiset[] {
+  if (dB < 0 || dP < 0 || dY < 0) return [];
   const allowK = allowedInks.includes('K');
   const allowG = allowedInks.includes('G');
   const allowV = allowedInks.includes('V');
   const allowO = allowedInks.includes('O');
 
-  const maxK = allowK ? Math.min(TB, TP, TY) : 0;
+  const maxK = allowK ? Math.min(dB, dP, dY) : 0;
   const results: InkMultiset[] = [];
 
   for (let nK = 0; nK <= maxK; nK++) {
-    const rB = TB - nK;
-    const rP = TP - nK;
-    const rY = TY - nK;
+    const rB = dB - nK;
+    const rP = dP - nK;
+    const rY = dY - nK;
     const sum = rB + rP + rY;
     if ((sum & 1) !== 0) continue;
     const half = sum >> 1;
@@ -127,8 +132,6 @@ interface ViableDot {
   inkIdx: number;
   slot: number; // timing slot 0..k
   cell: number;
-  slots: number[]; // target slot indices touched by this dot
-  mask: bigint;
 }
 
 function buildRunList(level: LevelDef): RunAction[] {
@@ -141,10 +144,17 @@ function buildRunList(level: LevelDef): RunAction[] {
   return runs;
 }
 
-function precomputeTransitions(
+/**
+ * For each run rIdx, pigment pIdx, and cell c, precompute the array of cells reachable
+ * in 0..maxFreeSteps(rIdx, pIdx, c) along dir(rIdx) (stopping before wax/edge).
+ * When total pigment count for pIdx === 1, queuing is impossible so only the final
+ * cell (exact maxFreeSteps) is reachable!
+ */
+function precomputeStepSets(
   level: LevelDef,
-  runs: RunAction[]
-): Uint8Array[][] {
+  runs: RunAction[],
+  canQueueByPigment: readonly boolean[]
+): number[][][][] {
   const { width, height } = level;
   const numCells = width * height;
   const wax = new Uint8Array(numCells);
@@ -152,49 +162,58 @@ function precomputeTransitions(
     wax[wy * width + wx] = 1;
   }
 
-  const tables: Uint8Array[][] = [];
+  // stepSets[rIdx][pIdx][c] = list of possible next cell indices after run rIdx
+  const stepSets: number[][][][] = [];
   for (const run of runs) {
     const { dx, dy } = DIR_META[run.dir];
-    const perPigment: Uint8Array[] = [];
+    const perPigment: number[][][] = [];
     for (let pIdx = 0; pIdx < 3; pIdx++) {
       const p = PIGMENTS[pIdx];
-      const steps = pigmentSpeed(run.solvent, p);
-      const arr = new Uint8Array(numCells);
+      const maxSteps = pigmentSpeed(run.solvent, p);
+      const canQueue = canQueueByPigment[pIdx];
+      const perCell: number[][] = new Array(numCells);
       for (let y = 0; y < height; y++) {
         for (let x = 0; x < width; x++) {
           const c = y * width + x;
           if (wax[c]) {
-            arr[c] = c;
+            perCell[c] = [];
             continue;
           }
+          const cellsReached: number[] = [];
+          if (canQueue) cellsReached.push(c);
           let cx = x;
           let cy = y;
-          for (let s = 0; s < steps; s++) {
+          for (let s = 0; s < maxSteps; s++) {
             const nx = cx + dx;
             const ny = cy + dy;
             if (nx < 0 || nx >= width || ny < 0 || ny >= height) break;
             if (wax[ny * width + nx]) break;
             cx = nx;
             cy = ny;
+            if (canQueue) cellsReached.push(cy * width + cx);
           }
-          arr[c] = cy * width + cx;
+          if (!canQueue) {
+            cellsReached.push(cy * width + cx);
+          }
+          perCell[c] = cellsReached;
         }
       }
-      perPigment.push(arr);
+      perPigment.push(perCell);
     }
-    tables.push(perPigment);
+    stepSets.push(perPigment);
   }
-  return tables;
+  return stepSets;
 }
 
 function inspectSolution(level: LevelDef, actions: GameAction[]): SolverSolution {
-  let board = createEmptyBoard(level.width, level.height, level.wax);
+  let board = createBoardFromLevel(level);
   let dots = 0;
   let runs = 0;
   let usesWater = false;
   let usesEthanol = false;
   let usesWax = false;
   let usesEdgeClamp = false;
+  let usesQueue = false;
 
   const timingSlotsUsed = new Set<number>();
   let currentSlot = 0;
@@ -203,7 +222,19 @@ function inspectSolution(level: LevelDef, actions: GameAction[]): SolverSolution
     if (act.type === 'dot') {
       dots++;
       timingSlotsUsed.add(currentSlot);
-      board = applyAction(board, act);
+      const check = checkDropLegality(board, act.ink, act.x, act.y);
+      if (!check.legal) {
+        throw new Error(`Invalid action during inspectSolution at (${act.x}, ${act.y})`);
+      }
+      const next = {
+        width: board.width,
+        height: board.height,
+        cells: board.cells.map((c) => ({ ...c })),
+        wax: board.wax.slice(),
+      };
+      const cell = next.cells[act.y * board.width + act.x];
+      for (const p of INK_META[act.ink].pigments) cell[p] = true;
+      board = next;
     } else {
       runs++;
       currentSlot++;
@@ -212,6 +243,7 @@ function inspectSolution(level: LevelDef, actions: GameAction[]): SolverSolution
       const res = simulateWash(board, act);
       if (res.hitAnyWax) usesWax = true;
       if (res.hitAnyEdge) usesEdgeClamp = true;
+      if (res.hitAnyQueue) usesQueue = true;
       board = res.nextBoard;
     }
   }
@@ -234,13 +266,18 @@ function inspectSolution(level: LevelDef, actions: GameAction[]): SolverSolution
     usesEthanol,
     usesWax,
     usesEdgeClamp,
+    usesQueue,
     distinctTimingSlots: timingSlotsUsed.size,
   };
 }
 
 /**
- * Exhaustive solver using pigment conservation + suffix run-sequence decomposition.
- * Mathematically sound and complete over the full unrestricted action space.
+ * Exhaustive saturation solver using:
+ * 1. Exact pigment conservation (target totals minus printed totals -> exact ink multisets).
+ * 2. Sound backward reachability per pigment colour (exact deterministic preimage when count === 1;
+ *    exact 0..speed union superset when count >= 2, guaranteeing zero false negatives under queuing).
+ * 3. Exact forward saturation simulation (downstream-first lane queuing + disjoint drop legality)
+ *    to verify every candidate programme.
  */
 export function solveLevel(level: LevelDef, options: SolveOptions = {}): SolveResult {
   const t0 = performance.now();
@@ -256,42 +293,18 @@ export function solveLevel(level: LevelDef, options: SolveOptions = {}): SolveRe
     wax[wy * width + wx] = 1;
   }
 
-  // Build target slots
+  const initialBoard = createBoardFromLevel(level);
   const targetBoard = createTargetBoard(width, height, level.target, level.wax);
-  let TB = 0;
-  let TP = 0;
-  let TY = 0;
 
-  const slotOf: Int16Array[] = [
-    new Int16Array(numCells).fill(-1),
-    new Int16Array(numCells).fill(-1),
-    new Int16Array(numCells).fill(-1),
-  ];
-  const need: number[] = [];
+  const initTotals = boardPigmentTotals(initialBoard);
+  const targetTotals = boardPigmentTotals(targetBoard);
+  const hasPrinted = initTotals.B + initTotals.P + initTotals.Y > 0;
 
-  for (let c = 0; c < numCells; c++) {
-    const cell = targetBoard.cells[c];
-    TB += cell.B;
-    TP += cell.P;
-    TY += cell.Y;
-    if (cell.B > 0) {
-      slotOf[0][c] = need.length;
-      need.push(cell.B);
-    }
-    if (cell.P > 0) {
-      slotOf[1][c] = need.length;
-      need.push(cell.P);
-    }
-    if (cell.Y > 0) {
-      slotOf[2][c] = need.length;
-      need.push(cell.Y);
-    }
-  }
+  const dB = targetTotals.B - initTotals.B;
+  const dP = targetTotals.P - initTotals.P;
+  const dY = targetTotals.Y - initTotals.Y;
 
-  const numSlots = need.length;
-  const allMask = (1n << BigInt(numSlots)) - 1n;
-
-  const validMultisets = enumerateInkMultisets(TB, TP, TY, level.inks);
+  const validMultisets = enumerateInkMultisets(dB, dP, dY, level.inks);
   if (validMultisets.length === 0) {
     return {
       solvable: false,
@@ -304,6 +317,8 @@ export function solveLevel(level: LevelDef, options: SolveOptions = {}): SolveRe
       allOptimalUseWater: false,
       allOptimalUseEthanol: false,
       allOptimalUseWax: false,
+      allOptimalUseQueue: false,
+      anyOptimalUsesQueue: false,
       allOptimalUseUnwashed: false,
       anyOptimalUsesUnwashed: false,
       anyOptimalUsesEdgeClamp: false,
@@ -313,13 +328,36 @@ export function solveLevel(level: LevelDef, options: SolveOptions = {}): SolveRe
     };
   }
 
+  // Target presence bitsets per pigment (Uint8Array of length numCells: 1 if target cell needs p)
+  const targetCellMask: Uint8Array[] = [
+    new Uint8Array(numCells),
+    new Uint8Array(numCells),
+    new Uint8Array(numCells),
+  ];
+  const printedCellsByPigment: number[][] = [[], [], []];
+  for (let c = 0; c < numCells; c++) {
+    const tc = targetBoard.cells[c];
+    if (tc.B) targetCellMask[0][c] = 1;
+    if (tc.P) targetCellMask[1][c] = 1;
+    if (tc.Y) targetCellMask[2][c] = 1;
+    const ic = initialBoard.cells[c];
+    if (ic.B) printedCellsByPigment[0].push(c);
+    if (ic.P) printedCellsByPigment[1].push(c);
+    if (ic.Y) printedCellsByPigment[2].push(c);
+  }
+
+  const canQueueByPigment: boolean[] = [
+    targetTotals.B >= 2,
+    targetTotals.P >= 2,
+    targetTotals.Y >= 2,
+  ];
+
   const minDotsPossible = validMultisets[0].total;
   const allowedRuns = buildRunList(level);
   const numRuns = allowedRuns.length;
-  const trans = precomputeTransitions(level, allowedRuns);
+  const stepSets = precomputeStepSets(level, allowedRuns, canQueueByPigment);
   const allowedInkIndices = level.inks.map((id) => INK_INDEX[id]);
 
-  // Identify open (non-wax) cells once
   const openCells: number[] = [];
   for (let c = 0; c < numCells; c++) {
     if (!wax[c]) openCells.push(c);
@@ -335,6 +373,8 @@ export function solveLevel(level: LevelDef, options: SolveOptions = {}): SolveRe
   let allOptimalUseWater = true;
   let allOptimalUseEthanol = true;
   let allOptimalUseWax = true;
+  let allOptimalUseQueue = true;
+  let anyOptimalUsesQueue = false;
   let allOptimalUseUnwashed = true;
   let anyOptimalUsesUnwashed = false;
   let anyOptimalUsesEdgeClamp = false;
@@ -350,6 +390,8 @@ export function solveLevel(level: LevelDef, options: SolveOptions = {}): SolveRe
       allOptimalUseWater = true;
       allOptimalUseEthanol = true;
       allOptimalUseWax = true;
+      allOptimalUseQueue = true;
+      anyOptimalUsesQueue = false;
       allOptimalUseUnwashed = true;
       anyOptimalUsesUnwashed = false;
       anyOptimalUsesEdgeClamp = false;
@@ -366,6 +408,8 @@ export function solveLevel(level: LevelDef, options: SolveOptions = {}): SolveRe
     if (!sol.usesWater) allOptimalUseWater = false;
     if (!sol.usesEthanol) allOptimalUseEthanol = false;
     if (!sol.usesWax) allOptimalUseWax = false;
+    if (!sol.usesQueue) allOptimalUseQueue = false;
+    if (sol.usesQueue) anyOptimalUsesQueue = true;
     if (!sol.usesUnwashedDot) allOptimalUseUnwashed = false;
     if (sol.usesUnwashedDot) anyOptimalUsesUnwashed = true;
     if (sol.usesEdgeClamp) anyOptimalUsesEdgeClamp = true;
@@ -375,42 +419,94 @@ export function solveLevel(level: LevelDef, options: SolveOptions = {}): SolveRe
     }
   };
 
-  // Precompute viable placements at a given dest[3][numCells]
-  function computeViableAtSlot(
-    dest: Uint8Array[],
-    timingSlot: number
-  ): { byInk: ViableDot[][]; mask: bigint; hasAny: boolean } {
-    const byInk: ViableDot[][] = [[], [], [], []];
-    let mask = 0n;
-    let hasAny = false;
+  // Fast inline saturation wash for solver verification (zero allocations on hot path)
+  const simGridA = [new Uint8Array(numCells), new Uint8Array(numCells), new Uint8Array(numCells)];
+  const simGridB = [new Uint8Array(numCells), new Uint8Array(numCells), new Uint8Array(numCells)];
 
-    for (const inkIdx of allowedInkIndices) {
-      const pList = INK_PIGMENT_INDICES[inkIdx];
-      const bucket = byInk[inkIdx];
-      for (let i = 0; i < openCells.length; i++) {
-        const c = openCells[i];
-        let ok = true;
-        let dMask = 0n;
-        const slots: number[] = [];
-        for (let j = 0; j < pList.length; j++) {
-          const pIdx = pList[j];
-          const s = slotOf[pIdx][dest[pIdx][c]];
-          if (s < 0) {
-            ok = false;
-            break;
-          }
-          slots.push(s);
-          dMask |= 1n << BigInt(s);
-        }
-        if (ok) {
-          bucket.push({ inkIdx, slot: timingSlot, cell: c, slots, mask: dMask });
-          mask |= dMask;
-          hasAny = true;
-        }
+  function fastVerifyCandidate(
+    k: number,
+    chosenRuns: number[],
+    chosenDots: ViableDot[],
+    totalDots: number
+  ): boolean {
+    // Load initial printed state into simGridA
+    for (let pIdx = 0; pIdx < 3; pIdx++) {
+      simGridA[pIdx].fill(0);
+      const pc = printedCellsByPigment[pIdx];
+      for (let i = 0; i < pc.length; i++) {
+        simGridA[pIdx][pc[i]] = 1;
       }
     }
 
-    return { byInk, mask, hasAny };
+    let cur = simGridA;
+    let nxt = simGridB;
+
+    for (let t = 0; t <= k; t++) {
+      // Apply drops in slot t (checking disjointness)
+      for (let d = 0; d < totalDots; d++) {
+        const dot = chosenDots[d];
+        if (dot.slot !== t) continue;
+        const pList = INK_PIGMENT_INDICES[dot.inkIdx];
+        const cell = dot.cell;
+        for (let j = 0; j < pList.length; j++) {
+          if (cur[pList[j]][cell]) return false; // illegal overlap!
+        }
+        for (let j = 0; j < pList.length; j++) {
+          cur[pList[j]][cell] = 1;
+        }
+      }
+
+      if (t < k) {
+        const run = allowedRuns[chosenRuns[t]];
+        const { dx, dy } = DIR_META[run.dir];
+        const yStart = dy > 0 ? height - 1 : 0;
+        const yEnd = dy > 0 ? -1 : height;
+        const yStep = dy > 0 ? -1 : 1;
+        const xStart = dx > 0 ? width - 1 : 0;
+        const xEnd = dx > 0 ? -1 : width;
+        const xStep = dx > 0 ? -1 : 1;
+
+        for (let pIdx = 0; pIdx < 3; pIdx++) {
+          const src = cur[pIdx];
+          const dst = nxt[pIdx];
+          dst.fill(0);
+          const steps = pigmentSpeed(run.solvent, PIGMENTS[pIdx]);
+
+          for (let y = yStart; y !== yEnd; y += yStep) {
+            for (let x = xStart; x !== xEnd; x += xStep) {
+              const c = y * width + x;
+              if (!src[c]) continue;
+              let cx = x;
+              let cy = y;
+              for (let s = 0; s < steps; s++) {
+                const nx = cx + dx;
+                const ny = cy + dy;
+                if (nx < 0 || nx >= width || ny < 0 || ny >= height) break;
+                const nc = ny * width + nx;
+                if (wax[nc] || dst[nc]) break;
+                cx = nx;
+                cy = ny;
+              }
+              dst[cy * width + cx] = 1;
+            }
+          }
+        }
+
+        const tmp = cur;
+        cur = nxt;
+        nxt = tmp;
+      }
+    }
+
+    // Check exact target match
+    for (let pIdx = 0; pIdx < 3; pIdx++) {
+      const g = cur[pIdx];
+      const tMask = targetCellMask[pIdx];
+      for (let c = 0; c < numCells; c++) {
+        if (g[c] !== tMask[c]) return false;
+      }
+    }
+    return true;
   }
 
   let searchedUpToRuns = 0;
@@ -420,64 +516,101 @@ export function solveLevel(level: LevelDef, options: SolveOptions = {}): SolveRe
     if (minDotsPossible + k > bestPar) break;
     searchedUpToRuns = k;
 
-    // destStack[pos][pIdx] = final destination of pigment pIdx starting at slot `pos`
-    const destStack: Uint8Array[][] = Array.from({ length: k + 1 }, () => [
+    // canReachTarget[pos][pIdx][c] = 1 iff pigment pIdx at cell c at timing slot pos
+    // can possibly reach at least one target cell for pIdx after runs pos..k-1.
+    const canReach: Uint8Array[][] = Array.from({ length: k + 1 }, () => [
       new Uint8Array(numCells),
       new Uint8Array(numCells),
       new Uint8Array(numCells),
     ]);
     for (let pIdx = 0; pIdx < 3; pIdx++) {
-      for (let c = 0; c < numCells; c++) {
-        destStack[k][pIdx][c] = c;
-      }
+      canReach[k][pIdx].set(targetCellMask[pIdx]);
     }
 
-    const viableStack: Array<{ byInk: ViableDot[][]; mask: bigint; hasAny: boolean }> = new Array(
-      k + 1
-    );
-    viableStack[k] = disallowUnwashed
-      ? { byInk: [[], [], [], []], mask: 0n, hasAny: false }
-      : computeViableAtSlot(destStack[k], k);
+    const viableStack: ViableDot[][][] = new Array(k + 1);
+    const computeViableAtSlot = (slot: number): ViableDot[][] => {
+      const byInk: ViableDot[][] = [[], [], [], []];
+      if (slot === k && disallowUnwashed) return byInk;
+      const reach = canReach[slot];
+      for (const inkIdx of allowedInkIndices) {
+        const pList = INK_PIGMENT_INDICES[inkIdx];
+        const bucket = byInk[inkIdx];
+        for (let i = 0; i < openCells.length; i++) {
+          const c = openCells[i];
+          let ok = true;
+          for (let j = 0; j < pList.length; j++) {
+            if (!reach[pList[j]][c]) {
+              ok = false;
+              break;
+            }
+          }
+          if (ok) {
+            // Immediate slot-0 pruning against printed pigments:
+            // a drop in slot 0 cannot overlap any printed pigment in the same cell!
+            if (slot === 0 && hasPrinted) {
+              const initCell = initialBoard.cells[c];
+              let clash = false;
+              for (let j = 0; j < pList.length; j++) {
+                const p = PIGMENTS[pList[j]];
+                if (initCell[p]) {
+                  clash = true;
+                  break;
+                }
+              }
+              if (clash) continue;
+            }
+            bucket.push({ inkIdx, slot, cell: c });
+          }
+        }
+      }
+      return byInk;
+    };
 
-    const coverStack: bigint[] = new Array(k + 1).fill(0n);
-    coverStack[k] = viableStack[k].mask;
-
+    viableStack[k] = computeViableAtSlot(k);
     const chosenRuns: number[] = new Array(k).fill(0);
 
     const solveForCompleteRunSeq = () => {
-      if (k > 0 && !viableStack[0].hasAny) return;
-      if (coverStack[0] !== allMask) return;
+      // Every printed pigment must be able to reach at least one target cell of its colour
+      if (hasPrinted) {
+        for (let pIdx = 0; pIdx < 3; pIdx++) {
+          const pc = printedCellsByPigment[pIdx];
+          const r0 = canReach[0][pIdx];
+          for (let i = 0; i < pc.length; i++) {
+            if (!r0[pc[i]]) return;
+          }
+        }
+      }
 
-      // Aggregate viable lists per ink across all slots 0..k
+      // Pool viable placements per ink across slots 0..k
       const pooledByInk: ViableDot[][] = [[], [], [], []];
+      let anySlotZero = false;
       for (const inkIdx of allowedInkIndices) {
         const list = pooledByInk[inkIdx];
         for (let t = 0; t <= k; t++) {
-          const sub = viableStack[t].byInk[inkIdx];
+          const sub = viableStack[t][inkIdx];
+          if (t === 0 && sub.length > 0) anySlotZero = true;
           for (let j = 0; j < sub.length; j++) {
             list.push(sub[j]);
           }
         }
       }
 
+      if (k > 0 && !hasPrinted && !anySlotZero) return;
+
       for (let mIdx = 0; mIdx < validMultisets.length; mIdx++) {
         const ms = validMultisets[mIdx];
         if (ms.total + k > bestPar) break;
 
-        // Quick feasibility: every required ink must have at least 1 viable placement
         let feasible = true;
         for (let ii = 0; ii < 4; ii++) {
-          const inkId = ALL_INKS[ii];
-          const count = ms[inkId];
-          if (count > 0 && pooledByInk[ii].length === 0) {
+          const count = ms[ALL_INKS[ii]];
+          if (count > 0 && pooledByInk[ii].length < count) {
             feasible = false;
             break;
           }
         }
         if (!feasible) continue;
 
-        // Sort ink types by fewest viable options first for fast backtracking,
-        // keeping identical inks contiguous so we enforce canonical non-decreasing order
         const inkOrder = [0, 1, 2, 3]
           .filter((ii) => ms[ALL_INKS[ii]] > 0)
           .sort((a, b) => pooledByInk[a].length - pooledByInk[b].length);
@@ -488,28 +621,28 @@ export function solveLevel(level: LevelDef, options: SolveOptions = {}): SolveRe
           for (let c = 0; c < count; c++) reqInks.push(ii);
         }
 
-        const rem = need.slice();
-        const chosenDots: ViableDot[] = new Array(reqInks.length);
         const totalDots = reqInks.length;
-        // Same-ink-same-cell ban across ALL timing turns (same cell, different inks stays legal)
-        const usedInkCell: Uint8Array[] = [
-          new Uint8Array(numCells),
-          new Uint8Array(numCells),
-          new Uint8Array(numCells),
-          new Uint8Array(numCells),
-        ];
+        const chosenDots: ViableDot[] = new Array(totalDots);
+        // Track used cells per timing slot (since every pair of inks shares >= 1 pigment,
+        // no two drops can EVER occupy the same cell in the same timing slot!)
+        const usedSlotCell: Uint8Array[] = Array.from(
+          { length: k + 1 },
+          () => new Uint8Array(numCells)
+        );
 
         const backtrack = (depth: number, prevChoiceIdx: number, hasSlotZero: boolean) => {
           if (depth === totalDots) {
-            if (k > 0 && !hasSlotZero) return;
-            // Build canonical action list: slot 0 dots, run 0, slot 1 dots, ..., run k-1, slot k dots
+            if (k > 0 && !hasPrinted && !hasSlotZero) return;
+            if (!fastVerifyCandidate(k, chosenRuns, chosenDots, totalDots)) return;
+
+            // Build canonical action list
             const actions: GameAction[] = [];
             for (let t = 0; t <= k; t++) {
               const slotDots: ViableDot[] = [];
               for (let d = 0; d < totalDots; d++) {
                 if (chosenDots[d].slot === t) slotDots.push(chosenDots[d]);
               }
-              slotDots.sort((a, b) => a.inkIdx - b.inkIdx || a.cell - b.cell);
+              slotDots.sort((a, b) => a.cell - b.cell || a.inkIdx - b.inkIdx);
               for (const sd of slotDots) {
                 actions.push({
                   type: 'dot',
@@ -522,6 +655,7 @@ export function solveLevel(level: LevelDef, options: SolveOptions = {}): SolveRe
                 actions.push(allowedRuns[chosenRuns[t]]);
               }
             }
+
             const sol = inspectSolution(level, actions);
             recordSolution(sol);
             return;
@@ -532,38 +666,24 @@ export function solveLevel(level: LevelDef, options: SolveOptions = {}): SolveRe
           const sameAsPrev = depth > 0 && reqInks[depth - 1] === ii;
           const startIdx = sameAsPrev ? prevChoiceIdx + 1 : 0;
 
-          // If this is the last dot and k > 0 and !hasSlotZero, we MUST pick a slot 0 placement
-          const mustPickSlotZero = k > 0 && !hasSlotZero && depth === totalDots - 1;
+          const mustPickSlotZero = k > 0 && !hasPrinted && !hasSlotZero && depth === totalDots - 1;
 
           for (let idx = startIdx; idx < optionsList.length; idx++) {
             const opt = optionsList[idx];
             if (mustPickSlotZero && opt.slot !== 0) {
-              // pooledByInk is ordered by slot ascending, so once slot > 0 we can break!
+              // pooledByInk is ordered by slot ascending
               break;
             }
-            if (usedInkCell[ii][opt.cell]) continue;
+            if (usedSlotCell[opt.slot][opt.cell]) continue;
 
-            // Check capacity
-            const slots = opt.slots;
-            let ok = true;
-            for (let j = 0; j < slots.length; j++) {
-              if (rem[slots[j]] <= 0) {
-                ok = false;
-                break;
-              }
-            }
-            if (!ok) continue;
-
-            usedInkCell[ii][opt.cell] = 1;
-            for (let j = 0; j < slots.length; j++) rem[slots[j]]--;
+            usedSlotCell[opt.slot][opt.cell] = 1;
             chosenDots[depth] = opt;
             backtrack(depth + 1, idx, hasSlotZero || opt.slot === 0);
-            for (let j = 0; j < slots.length; j++) rem[slots[j]]++;
-            usedInkCell[ii][opt.cell] = 0;
+            usedSlotCell[opt.slot][opt.cell] = 0;
           }
         };
 
-        backtrack(0, 0, false);
+        backtrack(0, -1, false);
       }
     };
 
@@ -573,24 +693,29 @@ export function solveLevel(level: LevelDef, options: SolveOptions = {}): SolveRe
         return;
       }
 
-      const nextDest = destStack[pos + 1];
-      const curDest = destStack[pos];
-      const nextCover = coverStack[pos + 1];
+      const nextReach = canReach[pos + 1];
+      const curReach = canReach[pos];
 
       for (let rIdx = 0; rIdx < numRuns; rIdx++) {
         chosenRuns[pos] = rIdx;
-        const rTrans = trans[rIdx];
+        const rSets = stepSets[rIdx];
         for (let pIdx = 0; pIdx < 3; pIdx++) {
-          const srcT = rTrans[pIdx];
-          const nxtD = nextDest[pIdx];
-          const outD = curDest[pIdx];
+          const pSets = rSets[pIdx];
+          const nxtR = nextReach[pIdx];
+          const outR = curReach[pIdx];
           for (let c = 0; c < numCells; c++) {
-            outD[c] = nxtD[srcT[c]];
+            const list = pSets[c];
+            let ok = 0;
+            for (let j = 0; j < list.length; j++) {
+              if (nxtR[list[j]]) {
+                ok = 1;
+                break;
+              }
+            }
+            outR[c] = ok;
           }
         }
-        const v = computeViableAtSlot(curDest, pos);
-        viableStack[pos] = v;
-        coverStack[pos] = nextCover | v.mask;
+        viableStack[pos] = computeViableAtSlot(pos);
         dfsRuns(pos - 1);
       }
     };
@@ -609,6 +734,8 @@ export function solveLevel(level: LevelDef, options: SolveOptions = {}): SolveRe
     allOptimalUseWater: solutionCount > 0 ? allOptimalUseWater : false,
     allOptimalUseEthanol: solutionCount > 0 ? allOptimalUseEthanol : false,
     allOptimalUseWax: solutionCount > 0 ? allOptimalUseWax : false,
+    allOptimalUseQueue: solutionCount > 0 ? allOptimalUseQueue : false,
+    anyOptimalUsesQueue: solutionCount > 0 ? anyOptimalUsesQueue : false,
     allOptimalUseUnwashed: solutionCount > 0 ? allOptimalUseUnwashed : false,
     anyOptimalUsesUnwashed: solutionCount > 0 ? anyOptimalUsesUnwashed : false,
     anyOptimalUsesEdgeClamp: solutionCount > 0 ? anyOptimalUsesEdgeClamp : false,
@@ -619,23 +746,28 @@ export function solveLevel(level: LevelDef, options: SolveOptions = {}): SolveRe
 }
 
 /**
- * Verify that a level's canonicalSolution actually produces the exact target board
- * and obeys the same-ink-same-cell ban.
+ * Verify that a level's canonicalSolution obeys saturation drop legality
+ * and produces the exact target board.
  */
 export function verifyCanonicalSolution(level: LevelDef): {
   valid: boolean;
   moves: number;
   dots: number;
   runs: number;
-  details: SolverSolution;
+  details: SolverSolution | null;
 } {
-  let board = createEmptyBoard(level.width, level.height, level.wax);
-  for (const act of level.canonicalSolution) {
-    board = applyAction(board, act);
+  const replayed = tryReplayActions(level, level.canonicalSolution);
+  if (!replayed.valid) {
+    return {
+      valid: false,
+      moves: level.canonicalSolution.length,
+      dots: level.canonicalSolution.filter((a) => a.type === 'dot').length,
+      runs: level.canonicalSolution.filter((a) => a.type === 'run').length,
+      details: null,
+    };
   }
   const targetBoard = createTargetBoard(level.width, level.height, level.target, level.wax);
-  const valid =
-    boardsMatch(board, targetBoard) && !hasSameInkSameCell(level.canonicalSolution);
+  const valid = boardsMatch(replayed.board, targetBoard);
   const details = inspectSolution(level, level.canonicalSolution);
   return {
     valid,
@@ -648,42 +780,31 @@ export function verifyCanonicalSolution(level: LevelDef): {
 
 /**
  * Uncalibrated structural difficulty heuristic (1.0 - 10.0) for relative pacing checks.
- * NOTE: Weights are hand-tuned structural priors (move depth, run count, mechanic stack),
- * NOT empirically calibrated against player solve-time/hint telemetry. Treat as a pacing
- * heuristic rather than a measured difficulty score.
  */
 export function estimateDifficulty(level: LevelDef, solve: SolveResult): number {
   if (!solve.solvable || solve.par === null || solve.minRunsAtPar === null) return 0;
 
-  const hasReinforced = level.target.some(
-    (t) => (t.B ?? 0) >= 2 || (t.P ?? 0) >= 2 || (t.Y ?? 0) >= 2
-  );
   const hasMixed = level.target.some(
-    (t) => Number((t.B ?? 0) > 0) + Number((t.P ?? 0) > 0) + Number((t.Y ?? 0) > 0) >= 2
+    (t) => Number(Boolean(t.B)) + Number(Boolean(t.P)) + Number(Boolean(t.Y)) >= 2
   );
+  const hasPrinted = level.printed.length > 0;
 
   let score = 0.8;
-  // Core move/run depth
-  score += solve.par * 0.52;
+  score += solve.par * 0.55;
   score += solve.minRunsAtPar * 0.65;
-  // Timing complexity
-  if (solve.allOptimalUseLateDot) score += 1.25;
-  // Solvent complexity
-  if (solve.allOptimalUseEthanol) score += 0.95;
+  if (solve.allOptimalUseLateDot) score += 1.2;
+  if (solve.allOptimalUseEthanol) score += 0.9;
   if (level.solvents.length > 1 && solve.allOptimalUseEthanol && solve.minRunsAtPar >= 2) {
     score += 0.35;
   }
-  // Wax geometry
-  if (solve.allOptimalUseWax) score += 0.85;
-  // Pigment collisions
-  if (hasReinforced) score += 0.55;
-  if (hasMixed) score += 0.4;
-  // Multi-ink + multi-axis choice space
+  if (solve.allOptimalUseWax) score += 0.75;
+  if (solve.allOptimalUseQueue) score += 0.95;
+  if (hasPrinted) score += 0.35;
+  if (hasMixed) score += 0.35;
   if (level.inks.length > 1) score += 0.25;
   if (level.directions.length > 1 && solve.minRunsAtPar >= 2) score += 0.35;
-  // Tightness (unique solutions are slightly sharper than many symmetric ones)
-  if (solve.solutionCount === 1) score += 0.3;
-  else if (solve.solutionCount >= 6) score -= 0.25;
+  if (solve.solutionCount === 1) score += 0.25;
+  else if (solve.solutionCount >= 6) score -= 0.2;
 
   return Math.round(Math.min(10, Math.max(1, score)) * 10) / 10;
 }

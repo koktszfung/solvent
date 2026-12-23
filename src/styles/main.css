@@ -34,8 +34,8 @@
   --radius-md: 12px;
   --radius-lg: 16px;
 
-  --om-label-col: 112px;
-  --om-turn-min: 42px;
+  --om-label-col: 120px;
+  --om-turn-col: 44px;
   --om-wash-col: 42px;
   --om-head-h: 27px;
   --om-row-h: 31px;
@@ -514,17 +514,45 @@ button:focus-visible {
 .pigment-budget {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   font-family: var(--font-mono);
-  font-size: 0.76rem;
+  font-size: 0.74rem;
   font-weight: 700;
   flex-shrink: 0;
+}
+
+.budget-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 1.5px;
 }
 
 .budget-pip {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  justify-content: center;
+  line-height: 1;
+}
+
+.budget-pip.is-letter {
+  font-size: 0.7rem;
+  padding: 1px 3px;
+  border-radius: 3px;
+}
+
+.budget-pip.is-letter.glyph-b {
+  background: rgba(29, 86, 168, 0.13);
+  color: var(--pigment-b-deep);
+}
+
+.budget-pip.is-letter.glyph-p {
+  background: rgba(200, 40, 107, 0.13);
+  color: var(--pigment-p-deep);
+}
+
+.budget-pip.is-letter.glyph-y {
+  background: rgba(220, 144, 0, 0.18);
+  color: var(--pigment-y-deep);
 }
 
 .glyph-b {
@@ -583,17 +611,15 @@ button:focus-visible {
   display: block;
   width: 100%;
   height: 100%;
-  cursor: crosshair;
+  cursor: pointer;
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
 }
 
-.paper-sheet.is-select-mode #paper-canvas,
-.paper-sheet.is-solved #paper-canvas,
-.paper-sheet.is-finish-playback #paper-canvas {
-  cursor: pointer;
+.paper-sheet.is-armed #paper-canvas {
+  cursor: crosshair;
 }
 
 /* Floating 1-1 teaching whisper — zero board resize when hidden on solve */
@@ -943,15 +969,23 @@ button:focus-visible {
 }
 
 .om-turn-head.is-active {
+  position: sticky;
+  left: var(--om-label-col);
+  right: 0;
+  z-index: 7;
   background: #faf3e1;
   color: var(--ink-primary);
-  box-shadow: inset 0 -2.5px 0 var(--ink-primary);
+  box-shadow:
+    inset 0 -2.5px 0 var(--ink-primary),
+    0 0 6px rgba(32, 24, 14, 0.12);
 }
 
 .om-turn-head.is-active:not(.is-live) {
   background: #f9e9c4;
   color: #6b4308;
-  box-shadow: inset 0 -2.5px 0 #b87314;
+  box-shadow:
+    inset 0 -2.5px 0 #b87314,
+    0 0 6px rgba(32, 24, 14, 0.14);
 }
 
 .om-turn-head.is-future {
@@ -1052,20 +1086,33 @@ button:focus-visible {
 }
 
 .om-swatch-btn {
-  width: 13px;
-  height: 13px;
+  width: 14px;
+  height: 14px;
   border-radius: 50%;
   background: var(--drop-color, #25201b);
   border: 1.5px solid rgba(255, 255, 255, 0.85);
   box-shadow: 0 0 0 1px rgba(37, 32, 27, 0.26);
   padding: 0;
   flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-mono);
+  font-size: 0.54rem;
+  font-weight: 700;
+  color: #faf7f0;
+  line-height: 1;
 }
 
 .om-swatch-btn.is-ghost-swatch {
   background: var(--paper-bg);
   border: 2px solid var(--drop-color, #25201b);
   box-shadow: none;
+  color: var(--drop-color, #25201b);
+}
+
+.om-swatch-btn.is-letters {
+  border-radius: 4px;
 }
 
 .om-row-select-btn {
@@ -1412,6 +1459,11 @@ button:focus-visible {
   display: inline-block;
 }
 
+.om-pop-recipe {
+  font-size: 0.64rem;
+  opacity: 0.78;
+}
+
 /* =========================================================================
    RIGHT CONTROLS COLUMN (DESKTOP) / BOTTOM CONTROL DOCK (MOBILE)
    ========================================================================= */
@@ -1458,50 +1510,11 @@ button:focus-visible {
   color: var(--ink-secondary);
 }
 
-/* Ink Tray + Select Tool (↖) — MUTUALLY EXCLUSIVE ACTIVE STATE */
+/* One-Shot Ink Bottles — Compact Stacked Name Over Fixed 3-Slot Chips (NO Select button!) */
 .ink-bar-wrap {
   display: flex;
   align-items: stretch;
   gap: 6px;
-}
-
-.side-tool-btn {
-  width: 40px;
-  min-height: 40px;
-  flex-shrink: 0;
-  border-radius: var(--radius-sm);
-  border: 1.5px solid var(--panel-border);
-  background: var(--paper-bg);
-  color: var(--ink-secondary);
-  font-size: 0.98rem;
-  font-weight: 700;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  transition: background 110ms ease, border-color 110ms ease, color 110ms ease;
-}
-
-.side-tool-btn:hover:not(:disabled):not(.active) {
-  background: #ffffff;
-  border-color: rgba(96, 84, 66, 0.34);
-  color: var(--ink-primary);
-}
-
-.side-tool-btn.active,
-.side-tool-btn[aria-pressed='true'],
-.side-tool-btn.active:hover,
-.side-tool-btn[aria-pressed='true']:hover {
-  background: #ffffff;
-  border-color: var(--ink-primary);
-  color: var(--ink-primary);
-  box-shadow:
-    0 0 0 1px var(--ink-primary),
-    0 2px 7px rgba(37, 32, 27, 0.14);
-}
-
-.side-tool-btn:disabled {
-  opacity: 0.42;
-  cursor: not-allowed;
 }
 
 .ink-tray {
@@ -1516,23 +1529,27 @@ button:focus-visible {
   grid-template-columns: 1fr;
 }
 
-/* Colour + Shape Ink Chips (screen-reader names preserved via .sr-only) */
 .ink-bottle-btn {
   position: relative;
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  align-items: stretch;
   justify-content: center;
-  gap: 7px;
-  min-height: 42px;
-  padding: 6px 8px;
+  gap: 3px;
+  height: 48px;
+  min-height: 48px;
+  padding: 4px 7px;
   border-radius: var(--radius-sm);
   border: 1.5px solid var(--panel-border);
   background: var(--paper-bg);
   text-align: center;
-  transition: background 90ms ease;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  transition: background 90ms ease, border-color 90ms ease, box-shadow 90ms ease, transform 90ms ease;
 }
 
-/* Never let hover or sticky touch hover strip the selected ink's black border! */
 .ink-bottle-btn:hover:not(:disabled):not(.active) {
   background: #ffffff;
   border-color: rgba(96, 84, 66, 0.34);
@@ -1541,12 +1558,17 @@ button:focus-visible {
 .ink-bottle-btn.active,
 .ink-bottle-btn.active:hover,
 .ink-bottle-btn.active:focus-visible,
-.ink-bottle-btn[aria-checked='true'] {
+.ink-bottle-btn[aria-pressed='true'] {
   background: #ffffff;
   border-color: var(--ink-primary);
   box-shadow:
     0 0 0 1px var(--ink-primary),
-    0 2px 7px rgba(37, 32, 27, 0.14);
+    0 2px 8px rgba(37, 32, 27, 0.16);
+}
+
+.ink-bottle-btn.is-dragging-source {
+  opacity: 0.45;
+  transform: scale(0.96);
 }
 
 .ink-bottle-btn:disabled:not(.active),
@@ -1562,60 +1584,138 @@ button:focus-visible {
   border-color: var(--ink-primary);
 }
 
+.bottle-top {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 0;
+  line-height: 1.1;
+}
+
 .ink-chip-swatch {
-  width: 18px;
-  height: 18px;
+  width: 10px;
+  height: 10px;
   border-radius: 50%;
   background: var(--ink-chip-color, #252126);
   box-shadow:
-    inset 0 1px 2px rgba(255, 255, 255, 0.32),
-    0 0 0 1px rgba(37, 32, 27, 0.22);
+    inset 0 1px 1px rgba(255, 255, 255, 0.32),
+    0 0 0 1px rgba(37, 32, 27, 0.24);
+  flex-shrink: 1;
+}
+
+.bottle-name {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--ink-primary);
+  white-space: nowrap;
   flex-shrink: 0;
+  letter-spacing: -0.01em;
 }
 
 .bottle-key {
   font-family: var(--font-mono);
-  font-size: 0.62rem;
+  font-size: 0.58rem;
   color: var(--ink-muted);
-  padding: 1px 4px;
-  border-radius: 4px;
+  padding: 0 3px;
+  border-radius: 3px;
   border: 1px solid var(--panel-border);
   margin-left: auto;
   flex-shrink: 0;
 }
 
+/* Fixed 3-slot pigment chips (empty slot rendered faint) */
 .bottle-recipe {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 3px;
-  flex-wrap: nowrap;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 2px;
+  width: 100%;
+  min-width: 0;
 }
 
 .recipe-pip {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 1px;
   font-family: var(--font-mono);
-  font-size: 0.72rem;
+  font-size: 0.66rem;
   font-weight: 700;
-  padding: 1px 5px;
-  border-radius: 4px;
-  line-height: 1.1;
+  height: 15px;
+  padding: 0 1px;
+  border-radius: 3px;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
 }
 
 .recipe-pip.pip-B {
   color: var(--pigment-b-deep);
-  background: rgba(29, 86, 168, 0.12);
+  background: rgba(29, 86, 168, 0.13);
 }
 .recipe-pip.pip-P {
   color: var(--pigment-p-deep);
-  background: rgba(200, 40, 107, 0.12);
+  background: rgba(200, 40, 107, 0.13);
 }
 .recipe-pip.pip-Y {
   color: var(--pigment-y-deep);
-  background: rgba(220, 144, 0, 0.17);
+  background: rgba(220, 144, 0, 0.18);
+}
+
+.recipe-pip.is-empty {
+  color: rgba(96, 84, 66, 0.24);
+  background: rgba(96, 84, 66, 0.05);
+  border: 1px dashed rgba(96, 84, 66, 0.15);
+}
+
+/* Floating Bottle Drag-Out Ghost (offset above finger on touch) */
+.bottle-drag-ghost {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 95;
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 5px 9px;
+  border-radius: 10px;
+  background: rgba(250, 247, 240, 0.96);
+  border: 2px solid var(--ghost-ink-color, #252126);
+  box-shadow: 0 8px 22px rgba(24, 18, 12, 0.26);
+  will-change: transform, left, top;
+}
+
+.bottle-drag-ghost.is-valid {
+  border-color: var(--ghost-ink-color, #252126);
+  box-shadow:
+    0 0 0 2px rgba(250, 247, 240, 0.9),
+    0 8px 22px rgba(24, 18, 12, 0.28);
+}
+
+.bottle-drag-ghost.is-invalid {
+  border-color: #a82626;
+  background: rgba(253, 240, 240, 0.96);
+}
+
+.ghost-top {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--ink-primary);
+  white-space: nowrap;
+}
+
+.ghost-pips {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 700;
 }
 
 /* Hide keyboard number badges on touch/coarse devices */
@@ -2455,9 +2555,9 @@ kbd {
    ========================================================================= */
 @media (max-width: 900px) {
   :root {
-    --om-label-col: 86px;
-    --om-turn-min: 36px;
-    --om-wash-col: 36px;
+    --om-label-col: 100px;
+    --om-turn-col: 40px;
+    --om-wash-col: 38px;
     --om-head-h: 24px;
     --om-row-h: 27px;
   }
@@ -2700,13 +2800,6 @@ kbd {
     gap: 4px;
   }
 
-  .side-tool-btn {
-    width: 36px;
-    height: 36px;
-    min-height: 36px;
-    font-size: 0.92rem;
-  }
-
   .ink-tray {
     grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 4px;
@@ -2716,17 +2809,26 @@ kbd {
     grid-template-columns: 1fr;
   }
 
+  /* Fixed ~44px tool row height on mobile; board never resizes */
   .ink-bottle-btn {
-    padding: 2px 4px;
-    gap: 4px;
-    height: 36px;
-    min-height: 36px;
+    padding: 3px 3px;
+    gap: 2px;
+    height: 44px;
+    min-height: 44px;
     justify-content: center;
   }
 
+  .bottle-top {
+    gap: 3px;
+  }
+
   .ink-chip-swatch {
-    width: 12px;
-    height: 12px;
+    width: 8px;
+    height: 8px;
+  }
+
+  .bottle-name {
+    font-size: 0.68rem;
   }
 
   .bottle-key {
@@ -2738,8 +2840,9 @@ kbd {
   }
 
   .recipe-pip {
-    font-size: 0.65rem;
-    padding: 1px 3px;
+    font-size: 0.6rem;
+    height: 14px;
+    padding: 0;
   }
 
   .water-speed-strip {
@@ -2808,12 +2911,12 @@ kbd {
     height: 21px;
   }
 
-  /* Solved banner matches exact 71px height of #play-controls-wrap (36 + 5 + 30) so board NEVER jumps! */
+  /* Solved banner matches exact 79px height of #play-controls-wrap (44 + 5 + 30) so board NEVER jumps! */
   .win-banner {
-    height: 71px;
-    min-height: 71px;
+    height: 79px;
+    min-height: 79px;
     justify-content: space-between;
-    padding: 7px 9px;
+    padding: 8px 10px;
     gap: 6px;
   }
 
@@ -2828,8 +2931,8 @@ kbd {
 
   .btn-primary,
   .btn-secondary {
-    min-height: 30px;
-    height: 30px;
+    min-height: 32px;
+    height: 32px;
     font-size: 0.77rem;
     padding: 2px 10px;
   }
@@ -2867,9 +2970,14 @@ kbd {
 
 @media (max-width: 370px) {
   :root {
-    --om-label-col: 78px;
-    --om-turn-min: 32px;
-    --om-wash-col: 32px;
+    --om-label-col: 96px;
+    --om-turn-col: 38px;
+    --om-wash-col: 36px;
+  }
+
+  .om-row-select-btn {
+    font-size: 0.59rem;
+    gap: 2.5px;
   }
 
   .brand-title {
@@ -2880,6 +2988,29 @@ kbd {
     min-width: 29px;
     min-height: 29px;
     font-size: 0.8rem;
+  }
+
+  /* Shrink disc & chips before bottle name so Black/Green/Purple/Orange never clip or wrap at 360px */
+  .ink-bottle-btn {
+    padding: 3px 2px;
+  }
+
+  .bottle-top {
+    gap: 2.5px;
+  }
+
+  .ink-chip-swatch {
+    width: 7px;
+    height: 7px;
+  }
+
+  .bottle-name {
+    font-size: 0.66rem;
+  }
+
+  .recipe-pip {
+    font-size: 0.56rem;
+    height: 13px;
   }
 
   .wash-action-row {

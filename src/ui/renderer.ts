@@ -1,8 +1,6 @@
 import {
   BoardState,
-  CORNER_INK_ORDER,
   CellState,
-  INK_CORNER,
   INK_META,
   InkId,
   PIGMENTS,
@@ -11,7 +9,12 @@ import {
   SOLVENT_META,
   WashResult,
 } from '../engine/types';
-import { cellTotal, cellsEqual, emptyCell } from '../engine/simulator';
+import {
+  cellHasAny,
+  cellsEqual,
+  checkDropLegality,
+  emptyCell,
+} from '../engine/simulator';
 import { ProgramDrop } from '../engine/timeline';
 import {
   PlaybackStep,
@@ -22,11 +25,6 @@ import {
   evaluateWashFrame,
 } from '../engine/animation';
 
-/**
- * Unified active playback frame descriptor.
- * Both forward wash/drop and exact time-reversed wash/drop pass canonical forward progress
- * `canonicalU` in [0..1] (0->1 forward, 1->0 reverse), guaranteeing exact temporal inversion.
- */
 export interface ActivePlaybackVisual {
   step: PlaybackStep;
   canonicalU: number;
@@ -34,7 +32,6 @@ export interface ActivePlaybackVisual {
 
 export interface ReplayRibbon {
   pigment: Pigment;
-  count: number;
   fromX: number;
   fromY: number;
   toX: number;
@@ -43,15 +40,10 @@ export interface ReplayRibbon {
 }
 
 export interface FinishPerformanceVisual {
-  /** Completed wash ribbons lingering during Finish Replay (fading as sheet dries) */
   ribbons: readonly ReplayRibbon[];
-  /** [0..1] opacity multiplier for lingering replay ribbons */
   ribbonAlpha: number;
-  /** [0..1] opacity multiplier for target brackets (fades away as replay begins) */
   targetBracketAlpha: number;
-  /** [0..1] opacity multiplier for ghost origins (fades last as sheet dries) */
   originAlpha: number;
-  /** [0..1] paper drying progress: warms paper tone slightly and sharpens spot edges */
   dryAmount: number;
 }
 
@@ -74,57 +66,43 @@ export interface BoardDragVisual {
   isGhost?: boolean;
 }
 
-export interface HoldPickerVisual {
-  cellX: number;
-  cellY: number;
-  /** 'charging' = 75..350ms radial ring; 'expanded' = quadrant picker active */
-  phase: 'charging' | 'expanded';
-  /** 0..1 fill progress during charging */
-  chargeProgress: number;
-  /** Timestamp when picker transitioned to 'expanded' (for smooth open animation) */
-  expandedAt: number;
-  /** Drops present at this stacked cell (past, present, or future) */
-  drops: ProgramDrop[];
-  /** Currently hovered ink quadrant (null if empty corner or centre cancel) */
-  hoveredInk: InkId | null;
-  /** True when hovering the centre cancel zone or an empty corner */
-  hoveringCancel: boolean;
-  /** Pointer offset relative to cell center (CSS px) */
-  pointerDx: number;
-  pointerDy: number;
+export interface BottleDragOverlay {
+  ink: InkId;
+  targetCell: { x: number; y: number } | null;
+  legal: boolean;
 }
 
 export interface RenderOptions {
   board: BoardState;
   targetBoard: BoardState;
-  /** Current playhead turn index in [0..washes.length]. Present = turn === playheadTurn; ghost = != playheadTurn */
+  /** Current playhead turn index in [0..washes.length] */
   playheadTurn: number;
   hoverCell: { x: number; y: number } | null;
-  selectedInk: InkId;
-  selectToolActive?: boolean;
+  /** Currently armed one-shot ink bottle (null = default select/inspect mode) */
+  armedInk: InkId | null;
+  /** Active bottle drag-out from dock onto board */
+  bottleDrag?: BottleDragOverlay | null;
   showLetterLabels: boolean;
   animation: ActivePlaybackVisual | null;
   ripples: DotRipple[];
   now: number;
   solvedPulseAt: number | null;
   isSolved: boolean;
-  /** ALL drops in the programme (past ghosts, present solid, and future ghosts) */
+  /** ALL drops in the programme (used ONLY for current-turn hairline ring & selected-drop visuals) */
   programDrops: readonly ProgramDrop[];
-  /** Currently selected drop ID (illuminated on board + timeline) */
+  /** Currently selected drop ID (illuminated with focus frame + single K/G/V/O badge; ghost if other turn) */
   selectedDropId: number | null;
   /** Present-moment pigment cells owned by the selected drop (at playheadTurn only) */
   selectedSpotCells?: ReadonlyArray<{ x: number; y: number }>;
-  /** Single-direction opening-level landing preview (null on every multi-direction level) */
+  /** Single-direction opening-level landing preview (1-1 & 1-2 only; drawn BEHIND glyphs) */
   landingPreview?: WashResult | null;
   /** Finish Replay performance & dried-chromatogram visual parameters */
   finishPerformance?: FinishPerformanceVisual | null;
   /** Active board drop drag state */
   boardDrag?: BoardDragVisual | null;
-  /** Active stacked-cell press-and-hold corner quadrant picker */
-  holdPicker?: HoldPickerVisual | null;
   /** True when playhead is earlier than the end of the programme (washes still queued ahead) */
   isInspectingEarlierTurn?: boolean;
-  /** True while finish playback or mid-drag suppresses final-turn green match ticks */
+  /** True while finish playback or mid-drag suppresses final-turn match frames */
   suppressMatchTicks?: boolean;
 }
 
@@ -140,9 +118,8 @@ export interface BoardGeometry {
   gridH: number;
 }
 
-/** Count-neutral charcoal-umber colour for all unmatched target brackets */
-export const NEUTRAL_TARGET_BRACKET_COLOR = '#685D4E';
-export const MATCHED_TARGET_BRACKET_COLOR = '#25794E';
+export const TARGET_MISMATCH_FRAME_COLOR = '#685D4E';
+export const TARGET_MATCHED_FRAME_COLOR = '#1E7246';
 
 export function computeBoardGeometry(
   cssWidth: number,
@@ -196,74 +173,14 @@ export function cellCenterPx(
 }
 
 /**
- * Single-source-of-truth resting corner marker offset from cell centre for `ink`.
- * Derived strictly from `INK_CORNER` (Green TL, Purple TR, Orange BL, Black BR).
+ * Fixed B | P | Y horizontal slot X offset inside a cell of width `cellSize`.
+ * Slot 0 (left) = Blue, Slot 1 (middle) = Pink, Slot 2 (right) = Yellow.
  */
-export function getRestingCornerOffset(
-  ink: InkId,
-  cellSize: number
-): { dx: number; dy: number } {
-  const corner = INK_CORNER[ink];
-  const dist = cellSize * 0.325;
-  return {
-    dx: corner.dx * dist,
-    dy: corner.dy * dist,
-  };
-}
-
-/**
- * Single-source-of-truth hold-expand quadrant signs for `ink`, derived strictly from `INK_CORNER`.
- */
-export function getHoldPickerQuadrantSign(ink: InkId): { dx: -1 | 1; dy: -1 | 1 } {
-  const corner = INK_CORNER[ink];
-  return { dx: corner.dx, dy: corner.dy };
-}
-
-/**
- * Resolve which ink corner a pointer offset (dx, dy) from a stacked cell's center selects.
- * Derived strictly from `CORNER_INK_ORDER` & `INK_CORNER` (no hard-coded quadrant mapping).
- * - Release in centre hub (always when all 4 corners filled; also when pointer didn't slide out) => cancel.
- * - Release in an empty corner => cancel.
- * - Release in an occupied corner => returns that InkId.
- */
-export function resolveHoldPickerCorner(
-  dx: number,
-  dy: number,
-  cellSize: number,
-  drops: readonly ProgramDrop[]
-): { hoveredInk: InkId | null; hoveringCancel: boolean } {
-  const dist = Math.hypot(dx, dy);
-  const allFour = drops.length >= 4;
-  const cancelRadius = allFour
-    ? Math.max(17, cellSize * 0.48)
-    : Math.max(12, cellSize * 0.34);
-
-  if (dist < cancelRadius) {
-    return { hoveredInk: null, hoveringCancel: true };
-  }
-
-  const signX: -1 | 1 = dx < 0 ? -1 : 1;
-  const signY: -1 | 1 = dy < 0 ? -1 : 1;
-  const ink =
-    CORNER_INK_ORDER.find((id) => {
-      const q = getHoldPickerQuadrantSign(id);
-      return q.dx === signX && q.dy === signY;
-    }) ?? null;
-
-  if (ink && drops.some((d) => d.ink === ink)) {
-    return { hoveredInk: ink, hoveringCancel: false };
-  }
-  return { hoveredInk: null, hoveringCancel: true };
-}
-
-/**
- * Target bracket colours are strictly count-neutral:
- * one neutral colour for all unmatched target cells regardless of pigment count/mix,
- * and emerald green ONLY for final-turn matched cells.
- */
-export function getTargetBracketColors(matched: boolean): [string, string, string, string] {
-  const col = matched ? MATCHED_TARGET_BRACKET_COLOR : NEUTRAL_TARGET_BRACKET_COLOR;
-  return [col, col, col, col];
+export function getPigmentSlotOffsetX(pigment: Pigment, cellSize: number): number {
+  const slotStep = cellSize * 0.275;
+  if (pigment === 'B') return -slotStep;
+  if (pigment === 'Y') return slotStep;
+  return 0;
 }
 
 function drawShape(
@@ -285,27 +202,14 @@ function drawShape(
     ctx.lineTo(cx - d, cy);
     ctx.closePath();
   } else {
-    const h = r * 1.15;
+    const h = r * 1.14;
     ctx.moveTo(cx, cy - h);
-    ctx.lineTo(cx + h * 1.05, cy + h * 0.85);
-    ctx.lineTo(cx - h * 1.05, cy + h * 0.85);
+    ctx.lineTo(cx + h * 1.04, cy + h * 0.84);
+    ctx.lineTo(cx - h * 1.04, cy + h * 0.84);
     ctx.closePath();
   }
   if (mode === 'fill') ctx.fill();
   else ctx.stroke();
-}
-
-function blendedInkColor(cell: CellState): string {
-  const hasB = cell.B > 0;
-  const hasP = cell.P > 0;
-  const hasY = cell.Y > 0;
-  if (hasB && hasP && hasY) return '#27232A';
-  if (hasB && hasY) return '#1E7A50';
-  if (hasB && hasP) return '#6B3691';
-  if (hasP && hasY) return '#D65C14';
-  if (hasB) return PIGMENT_META.B.color;
-  if (hasP) return PIGMENT_META.P.color;
-  return PIGMENT_META.Y.color;
 }
 
 function roundRectPath(
@@ -327,10 +231,10 @@ function roundRectPath(
 }
 
 /**
- * Draw a single crisp wax barrier tile (warm translucent beeswax).
+ * Clean matte beeswax tile (NO diagonal stripes so wax is visually distinct from banned-cell hatch).
  */
 function drawWaxCell(ctx: CanvasRenderingContext2D, x: number, y: number, s: number) {
-  const pad = Math.max(2, s * 0.075);
+  const pad = Math.max(2, s * 0.08);
   const rx = x + pad;
   const ry = y + pad;
   const rw = s - pad * 2;
@@ -338,559 +242,287 @@ function drawWaxCell(ctx: CanvasRenderingContext2D, x: number, y: number, s: num
   const rad = Math.max(4, s * 0.14);
 
   ctx.save();
-  ctx.fillStyle = 'rgba(105, 80, 32, 0.14)';
-  roundRectPath(ctx, rx + 1, ry + 2, rw, rh, rad);
+  // Soft matte ground shadow
+  ctx.fillStyle = 'rgba(92, 74, 38, 0.12)';
+  roundRectPath(ctx, rx + 0.8, ry + 1.5, rw, rh, rad);
   ctx.fill();
 
-  const grad = ctx.createLinearGradient(rx, ry, rx + rw, ry + rh);
-  grad.addColorStop(0, '#EFE0B2');
-  grad.addColorStop(0.55, '#E2CA88');
-  grad.addColorStop(1, '#D3B56A');
-  ctx.fillStyle = grad;
+  // Flat warm matte beeswax body
+  ctx.fillStyle = '#E5D39E';
   roundRectPath(ctx, rx, ry, rw, rh, rad);
   ctx.fill();
 
+  // Subtle recessed matte inner bezel
+  const innerPad = Math.max(2.5, s * 0.09);
+  roundRectPath(
+    ctx,
+    rx + innerPad,
+    ry + innerPad,
+    Math.max(2, rw - innerPad * 2),
+    Math.max(2, rh - innerPad * 2),
+    Math.max(2, rad * 0.6)
+  );
+  ctx.fillStyle = '#DCC68B';
+  ctx.fill();
+
+  // Crisp matte border
+  roundRectPath(ctx, rx, ry, rw, rh, rad);
+  ctx.strokeStyle = '#AE914C';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // Tiny subtle matte wax seal dimple at centre (readable in greyscale as solid blocked tile)
+  ctx.beginPath();
+  ctx.arc(x + s * 0.5, y + s * 0.5, Math.max(2.2, s * 0.075), 0, Math.PI * 2);
+  ctx.fillStyle = '#C7AE6E';
+  ctx.fill();
+  ctx.restore();
+}
+
+/**
+ * Draw a faint diagonal hatch inside cells banned for the currently armed/dragged bottle.
+ * Drawn underneath glyphs so cell chemistry remains 100% legible.
+ */
+function drawBannedCellHatch(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  s: number
+) {
+  const pad = 1.5;
+  const rx = x + pad;
+  const ry = y + pad;
+  const rw = s - pad * 2;
+  const rh = s - pad * 2;
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(rx, ry, rw, rh);
   ctx.clip();
-  ctx.strokeStyle = 'rgba(130, 96, 36, 0.18)';
-  ctx.lineWidth = 1.25;
-  const step = Math.max(5, s * 0.18);
-  for (let d = -rw; d < rw + rh; d += step) {
+
+  ctx.fillStyle = 'rgba(138, 92, 72, 0.065)';
+  ctx.fillRect(rx, ry, rw, rh);
+
+  ctx.strokeStyle = 'rgba(128, 76, 58, 0.25)';
+  ctx.lineWidth = 1.15;
+  const step = Math.max(5.5, s * 0.175);
+  for (let d = -rh; d < rw + rh; d += step) {
     ctx.beginPath();
-    ctx.moveTo(rx + d, ry);
-    ctx.lineTo(rx + d - rh * 0.6, ry + rh);
+    ctx.moveTo(rx + d, ry + rh);
+    ctx.lineTo(rx + d + rh, ry);
     ctx.stroke();
   }
-  ctx.restore();
-
-  ctx.save();
-  roundRectPath(ctx, rx, ry, rw, rh, rad);
-  ctx.strokeStyle = '#B59449';
-  ctx.lineWidth = 1.6;
-  ctx.stroke();
-
-  ctx.beginPath();
-  ctx.moveTo(rx + rad, ry + 2);
-  ctx.lineTo(rx + rw - rad, ry + 2);
-  ctx.strokeStyle = 'rgba(255, 252, 240, 0.72)';
-  ctx.lineWidth = 1.4;
-  ctx.stroke();
   ctx.restore();
 }
 
 /**
- * Draw 4 crisp L-shaped corner brackets inside a cell.
- * Distinct square geometry separates Targets visually from circular Live spots.
+ * Draw a single solid live pigment glyph (● ◆ ▲) OR solid letter box (B P Y) in its fixed slot.
  */
-function drawCornerBrackets(
+function drawLivePigmentGlyph(
   ctx: CanvasRenderingContext2D,
-  cx: number,
-  cy: number,
-  s: number,
-  colors: [string, string, string, string],
-  lineWidth: number,
-  alpha: number
-) {
-  const pad = Math.max(2.2, s * 0.095);
-  const half = s * 0.5 - pad;
-  const arm = Math.max(4.5, s * 0.195);
-  const left = cx - half;
-  const right = cx + half;
-  const top = cy - half;
-  const bottom = cy + half;
-
-  ctx.save();
-  ctx.globalAlpha = alpha;
-  ctx.lineWidth = lineWidth;
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  ctx.setLineDash([]);
-
-  ctx.strokeStyle = colors[0];
-  ctx.beginPath();
-  ctx.moveTo(left, top + arm);
-  ctx.lineTo(left, top);
-  ctx.lineTo(left + arm, top);
-  ctx.stroke();
-
-  ctx.strokeStyle = colors[1];
-  ctx.beginPath();
-  ctx.moveTo(right - arm, top);
-  ctx.lineTo(right, top);
-  ctx.lineTo(right, top + arm);
-  ctx.stroke();
-
-  ctx.strokeStyle = colors[2];
-  ctx.beginPath();
-  ctx.moveTo(right, bottom - arm);
-  ctx.lineTo(right, bottom);
-  ctx.lineTo(right - arm, bottom);
-  ctx.stroke();
-
-  ctx.strokeStyle = colors[3];
-  ctx.beginPath();
-  ctx.moveTo(left + arm, bottom);
-  ctx.lineTo(left, bottom);
-  ctx.lineTo(left, bottom - arm);
-  ctx.stroke();
-
-  ctx.restore();
-}
-
-function drawMultiplierBadge(
-  ctx: CanvasRenderingContext2D,
-  bx: number,
-  by: number,
-  label: string,
-  color: string,
-  outlined: boolean,
-  compact = false
-) {
-  ctx.save();
-  ctx.globalAlpha = 1;
-  ctx.font = compact
-    ? '700 8px "JetBrains Mono", monospace'
-    : '700 9.5px "JetBrains Mono", monospace';
-  const w = compact ? 15 : 18;
-  const h = compact ? 11 : 13;
-  roundRectPath(ctx, bx - w / 2, by - h / 2, w, h, compact ? 3.5 : 4);
-  if (outlined) {
-    ctx.fillStyle = '#FAF7F0';
-    ctx.fill();
-    ctx.strokeStyle = color;
-    ctx.lineWidth = compact ? 1.25 : 1.35;
-    ctx.stroke();
-    ctx.fillStyle = color;
-  } else {
-    ctx.fillStyle = color;
-    ctx.fill();
-    ctx.fillStyle = '#FAF7F0';
-  }
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(label, bx, by + 0.5);
-  ctx.restore();
-}
-
-/**
- * Draw target marker well:
- * - Corner brackets are ALWAYS count-neutral (single warm umber colour for unmatched,
- *   emerald green for final-turn matched) so corners never imply false pigment counts.
- * - Pigment identity and exact counts live exclusively in centre glyphs/letters + explicit
- *   pigment-coloured ×2 badges (for single AND mixed Deep targets like 2/1 or 2/2/1).
- */
-function drawTargetGhost(
-  ctx: CanvasRenderingContext2D,
-  cx: number,
-  cy: number,
-  s: number,
-  target: CellState,
-  matched: boolean,
-  showLetterLabels: boolean,
-  opacityScale = 1
-) {
-  const present = PIGMENTS.filter((p) => target[p] > 0);
-  if (present.length === 0 || opacityScale <= 0.01) return;
-
-  ctx.save();
-  const bracketCols = getTargetBracketColors(matched);
-
-  if (matched) {
-    const pad = Math.max(2, s * 0.08);
-    const box = s - pad * 2;
-    roundRectPath(ctx, cx - box / 2, cy - box / 2, box, box, Math.max(4, s * 0.13));
-    ctx.fillStyle = `rgba(33, 115, 72, ${0.09 * opacityScale})`;
-    ctx.fill();
-
-    drawCornerBrackets(ctx, cx, cy, s, bracketCols, Math.max(1.5, s * 0.044), 0.62 * opacityScale);
-    ctx.restore();
-    return;
-  }
-
-  const pad = Math.max(2.2, s * 0.095);
-  const box = s - pad * 2;
-
-  // Count-neutral dashed inner frame + count-neutral corner brackets
-  roundRectPath(ctx, cx - box / 2, cy - box / 2, box, box, Math.max(3, s * 0.1));
-  ctx.strokeStyle = 'rgba(104, 93, 78, 0.22)';
-  ctx.globalAlpha = 0.85 * opacityScale;
-  ctx.lineWidth = 1.05;
-  ctx.setLineDash([3, 3]);
-  ctx.stroke();
-  ctx.setLineDash([]);
-
-  drawCornerBrackets(ctx, cx, cy, s, bracketCols, Math.max(1.85, s * 0.052), 0.82 * opacityScale);
-
-  if (present.length === 1) {
-    const p = present[0];
-    const count = target[p];
-    const meta = PIGMENT_META[p];
-    const isDeep = count >= 2;
-    const strokeCol = isDeep ? meta.deepColor : meta.color;
-
-    if (isDeep) {
-      ctx.globalAlpha = 0.78 * opacityScale;
-      ctx.strokeStyle = meta.deepColor;
-      ctx.lineWidth = 1.65;
-      ctx.setLineDash([3.5, 2.5]);
-      ctx.beginPath();
-      ctx.arc(cx, cy, s * 0.305, 0, Math.PI * 2);
-      ctx.stroke();
-
-      ctx.lineWidth = 1.3;
-      ctx.setLineDash([2.5, 2]);
-      ctx.beginPath();
-      ctx.arc(cx, cy, s * 0.215, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
-
-    if (showLetterLabels && s >= 20) {
-      const fontSize = Math.max(12, Math.round(s * 0.36));
-      ctx.globalAlpha = 0.98 * opacityScale;
-      ctx.font = `700 ${fontSize}px "JetBrains Mono", monospace`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.lineWidth = 3;
-      ctx.strokeStyle = 'rgba(250, 247, 240, 0.94)';
-      ctx.strokeText(p, cx, cy + 0.5);
-      ctx.fillStyle = meta.deepColor;
-      ctx.fillText(p, cx, cy + 0.5);
-    } else {
-      ctx.globalAlpha = 0.24 * opacityScale;
-      ctx.fillStyle = strokeCol;
-      drawShape(ctx, meta.shape, cx, cy, s * 0.155, 'fill');
-
-      ctx.globalAlpha = (isDeep ? 0.92 : 0.84) * opacityScale;
-      ctx.strokeStyle = strokeCol;
-      ctx.lineWidth = Math.max(1.65, s * 0.048);
-      drawShape(ctx, meta.shape, cx, cy, s * 0.155, 'stroke');
-    }
-
-    if (isDeep && opacityScale > 0.2) {
-      ctx.save();
-      ctx.globalAlpha = opacityScale;
-      drawMultiplierBadge(ctx, cx + s * 0.29, cy - s * 0.29, `×${count}`, meta.deepColor, true);
-      ctx.restore();
-    }
-  } else {
-    // 2- or 3-pigment mixed targets: count-neutral brackets + distinct pigment glyphs/letters + explicit ×2 badges
-    const anyDeep = present.some((p) => target[p] >= 2);
-    const pendingBadges: Array<{ bx: number; by: number; label: string; color: string }> = [];
-
-    const slots: Array<{ p: Pigment; gx: number; gy: number; bx: number; by: number }> =
-      present.length === 2
-        ? [
-            {
-              p: present[0],
-              gx: cx - s * 0.185,
-              gy: cy + (anyDeep ? s * 0.08 : 0),
-              bx: cx - s * 0.22,
-              by: cy - s * 0.28,
-            },
-            {
-              p: present[1],
-              gx: cx + s * 0.185,
-              gy: cy + (anyDeep ? s * 0.08 : 0),
-              bx: cx + s * 0.22,
-              by: cy - s * 0.28,
-            },
-          ]
-        : [
-            {
-              p: present[0],
-              gx: cx - s * 0.18,
-              gy: cy - (anyDeep ? s * 0.04 : s * 0.11),
-              bx: cx - s * 0.23,
-              by: cy - s * 0.3,
-            },
-            {
-              p: present[1],
-              gx: cx + s * 0.18,
-              gy: cy - (anyDeep ? s * 0.04 : s * 0.11),
-              bx: cx + s * 0.23,
-              by: cy - s * 0.3,
-            },
-            {
-              p: present[2],
-              gx: cx,
-              gy: cy + s * 0.2,
-              bx: cx + s * 0.25,
-              by: cy + s * 0.26,
-            },
-          ];
-
-    const shapeR = present.length === 2 ? s * 0.105 : s * 0.092;
-    const letterSize = Math.max(
-      9.5,
-      Math.round(s * (present.length === 2 ? 0.27 : 0.23))
-    );
-
-    for (const slot of slots) {
-      const count = target[slot.p];
-      const isDeep = count >= 2;
-      const meta = PIGMENT_META[slot.p];
-      const strokeCol = isDeep ? meta.deepColor : meta.color;
-
-      // Double-ring indicator around any Deep pigment inside a mixed target
-      if (isDeep) {
-        ctx.globalAlpha = 0.82 * opacityScale;
-        ctx.strokeStyle = meta.deepColor;
-        ctx.lineWidth = 1.35;
-        ctx.setLineDash([2.5, 1.8]);
-        ctx.beginPath();
-        ctx.arc(slot.gx, slot.gy, shapeR + Math.max(2.6, s * 0.072), 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.setLineDash([]);
-      }
-
-      if (showLetterLabels && s >= 20) {
-        ctx.globalAlpha = 0.98 * opacityScale;
-        ctx.font = `700 ${letterSize}px "JetBrains Mono", monospace`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.lineWidth = 2.8;
-        ctx.strokeStyle = 'rgba(250, 247, 240, 0.95)';
-        ctx.strokeText(slot.p, slot.gx, slot.gy + 0.5);
-        ctx.fillStyle = meta.deepColor;
-        ctx.fillText(slot.p, slot.gx, slot.gy + 0.5);
-      } else {
-        ctx.globalAlpha = (isDeep ? 0.34 : 0.22) * opacityScale;
-        ctx.fillStyle = strokeCol;
-        drawShape(ctx, meta.shape, slot.gx, slot.gy, shapeR, 'fill');
-
-        ctx.globalAlpha = (isDeep ? 0.96 : 0.86) * opacityScale;
-        ctx.strokeStyle = strokeCol;
-        ctx.lineWidth = Math.max(1.5, s * 0.044);
-        drawShape(ctx, meta.shape, slot.gx, slot.gy, shapeR, 'stroke');
-      }
-
-      if (isDeep) {
-        pendingBadges.push({
-          bx: slot.bx,
-          by: slot.by,
-          label: `×${count}`,
-          color: meta.deepColor,
-        });
-      }
-    }
-
-    if (opacityScale > 0.2) {
-      for (const b of pendingBadges) {
-        drawMultiplierBadge(ctx, b.bx, b.by, b.label, b.color, true, true);
-      }
-    }
-  }
-
-  ctx.restore();
-}
-
-function drawMatchedCheckBadge(ctx: CanvasRenderingContext2D, cx: number, cy: number, s: number) {
-  ctx.save();
-  ctx.globalAlpha = 0.96;
-  const tx = cx + s * 0.32;
-  const ty = cy + s * 0.32;
-  const r = Math.max(5.0, s * 0.112);
-  ctx.beginPath();
-  ctx.arc(tx, ty, r + 1.2, 0, Math.PI * 2);
-  ctx.fillStyle = '#FAF7F0';
-  ctx.fill();
-
-  ctx.beginPath();
-  ctx.arc(tx, ty, r, 0, Math.PI * 2);
-  ctx.fillStyle = '#1E7246';
-  ctx.fill();
-
-  ctx.strokeStyle = '#FFFFFF';
-  ctx.lineWidth = Math.max(1.4, s * 0.04);
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  ctx.beginPath();
-  ctx.moveTo(tx - r * 0.45, ty);
-  ctx.lineTo(tx - r * 0.1, ty + r * 0.38);
-  ctx.lineTo(tx + r * 0.48, ty - r * 0.38);
-  ctx.stroke();
-  ctx.restore();
-}
-
-function drawLiveCellSpot(
-  ctx: CanvasRenderingContext2D,
-  cx: number,
-  cy: number,
-  s: number,
-  cell: CellState,
+  pigment: Pigment,
+  gx: number,
+  gy: number,
+  cellSize: number,
   showLetterLabels: boolean,
   alpha = 1,
   scale = 1,
   dryAmount = 0
 ) {
-  const present = PIGMENTS.filter((p) => cell[p] > 0);
-  if (present.length === 0) return;
-
+  const meta = PIGMENT_META[pigment];
   const dry = Math.max(0, Math.min(1, dryAmount));
+
   ctx.save();
   ctx.globalAlpha = alpha;
   if (scale !== 1) {
-    ctx.translate(cx, cy);
+    ctx.translate(gx, gy);
     ctx.scale(scale, scale);
-    ctx.translate(-cx, -cy);
+    ctx.translate(-gx, -gy);
   }
 
-  if (present.length === 1) {
-    const p = present[0];
-    const count = cell[p];
-    const meta = PIGMENT_META[p];
-    const isDeep = count >= 2;
+  if (showLetterLabels) {
+    // Fixed-slot solid letter chip in the exact same B|P|Y slot box
+    const boxW = Math.max(8.5, cellSize * 0.255);
+    const boxH = Math.max(11, cellSize * 0.34);
+    const rad = Math.max(2.5, boxW * 0.28);
 
-    // As sheet dries, capillary bleed pulls slightly tighter and crisp dried pigment edge sharpens
-    const bloomR = isDeep ? s * (0.37 - dry * 0.012) : s * (0.305 - dry * 0.012);
-    const grad = ctx.createRadialGradient(cx, cy, bloomR * 0.15, cx, cy, bloomR);
-    if (isDeep) {
-      grad.addColorStop(0, meta.deepColor);
-      grad.addColorStop(0.7 + dry * 0.14, meta.color);
-      grad.addColorStop(1, dry > 0.5 ? meta.color : meta.lightFill);
-    } else {
-      grad.addColorStop(0, meta.color);
-      grad.addColorStop(0.74 + dry * 0.16, meta.color);
-      grad.addColorStop(1, dry > 0.5 ? meta.strokeColor : meta.lightFill);
-    }
-    ctx.beginPath();
-    ctx.arc(cx, cy, bloomR, 0, Math.PI * 2);
-    ctx.fillStyle = grad;
+    // Subtle paper backing halo
+    roundRectPath(ctx, gx - boxW / 2 - 1, gy - boxH / 2 - 1, boxW + 2, boxH + 2, rad + 0.8);
+    ctx.fillStyle = '#FAF7F0';
     ctx.fill();
 
-    ctx.beginPath();
-    ctx.arc(cx, cy, isDeep ? s * (0.365 - dry * 0.01) : s * (0.285 - dry * 0.004), 0, Math.PI * 2);
-    ctx.strokeStyle = isDeep || dry > 0.45 ? meta.deepColor : meta.strokeColor;
-    ctx.lineWidth = isDeep
-      ? Math.max(2.0, s * 0.064) + dry * 0.35
-      : Math.max(0.9, s * 0.032) + dry * 0.7;
+    // Solid pigment-coloured slot box
+    roundRectPath(ctx, gx - boxW / 2, gy - boxH / 2, boxW, boxH, rad);
+    ctx.fillStyle = pigment === 'Y' ? '#C77E00' : meta.color;
+    ctx.fill();
+    ctx.strokeStyle = meta.deepColor;
+    ctx.lineWidth = 1 + dry * 0.35;
     ctx.stroke();
 
-    if (isDeep) {
-      ctx.beginPath();
-      ctx.arc(cx, cy, s * 0.245, 0, Math.PI * 2);
-      ctx.strokeStyle = 'rgba(250, 247, 240, 0.92)';
-      ctx.lineWidth = Math.max(1.5, s * 0.048);
-      ctx.stroke();
-    }
-
-    if (showLetterLabels && s >= 20) {
-      const fontSize = Math.max(12, Math.round(s * 0.36));
-      ctx.font = `700 ${fontSize}px "JetBrains Mono", monospace`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.lineWidth = 2.6;
-      ctx.strokeStyle = meta.deepColor;
-      ctx.strokeText(p, cx, cy + 0.5);
-      ctx.fillStyle = '#FAF7F0';
-      ctx.fillText(p, cx, cy + 0.5);
-    } else {
-      ctx.fillStyle = '#FAF7F0';
-      drawShape(ctx, meta.shape, cx, cy, isDeep ? s * 0.115 : s * 0.105, 'fill');
-    }
-
-    if (isDeep && s >= 22) {
-      drawMultiplierBadge(ctx, cx + s * 0.3, cy - s * 0.3, `×${count}`, meta.deepColor, false);
-    }
+    const fontSize = Math.max(8.5, Math.round(cellSize * 0.255));
+    ctx.font = `700 ${fontSize}px "JetBrains Mono", monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#FAF7F0';
+    ctx.fillText(pigment, gx, gy + 0.5);
   } else {
-    const blend = blendedInkColor(cell);
-    const anyDeep = present.some((p) => cell[p] >= 2);
-    const baseR = anyDeep ? s * (0.34 - dry * 0.008) : s * (0.31 - dry * 0.008);
+    const r = Math.max(3.6, cellSize * 0.125);
+    // Crisp paper halo behind glyph so it reads cleanly over preview trails & banned hatches
+    ctx.fillStyle = '#FAF7F0';
+    drawShape(ctx, meta.shape, gx, gy, r + 1.45, 'fill');
 
-    const grad = ctx.createRadialGradient(cx - baseR * 0.15, cy - baseR * 0.15, 2, cx, cy, baseR);
-    grad.addColorStop(0, blend);
-    grad.addColorStop(0.84 + dry * 0.12, blend);
-    grad.addColorStop(1, dry > 0.5 ? blend : 'rgba(35, 31, 38, 0.16)');
+    // Solid filled shape
+    ctx.fillStyle = meta.color;
+    drawShape(ctx, meta.shape, gx, gy, r, 'fill');
 
-    ctx.beginPath();
-    ctx.arc(cx, cy, baseR, 0, Math.PI * 2);
-    ctx.fillStyle = grad;
-    ctx.fill();
+    // Crisp rim stroke (sharpens subtly as sheet dries; keeps Yellow high-contrast in greyscale)
+    ctx.strokeStyle = meta.strokeColor;
+    ctx.lineWidth = Math.max(1.0, cellSize * 0.032) + dry * 0.45;
+    drawShape(ctx, meta.shape, gx, gy, r, 'stroke');
+  }
 
-    if (dry > 0.05) {
+  ctx.restore();
+}
+
+/**
+ * Draw all live pigments in a cell in their fixed B | P | Y horizontal slots.
+ * No per-drop circular discs, no Deep ×2, no counts.
+ */
+function drawLiveCellPigments(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  cellSize: number,
+  cell: CellState,
+  showLetterLabels: boolean,
+  alpha = 1,
+  scale = 1,
+  dryAmount = 0,
+  yShift = 0
+) {
+  for (const p of PIGMENTS) {
+    if (!cell[p]) continue;
+    const gx = cx + getPigmentSlotOffsetX(p, cellSize);
+    const gy = cy + yShift;
+    drawLivePigmentGlyph(ctx, p, gx, gy, cellSize, showLetterLabels, alpha, scale, dryAmount);
+  }
+}
+
+/**
+ * Draw hollow target glyph (empty target cell):
+ * - Shapes mode: hollow stroked ● ◆ ▲ in fixed B|P|Y slot.
+ * - Letters mode: hollow stroked shape paired with pigment letter B/P/Y in the same fixed slot box!
+ */
+function drawHollowTargetSlot(
+  ctx: CanvasRenderingContext2D,
+  pigment: Pigment,
+  gx: number,
+  cy: number,
+  cellSize: number,
+  showLetterLabels: boolean,
+  opacityScale: number
+) {
+  const meta = PIGMENT_META[pigment];
+  ctx.save();
+
+  if (showLetterLabels) {
+    // Hollow shape above + crisp letter below, both inside the same fixed B|P|Y slot column
+    const shapeR = Math.max(2.9, cellSize * 0.095);
+    const shapeY = cy - cellSize * 0.125;
+    const letterY = cy + cellSize * 0.145;
+
+    ctx.globalAlpha = 0.14 * opacityScale;
+    ctx.fillStyle = meta.color;
+    drawShape(ctx, meta.shape, gx, shapeY, shapeR, 'fill');
+
+    ctx.globalAlpha = 0.92 * opacityScale;
+    ctx.strokeStyle = meta.deepColor;
+    ctx.lineWidth = Math.max(1.35, cellSize * 0.04);
+    drawShape(ctx, meta.shape, gx, shapeY, shapeR, 'stroke');
+
+    const fontSize = Math.max(8, Math.round(cellSize * 0.22));
+    ctx.font = `700 ${fontSize}px "JetBrains Mono", monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineWidth = 2.4;
+    ctx.strokeStyle = 'rgba(250, 247, 240, 0.96)';
+    ctx.strokeText(pigment, gx, letterY);
+    ctx.fillStyle = meta.deepColor;
+    ctx.fillText(pigment, gx, letterY);
+  } else {
+    const r = Math.max(3.6, cellSize * 0.125);
+    ctx.globalAlpha = 0.13 * opacityScale;
+    ctx.fillStyle = meta.color;
+    drawShape(ctx, meta.shape, gx, cy, r, 'fill');
+
+    ctx.globalAlpha = 0.9 * opacityScale;
+    ctx.strokeStyle = meta.strokeColor;
+    ctx.lineWidth = Math.max(1.55, cellSize * 0.046);
+    drawShape(ctx, meta.shape, gx, cy, r, 'stroke');
+  }
+
+  ctx.restore();
+}
+
+/**
+ * Compact top pip rail rendered on OCCUPIED MISMATCHED target cells so the player can read
+ * the required target subset right above the cell's live B|P|Y slots.
+ * Hidden immediately when matched!
+ */
+function drawTargetTopPipRail(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cellTop: number,
+  cellSize: number,
+  target: CellState,
+  showLetterLabels: boolean,
+  opacityScale: number
+) {
+  const pad = Math.max(2, cellSize * 0.07);
+  const railH = Math.max(7, cellSize * 0.195);
+  const railY = cellTop + pad + railH * 0.5 + 0.8;
+  const railW = cellSize - pad * 2 - 4;
+
+  ctx.save();
+  ctx.globalAlpha = 0.92 * opacityScale;
+  roundRectPath(ctx, cx - railW / 2, railY - railH / 2, railW, railH, Math.max(2.5, railH * 0.35));
+  ctx.fillStyle = 'rgba(250, 247, 240, 0.94)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(104, 93, 78, 0.28)';
+  ctx.lineWidth = 0.85;
+  ctx.stroke();
+
+  for (const p of PIGMENTS) {
+    const gx = cx + getPigmentSlotOffsetX(p, cellSize);
+    if (!target[p]) {
+      // Faint slot tick to preserve fixed B|P|Y alignment visually
+      ctx.globalAlpha = 0.22 * opacityScale;
+      ctx.fillStyle = '#685D4E';
       ctx.beginPath();
-      ctx.arc(cx, cy, baseR, 0, Math.PI * 2);
-      ctx.strokeStyle = 'rgba(26, 20, 18, 0.55)';
-      ctx.globalAlpha = alpha * dry * 0.75;
-      ctx.lineWidth = 1.25;
-      ctx.stroke();
-      ctx.globalAlpha = alpha;
+      ctx.arc(gx, railY, 1.1, 0, Math.PI * 2);
+      ctx.fill();
+      continue;
     }
 
-    ctx.beginPath();
-    ctx.arc(cx - baseR * 0.28, cy - baseR * 0.28, baseR * 0.16, 0, Math.PI * 2);
-    ctx.fillStyle = `rgba(255, 255, 255, ${0.22 * (1 - dry * 0.55)})`;
-    ctx.fill();
-
-    if (showLetterLabels && s >= 20) {
-      const code = present.map((p) => (cell[p] >= 2 ? `${p}²` : p)).join('');
-      const fontSize = Math.max(9.5, Math.round(s * (code.length >= 3 ? 0.21 : 0.26)));
+    const meta = PIGMENT_META[p];
+    if (showLetterLabels) {
+      ctx.globalAlpha = 0.95 * opacityScale;
+      const fontSize = Math.max(7.2, Math.round(cellSize * 0.19));
       ctx.font = `700 ${fontSize}px "JetBrains Mono", monospace`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.lineWidth = 2.6;
-      ctx.strokeStyle = 'rgba(24, 20, 26, 0.85)';
-      ctx.strokeText(code, cx, cy + 0.5);
-      ctx.fillStyle = '#FAF7F0';
-      ctx.fillText(code, cx, cy + 0.5);
+      ctx.fillStyle = meta.deepColor;
+      ctx.fillText(p, gx, railY + 0.4);
     } else {
-      const orbit = present.length === 2 ? s * 0.125 : s * 0.145;
-      const pipR = present.length === 2 ? s * 0.102 : s * 0.088;
-      present.forEach((p, idx) => {
-        const meta = PIGMENT_META[p];
-        const angle =
-          present.length === 2
-            ? idx === 0
-              ? Math.PI
-              : 0
-            : -Math.PI / 2 + idx * ((Math.PI * 2) / 3);
-        const px = cx + Math.cos(angle) * orbit;
-        const py = cy + Math.sin(angle) * orbit;
+      const r = Math.max(2.3, cellSize * 0.068);
+      ctx.globalAlpha = 0.22 * opacityScale;
+      ctx.fillStyle = meta.color;
+      drawShape(ctx, meta.shape, gx, railY, r, 'fill');
 
-        ctx.beginPath();
-        ctx.arc(px, py, pipR + 1.4, 0, Math.PI * 2);
-        ctx.fillStyle = '#FAF7F0';
-        ctx.fill();
-
-        ctx.fillStyle = cell[p] >= 2 ? meta.deepColor : meta.color;
-        drawShape(ctx, meta.shape, px, py, pipR * 0.92, 'fill');
-
-        if (cell[p] >= 2) {
-          ctx.strokeStyle = meta.deepColor;
-          ctx.lineWidth = 1.5;
-          ctx.beginPath();
-          ctx.arc(px, py, pipR + 2.6, 0, Math.PI * 2);
-          ctx.stroke();
-        }
-      });
-    }
-
-    // Explicit pigment-coloured ×2 badges for any Deep component in a live mixed spot
-    if (anyDeep && s >= 22) {
-      const badgeAnchors: Array<{ p: Pigment; bx: number; by: number }> =
-        present.length === 2
-          ? [
-              { p: present[0], bx: cx - s * 0.22, by: cy - s * 0.3 },
-              { p: present[1], bx: cx + s * 0.22, by: cy - s * 0.3 },
-            ]
-          : [
-              { p: present[0], bx: cx - s * 0.23, by: cy - s * 0.3 },
-              { p: present[1], bx: cx + s * 0.23, by: cy - s * 0.3 },
-              { p: present[2], bx: cx + s * 0.25, by: cy + s * 0.26 },
-            ];
-      for (const anchor of badgeAnchors) {
-        if (cell[anchor.p] >= 2) {
-          drawMultiplierBadge(
-            ctx,
-            anchor.bx,
-            anchor.by,
-            `×${cell[anchor.p]}`,
-            PIGMENT_META[anchor.p].deepColor,
-            false,
-            true
-          );
-        }
-      }
+      ctx.globalAlpha = 0.95 * opacityScale;
+      ctx.strokeStyle = meta.strokeColor;
+      ctx.lineWidth = 1.25;
+      drawShape(ctx, meta.shape, gx, railY, r, 'stroke');
     }
   }
 
@@ -898,307 +530,212 @@ function drawLiveCellSpot(
 }
 
 /**
- * Draw ghost drop rings for non-present drops:
- * - Future drops (d.turn > playheadTurn): crisp dashed translucent ink ring ("intention, not substance yet")
- *   Never rendered at full strength while playhead is earlier!
- * - Past drops (d.turn < playheadTurn): high-legibility dotted hollow origin ring ("history — pigments moved")
- * Cream paper halos keep both unmistakable at phone cell sizes without making them solid.
+ * Draw target cell frame & indicators:
+ * - Empty target: dashed frame + full hollow glyphs/shape+letters in fixed B|P|Y slots.
+ * - Occupied mismatched target: dashed frame + compact top pip rail (non-colour-only!).
+ * - Matched target: solid continuous frame + soft emerald wash + check badge; top rail HIDDEN!
  */
-function drawGhostDropBodies(
+function drawTargetCell(
   ctx: CanvasRenderingContext2D,
-  geom: BoardGeometry,
-  board: BoardState,
-  drops: readonly ProgramDrop[],
-  playheadTurn: number,
-  selectedDropId: number | null,
-  boardDrag: BoardDragVisual | null,
-  excludeTurn?: number,
-  originAlpha = 1
+  x: number,
+  y: number,
+  s: number,
+  target: CellState,
+  live: CellState,
+  matched: boolean,
+  showLetterLabels: boolean,
+  opacityScale: number
 ) {
-  if (drops.length === 0 || originAlpha <= 0.01) return;
-  const { gridX, gridY, cellSize } = geom;
+  if (!cellHasAny(target) || opacityScale <= 0.01) return;
 
-  const byCell = new Map<string, ProgramDrop[]>();
-  for (const d of drops) {
-    if (d.turn === playheadTurn) continue;
-    if (excludeTurn !== undefined && d.turn === excludeTurn) continue;
-    const key = `${d.x},${d.y}`;
-    const arr = byCell.get(key) ?? [];
-    arr.push(d);
-    byCell.set(key, arr);
+  const cx = x + s * 0.5;
+  const cy = y + s * 0.5;
+  const pad = Math.max(2, s * 0.075);
+  const box = s - pad * 2;
+  const rad = Math.max(4, s * 0.13);
+  const isOccupied = cellHasAny(live);
+
+  ctx.save();
+  if (matched) {
+    // Solid continuous frame + subtle fill (rail hidden!)
+    roundRectPath(ctx, x + pad, y + pad, box, box, rad);
+    ctx.fillStyle = `rgba(30, 114, 70, ${0.095 * opacityScale})`;
+    ctx.fill();
+
+    ctx.strokeStyle = TARGET_MATCHED_FRAME_COLOR;
+    ctx.globalAlpha = 0.88 * opacityScale;
+    ctx.lineWidth = Math.max(1.85, s * 0.055);
+    ctx.setLineDash([]);
+    ctx.stroke();
+    ctx.restore();
+    return;
   }
 
-  for (const cellDrops of byCell.values()) {
-    const { x, y } = cellDrops[0];
-    const idx = y * board.width + x;
-    const hasLiveSpot = cellTotal(board.cells[idx]) > 0;
+  // Unmatched (empty OR occupied mismatched): crisp dashed frame (not colour-only!)
+  roundRectPath(ctx, x + pad, y + pad, box, box, rad);
+  ctx.fillStyle = `rgba(104, 93, 78, ${isOccupied ? 0.045 : 0.03} * ${opacityScale})`;
+  ctx.fillStyle = `rgba(104, 93, 78, ${(isOccupied ? 0.05 : 0.03) * opacityScale})`;
+  ctx.fill();
 
-    const cx = gridX + (x + 0.5) * cellSize;
-    const cy = gridY + (y + 0.5) * cellSize;
-    const futureDrops = cellDrops.filter((d) => d.turn > playheadTurn);
-    const pastDrops = cellDrops.filter((d) => d.turn < playheadTurn);
-    const selectedHere = cellDrops.find((d) => d.id === selectedDropId) ?? null;
+  ctx.strokeStyle = TARGET_MISMATCH_FRAME_COLOR;
+  ctx.globalAlpha = (isOccupied ? 0.86 : 0.72) * opacityScale;
+  ctx.lineWidth = Math.max(1.5, s * 0.044);
+  ctx.setLineDash([4, 2.5]);
+  ctx.stroke();
+  ctx.setLineDash([]);
 
-    ctx.save();
-
-    if (futureDrops.length > 0) {
-      const primary =
-        (selectedHere && selectedHere.turn > playheadTurn ? selectedHere : futureDrops[0])!;
-      const isDragged =
-        boardDrag !== null && futureDrops.length === 1 && boardDrag.dropId === primary.id;
-      const strokeCol =
-        futureDrops.length === 1 ? INK_META[primary.ink].swatchColor : '#3E362C';
-
-      if (hasLiveSpot) {
-        // Outer dashed future halo around an already-occupied cell (legible, never solid)
-        const r = cellSize * 0.39;
-        ctx.beginPath();
-        ctx.arc(cx, cy, r, 0, Math.PI * 2);
-        ctx.setLineDash([4.5, 3]);
-        ctx.strokeStyle = strokeCol;
-        ctx.globalAlpha = (isDragged ? 0.3 : 0.78) * originAlpha;
-        ctx.lineWidth = Math.max(2.0, cellSize * 0.056);
-        ctx.stroke();
-        ctx.setLineDash([]);
-      } else {
-        const r = cellSize * 0.305;
-
-        // Soft translucent interior wash (clearly hollow, never full-strength solid)
-        ctx.beginPath();
-        ctx.arc(cx, cy, r, 0, Math.PI * 2);
-        ctx.fillStyle = strokeCol;
-        ctx.globalAlpha = (isDragged ? 0.07 : 0.14) * originAlpha;
-        ctx.fill();
-
-        // Crisp paper halo behind dashed ring so coloured inks pop on small phone grids
-        ctx.beginPath();
-        ctx.arc(cx, cy, r, 0, Math.PI * 2);
-        ctx.strokeStyle = '#FAF7F0';
-        ctx.globalAlpha = 0.72 * originAlpha;
-        ctx.lineWidth = Math.max(4.0, cellSize * 0.105);
-        ctx.stroke();
-
-        // High-legibility dashed ring
-        ctx.beginPath();
-        ctx.arc(cx, cy, r, 0, Math.PI * 2);
-        ctx.setLineDash([5, 3]);
-        ctx.strokeStyle = strokeCol;
-        ctx.globalAlpha = (isDragged ? 0.35 : 0.88) * originAlpha;
-        ctx.lineWidth = Math.max(2.2, cellSize * 0.062);
-        ctx.stroke();
-        ctx.setLineDash([]);
-
-        // Small hollow centre ring signifying queued intention without solidity
-        ctx.beginPath();
-        ctx.arc(cx, cy, Math.max(2.9, cellSize * 0.088), 0, Math.PI * 2);
-        ctx.strokeStyle = strokeCol;
-        ctx.globalAlpha = (isDragged ? 0.24 : 0.58) * originAlpha;
-        ctx.lineWidth = 1.45;
-        ctx.stroke();
-      }
-    } else if (pastDrops.length > 0 && !hasLiveSpot) {
-      const primary =
-        (selectedHere && selectedHere.turn < playheadTurn ? selectedHere : pastDrops[0])!;
-      const isDragged =
-        boardDrag !== null && pastDrops.length === 1 && boardDrag.dropId === primary.id;
-      const strokeCol =
-        pastDrops.length === 1 ? INK_META[primary.ink].swatchColor : '#584E41';
-      const r = cellSize * 0.275;
-
-      // Subtle paper-tinted wash so hollow past ring reads crisply at phone size
-      ctx.beginPath();
-      ctx.arc(cx, cy, r, 0, Math.PI * 2);
-      ctx.fillStyle = strokeCol;
-      ctx.globalAlpha = (isDragged ? 0.04 : 0.1) * originAlpha;
-      ctx.fill();
-
-      // Cream paper backing halo under dotted ring
-      ctx.beginPath();
-      ctx.arc(cx, cy, r, 0, Math.PI * 2);
-      ctx.strokeStyle = '#FAF7F0';
-      ctx.globalAlpha = 0.68 * originAlpha;
-      ctx.lineWidth = Math.max(3.8, cellSize * 0.098);
-      ctx.stroke();
-
-      // Crisp dotted hollow ring
-      ctx.beginPath();
-      ctx.arc(cx, cy, r, 0, Math.PI * 2);
-      ctx.setLineDash([3.0, 2.6]);
-      ctx.strokeStyle = strokeCol;
-      ctx.globalAlpha = (isDragged ? 0.3 : 0.84) * originAlpha;
-      ctx.lineWidth = Math.max(2.1, cellSize * 0.058);
-      ctx.stroke();
-      ctx.setLineDash([]);
+  if (!isOccupied) {
+    // Empty cell: full hollow glyphs (or hollow shape + letter in letters mode) at centre
+    for (const p of PIGMENTS) {
+      if (!target[p]) continue;
+      const gx = cx + getPigmentSlotOffsetX(p, s);
+      drawHollowTargetSlot(ctx, p, gx, cy, s, showLetterLabels, opacityScale);
     }
+  } else {
+    // Occupied mismatched cell: compact top pip rail above live glyphs
+    drawTargetTopPipRail(ctx, cx, y, s, target, showLetterLabels, opacityScale);
+  }
 
+  ctx.restore();
+}
+
+function drawMatchedCheckBadge(ctx: CanvasRenderingContext2D, x: number, y: number, s: number) {
+  ctx.save();
+  ctx.globalAlpha = 0.96;
+  const tx = x + s - Math.max(5.5, s * 0.16);
+  const ty = y + s - Math.max(5.5, s * 0.16);
+  const r = Math.max(4.4, s * 0.105);
+
+  ctx.beginPath();
+  ctx.arc(tx, ty, r + 1.1, 0, Math.PI * 2);
+  ctx.fillStyle = '#FAF7F0';
+  ctx.fill();
+
+  ctx.beginPath();
+  ctx.arc(tx, ty, r, 0, Math.PI * 2);
+  ctx.fillStyle = TARGET_MATCHED_FRAME_COLOR;
+  ctx.fill();
+
+  ctx.strokeStyle = '#FFFFFF';
+  ctx.lineWidth = Math.max(1.3, s * 0.038);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(tx - r * 0.44, ty);
+  ctx.lineTo(tx - r * 0.1, ty + r * 0.36);
+  ctx.lineTo(tx + r * 0.46, ty - r * 0.36);
+  ctx.stroke();
+  ctx.restore();
+}
+
+/**
+ * Draw subtle hairline ring on current-turn drop origin cells ONLY (no corner dots, no discs).
+ */
+function drawCurrentTurnDropOrigins(
+  ctx: CanvasRenderingContext2D,
+  geom: BoardGeometry,
+  drops: readonly ProgramDrop[],
+  playheadTurn: number,
+  originAlpha: number
+) {
+  if (originAlpha <= 0.01) return;
+  const { gridX, gridY, cellSize } = geom;
+
+  for (const d of drops) {
+    if (d.turn !== playheadTurn) continue;
+    const cx = gridX + (d.x + 0.5) * cellSize;
+    const cy = gridY + (d.y + 0.5) * cellSize;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, cellSize * 0.425, 0, Math.PI * 2);
+    ctx.strokeStyle = INK_META[d.ink].bottleColor;
+    ctx.globalAlpha = 0.34 * originAlpha;
+    ctx.lineWidth = 1.15;
+    ctx.stroke();
     ctx.restore();
   }
 }
 
 /**
- * Draw fixed-corner identity markers on every cell where programme drop(s) originate.
- * Fixed corners across the entire game (derived strictly from `INK_CORNER`):
- *   Green  = Top-Left (TL)
- *   Purple = Top-Right (TR)
- *   Orange = Bottom-Left (BL)
- *   Black  = Bottom-Right (BR)
- * Visual distinction by playhead moment:
- *   - Present (d.turn === playheadTurn): SOLID filled ink jewel
- *   - Future  (d.turn > playheadTurn):   HOLLOW dashed-style ink ring + whisper pip (never full strength)
- *   - Past    (d.turn < playheadTurn):   PURE HOLLOW ink ring (spent origin / history)
+ * Draw Selected Drop focus frame + single bottle badge (K/G/V/O) on cell corner.
+ * If the selected drop belongs to ANOTHER turn, also draw a transient ghost drop indicator!
+ * (Ghost drops NEVER appear unless selecting a timeline row from another turn.)
  */
-function drawDropOriginCorners(
+function drawSelectedDropOverlay(
   ctx: CanvasRenderingContext2D,
   geom: BoardGeometry,
-  drops: readonly ProgramDrop[],
-  playheadTurn: number,
-  selectedDropId: number | null,
-  boardDrag: BoardDragVisual | null,
-  isAnimating = false,
-  originAlpha = 1
+  selectedDrop: ProgramDrop,
+  playheadTurn: number
 ) {
-  if (drops.length === 0) return;
-  // On a settled dry chromatogram (originAlpha === 0), still show a drop's corner if explicitly selected!
-  if (originAlpha <= 0.01 && selectedDropId === null) return;
   const { gridX, gridY, cellSize } = geom;
+  const x = gridX + selectedDrop.x * cellSize;
+  const y = gridY + selectedDrop.y * cellSize;
+  const cx = x + cellSize * 0.5;
+  const cy = y + cellSize * 0.5;
+  const meta = INK_META[selectedDrop.ink];
+  const isOtherTurn = selectedDrop.turn !== playheadTurn;
 
-  const byCell = new Map<string, ProgramDrop[]>();
-  for (const d of drops) {
-    const key = `${d.x},${d.y}`;
-    const arr = byCell.get(key) ?? [];
-    arr.push(d);
-    byCell.set(key, arr);
+  ctx.save();
+
+  // Ghost drop ring ONLY while selecting a timeline row from another turn
+  if (isOtherTurn) {
+    const r = cellSize * 0.33;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fillStyle = meta.bottleColor;
+    ctx.globalAlpha = 0.1;
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.strokeStyle = meta.bottleColor;
+    ctx.globalAlpha = 0.78;
+    ctx.lineWidth = 1.8;
+    ctx.setLineDash([4, 2.5]);
+    ctx.stroke();
+    ctx.setLineDash([]);
   }
 
-  for (const cellDrops of byCell.values()) {
-    const { x, y } = cellDrops[0];
-    const cx = gridX + (x + 0.5) * cellSize;
-    const cy = gridY + (y + 0.5) * cellSize;
-    const isStacked = cellDrops.length >= 2;
-    const selectedInCell = !isAnimating
-      ? cellDrops.find((d) => d.id === selectedDropId) ?? null
-      : null;
+  // Crisp focus frame around the selected drop's origin cell
+  const pad = 1.5;
+  roundRectPath(ctx, x + pad, y + pad, cellSize - pad * 2, cellSize - pad * 2, Math.max(4, cellSize * 0.15));
+  ctx.fillStyle = meta.bottleColor;
+  ctx.globalAlpha = isOtherTurn ? 0.06 : 0.09;
+  ctx.fill();
 
-    if (originAlpha <= 0.01 && !selectedInCell) continue;
+  ctx.globalAlpha = 0.94;
+  ctx.strokeStyle = meta.bottleColor;
+  ctx.lineWidth = 2.1;
+  if (isOtherTurn) ctx.setLineDash([4.5, 2.5]);
+  ctx.stroke();
+  ctx.setLineDash([]);
 
-    ctx.save();
+  // Single bottle badge K / G / V / O on top-right cell corner
+  const badgeW = Math.max(12, Math.round(cellSize * 0.34));
+  const badgeH = Math.max(12, Math.round(cellSize * 0.34));
+  const bx = x + cellSize - badgeW - 1;
+  const by = y + 1;
 
-    if (selectedInCell) {
-      const inkCol = INK_META[selectedInCell.ink].swatchColor;
-      const isGhostSel = selectedInCell.turn !== playheadTurn;
-      const pad = 2;
-      roundRectPath(
-        ctx,
-        gridX + x * cellSize + pad,
-        gridY + y * cellSize + pad,
-        cellSize - pad * 2,
-        cellSize - pad * 2,
-        Math.max(4, cellSize * 0.16)
-      );
-      ctx.fillStyle = inkCol;
-      ctx.globalAlpha = isGhostSel ? 0.08 : 0.11;
-      ctx.fill();
+  ctx.globalAlpha = 1;
+  roundRectPath(ctx, bx - 1, by - 1, badgeW + 2, badgeH + 2, 4.5);
+  ctx.fillStyle = '#FAF7F0';
+  ctx.fill();
 
-      ctx.globalAlpha = isGhostSel ? 0.9 : 0.96;
-      ctx.strokeStyle = inkCol;
-      ctx.lineWidth = 2.2;
-      if (selectedInCell.turn > playheadTurn) {
-        ctx.setLineDash([4, 2.5]);
-      } else if (selectedInCell.turn < playheadTurn) {
-        ctx.setLineDash([2, 2.5]);
-      }
-      ctx.stroke();
-      ctx.setLineDash([]);
-    } else if (isStacked && !isAnimating && originAlpha > 0.05) {
-      const pad = 2.5;
-      roundRectPath(
-        ctx,
-        gridX + x * cellSize + pad,
-        gridY + y * cellSize + pad,
-        cellSize - pad * 2,
-        cellSize - pad * 2,
-        Math.max(4, cellSize * 0.16)
-      );
-      ctx.strokeStyle = 'rgba(78, 66, 48, 0.36)';
-      ctx.globalAlpha = originAlpha;
-      ctx.lineWidth = 1.25;
-      ctx.setLineDash([2.5, 2.5]);
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
+  roundRectPath(ctx, bx, by, badgeW, badgeH, 3.8);
+  ctx.fillStyle = meta.bottleColor;
+  ctx.fill();
 
-    const baseR = Math.max(4.0, Math.min(6.0, cellSize * 0.142));
+  ctx.fillStyle = '#FAF7F0';
+  ctx.font = `700 ${Math.max(8, Math.round(badgeH * 0.7))}px "JetBrains Mono", monospace`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(selectedDrop.ink, bx + badgeW / 2, by + badgeH / 2 + 0.5);
 
-    for (const d of cellDrops) {
-      const isSelected = !isAnimating && d.id === selectedDropId;
-      const dropAlpha = isSelected ? Math.max(originAlpha, 0.95) : originAlpha;
-      if (dropAlpha <= 0.01) continue;
-
-      const offset = getRestingCornerOffset(d.ink, cellSize);
-      const inkMeta = INK_META[d.ink];
-      const isBeingDragged = boardDrag !== null && boardDrag.dropId === d.id;
-      const isPresent = d.turn === playheadTurn;
-      const isFuture = d.turn > playheadTurn;
-
-      const px = cx + offset.dx;
-      const py = cy + offset.dy;
-      const r = isSelected ? baseR * 1.25 : baseR;
-
-      ctx.globalAlpha = (isBeingDragged ? 0.36 : isPresent ? 0.98 : 0.92) * dropAlpha;
-      ctx.beginPath();
-      ctx.arc(px, py, r + 1.6, 0, Math.PI * 2);
-      ctx.fillStyle = '#FAF7F0';
-      ctx.fill();
-
-      if (isPresent) {
-        ctx.globalAlpha = (isBeingDragged ? 0.4 : 0.98) * dropAlpha;
-        ctx.beginPath();
-        ctx.arc(px, py, r, 0, Math.PI * 2);
-        ctx.fillStyle = inkMeta.swatchColor;
-        ctx.fill();
-
-        if (isSelected) {
-          ctx.beginPath();
-          ctx.arc(px, py, r * 0.42, 0, Math.PI * 2);
-          ctx.fillStyle = '#FAF7F0';
-          ctx.fill();
-        }
-      } else if (isFuture) {
-        // Hollow ring + delicate faint pip so future corner NEVER reads as solid full strength
-        ctx.globalAlpha = (isBeingDragged ? 0.3 : isSelected ? 0.96 : 0.82) * dropAlpha;
-        ctx.beginPath();
-        ctx.arc(px, py, r - 0.35, 0, Math.PI * 2);
-        ctx.fillStyle = '#FAF7F0';
-        ctx.fill();
-        ctx.strokeStyle = inkMeta.swatchColor;
-        ctx.lineWidth = isSelected ? 2.1 : 1.75;
-        ctx.setLineDash([2.2, 1.5]);
-        ctx.stroke();
-        ctx.setLineDash([]);
-
-        ctx.beginPath();
-        ctx.arc(px, py, Math.max(1.1, r * 0.24), 0, Math.PI * 2);
-        ctx.fillStyle = inkMeta.swatchColor;
-        ctx.globalAlpha = (isBeingDragged ? 0.22 : 0.5) * dropAlpha;
-        ctx.fill();
-      } else {
-        ctx.globalAlpha = (isBeingDragged ? 0.32 : isSelected ? 0.96 : 0.88) * dropAlpha;
-        ctx.beginPath();
-        ctx.arc(px, py, r - 0.4, 0, Math.PI * 2);
-        ctx.fillStyle = '#FAF7F0';
-        ctx.fill();
-        ctx.strokeStyle = inkMeta.swatchColor;
-        ctx.lineWidth = isSelected ? 2.1 : 1.9;
-        ctx.stroke();
-      }
-    }
-
-    ctx.restore();
-  }
+  ctx.restore();
 }
 
 /**
- * Draw active board drop drag overlay (ghost origin + lifted snapped destination reticle).
+ * Draw active board drop drag overlay (repositioning an existing drop on the board).
  */
 function drawBoardDragOverlay(
   ctx: CanvasRenderingContext2D,
@@ -1209,7 +746,6 @@ function drawBoardDragOverlay(
   const inkMeta = INK_META[drag.ink];
 
   ctx.save();
-
   if (drag.fromX !== drag.toX || drag.fromY !== drag.toY) {
     const ox = gridX + (drag.fromX + 0.5) * cellSize;
     const oy = gridY + (drag.fromY + 0.5) * cellSize;
@@ -1263,186 +799,57 @@ function drawBoardDragOverlay(
 }
 
 /**
- * Draw press-and-hold stacked-cell selector (all 4 quadrants derived strictly from `INK_CORNER`).
+ * Draw active bottle drag-out target highlight on the board (valid highlight vs invalid no-drop).
  */
-function drawHoldPickerOverlay(
+function drawBottleDragBoardHighlight(
   ctx: CanvasRenderingContext2D,
   geom: BoardGeometry,
-  cssW: number,
-  cssH: number,
-  picker: HoldPickerVisual,
-  playheadTurn: number,
-  now: number
+  drag: BottleDragOverlay,
+  showLetterLabels: boolean
 ) {
+  if (!drag.targetCell) return;
   const { gridX, gridY, cellSize } = geom;
-  const rawCx = gridX + (picker.cellX + 0.5) * cellSize;
-  const rawCy = gridY + (picker.cellY + 0.5) * cellSize;
+  const { x, y } = drag.targetCell;
+  const tx = gridX + x * cellSize;
+  const ty = gridY + y * cellSize;
+  const cx = tx + cellSize * 0.5;
+  const cy = ty + cellSize * 0.5;
+  const meta = INK_META[drag.ink];
 
   ctx.save();
-
-  if (picker.phase === 'charging') {
-    const p = Math.max(0, Math.min(1, picker.chargeProgress));
-    const ringR = cellSize * (0.48 + p * 0.16);
-
-    ctx.beginPath();
-    ctx.arc(rawCx, rawCy, ringR, 0, Math.PI * 2);
-    ctx.strokeStyle = 'rgba(37, 32, 27, 0.16)';
-    ctx.lineWidth = 3;
+  if (drag.legal) {
+    roundRectPath(ctx, tx + 1.5, ty + 1.5, cellSize - 3, cellSize - 3, 6);
+    ctx.fillStyle = meta.bottleColor;
+    ctx.globalAlpha = 0.12;
+    ctx.fill();
+    ctx.globalAlpha = 0.95;
+    ctx.strokeStyle = meta.bottleColor;
+    ctx.lineWidth = 2.3;
     ctx.stroke();
 
+    // Subtle preview of the pigments that will enter their B|P|Y slots
+    const previewCell = emptyCell();
+    for (const p of meta.pigments) previewCell[p] = true;
+    drawLiveCellPigments(ctx, cx, cy, cellSize, previewCell, showLetterLabels, 0.52, 0.94);
+  } else {
+    roundRectPath(ctx, tx + 2, ty + 2, cellSize - 4, cellSize - 4, 6);
+    ctx.fillStyle = 'rgba(176, 48, 48, 0.16)';
+    ctx.fill();
+    ctx.strokeStyle = '#A82626';
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+
+    const r = cellSize * 0.16;
     ctx.beginPath();
-    ctx.arc(rawCx, rawCy, ringR, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * p);
-    ctx.strokeStyle = '#25201B';
-    ctx.lineWidth = 3.2;
+    ctx.moveTo(cx - r, cy - r);
+    ctx.lineTo(cx + r, cy + r);
+    ctx.moveTo(cx + r, cy - r);
+    ctx.lineTo(cx - r, cy + r);
+    ctx.strokeStyle = '#A82626';
+    ctx.lineWidth = 2.1;
     ctx.lineCap = 'round';
     ctx.stroke();
-
-    const swell = cellSize * (0.325 + p * 0.16);
-    for (const d of picker.drops) {
-      const sign = getHoldPickerQuadrantSign(d.ink);
-      const px = rawCx + sign.dx * swell;
-      const py = rawCy + sign.dy * swell;
-      const r = Math.max(4.5, cellSize * (0.145 + p * 0.065));
-      ctx.beginPath();
-      ctx.arc(px, py, r + 1.8, 0, Math.PI * 2);
-      ctx.fillStyle = '#FAF7F0';
-      ctx.fill();
-      if (d.turn === playheadTurn) {
-        ctx.beginPath();
-        ctx.arc(px, py, r, 0, Math.PI * 2);
-        ctx.fillStyle = INK_META[d.ink].swatchColor;
-        ctx.fill();
-      } else {
-        ctx.beginPath();
-        ctx.arc(px, py, r - 0.5, 0, Math.PI * 2);
-        ctx.strokeStyle = INK_META[d.ink].swatchColor;
-        ctx.lineWidth = 2;
-        ctx.stroke();
-      }
-    }
-
-    ctx.restore();
-    return;
   }
-
-  // EXPANDED QUADRANT PICKER
-  const openT = easeOutCubic(Math.min(1, (now - picker.expandedAt) / 135));
-  const outerR = Math.max(58, Math.min(72, cellSize * 1.92));
-  const petalW = Math.max(50, Math.min(62, cellSize * 1.56)) * (0.62 + 0.38 * openT);
-  const petalH = Math.max(42, Math.min(52, cellSize * 1.32)) * (0.62 + 0.38 * openT);
-  const gap = Math.max(7, cellSize * 0.22) * openT;
-
-  const padBound = petalW + gap + 8;
-  const padBoundY = petalH + gap + 8;
-  const cx = Math.max(padBound, Math.min(cssW - padBound, rawCx));
-  const cy = Math.max(padBoundY, Math.min(cssH - padBoundY, rawCy));
-
-  ctx.fillStyle = `rgba(37, 32, 27, ${0.14 * openT})`;
-  ctx.fillRect(0, 0, cssW, cssH);
-
-  const haloR = outerR * 1.28 * openT;
-  const haloGrad = ctx.createRadialGradient(cx, cy, 8, cx, cy, Math.max(10, haloR));
-  haloGrad.addColorStop(0, 'rgba(250, 247, 240, 0.96)');
-  haloGrad.addColorStop(0.76, 'rgba(250, 247, 240, 0.84)');
-  haloGrad.addColorStop(1, 'rgba(250, 247, 240, 0)');
-  ctx.fillStyle = haloGrad;
-  ctx.beginPath();
-  ctx.arc(cx, cy, Math.max(10, haloR), 0, Math.PI * 2);
-  ctx.fill();
-
-  const allFour = picker.drops.length >= 4;
-
-  for (const inkId of CORNER_INK_ORDER) {
-    const corner = getHoldPickerQuadrantSign(inkId);
-    const inkMeta = INK_META[inkId];
-    const drop = picker.drops.find((d) => d.ink === inkId) ?? null;
-    const isHovered = picker.hoveredInk === inkId;
-
-    const qx = corner.dx < 0 ? cx - gap - petalW : cx + gap;
-    const qy = corner.dy < 0 ? cy - gap - petalH : cy + gap;
-    const scale = isHovered ? 1.07 : 1;
-    const w = petalW * scale;
-    const h = petalH * scale;
-    const drawX = corner.dx < 0 ? qx - (w - petalW) : qx;
-    const drawY = corner.dy < 0 ? qy - (h - petalH) : qy;
-    const qCenterX = drawX + w / 2;
-    const qCenterY = drawY + h / 2;
-
-    if (drop) {
-      const isGhost = drop.turn !== playheadTurn;
-      ctx.save();
-      ctx.shadowColor = isHovered ? 'rgba(25, 20, 14, 0.34)' : 'rgba(25, 20, 14, 0.18)';
-      ctx.shadowBlur = isHovered ? 14 : 7;
-      ctx.shadowOffsetY = isHovered ? 4 : 2;
-
-      roundRectPath(ctx, drawX, drawY, w, h, 11);
-      ctx.fillStyle = inkMeta.swatchColor;
-      ctx.globalAlpha = isHovered ? 1 : isGhost ? 0.78 : 0.94;
-      ctx.fill();
-      ctx.restore();
-
-      roundRectPath(ctx, drawX, drawY, w, h, 11);
-      ctx.strokeStyle = isHovered ? '#FFFFFF' : 'rgba(250, 247, 240, 0.78)';
-      ctx.lineWidth = isHovered ? 2.6 : 1.5;
-      if (isGhost && !isHovered) ctx.setLineDash([4, 2.5]);
-      ctx.stroke();
-      ctx.setLineDash([]);
-
-      ctx.fillStyle = '#FAF7F0';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.font = `700 ${isHovered ? 12 : 11}px "DM Sans", sans-serif`;
-      ctx.fillText(inkMeta.name, qCenterX, qCenterY - 7);
-
-      ctx.font = `600 9.5px "JetBrains Mono", monospace`;
-      ctx.fillStyle = 'rgba(250, 247, 240, 0.9)';
-      const momentTag =
-        drop.turn === playheadTurn ? 'Now' : drop.turn < playheadTurn ? 'Past' : 'Next';
-      ctx.fillText(`T${drop.turn + 1} · ${momentTag}`, qCenterX, qCenterY + 8);
-    } else {
-      const emptyHover =
-        picker.hoveringCancel &&
-        Math.hypot(picker.pointerDx, picker.pointerDy) >= Math.max(12, cellSize * 0.34) &&
-        ((corner.dx < 0 && picker.pointerDx < 0) || (corner.dx > 0 && picker.pointerDx >= 0)) &&
-        ((corner.dy < 0 && picker.pointerDy < 0) || (corner.dy > 0 && picker.pointerDy >= 0));
-
-      roundRectPath(ctx, drawX, drawY, w, h, 11);
-      ctx.fillStyle = emptyHover ? 'rgba(130, 116, 94, 0.24)' : 'rgba(245, 240, 229, 0.78)';
-      ctx.fill();
-      ctx.strokeStyle = emptyHover ? 'rgba(92, 83, 70, 0.7)' : 'rgba(116, 103, 82, 0.32)';
-      ctx.lineWidth = emptyHover ? 1.8 : 1.2;
-      ctx.setLineDash([3.5, 3]);
-      ctx.stroke();
-      ctx.setLineDash([]);
-
-      ctx.fillStyle = emptyHover ? '#25201B' : 'rgba(92, 83, 70, 0.56)';
-      ctx.font = '600 9.5px "JetBrains Mono", monospace';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(emptyHover ? 'Cancel' : '—', qCenterX, qCenterY);
-    }
-  }
-
-  const hubR = allFour ? Math.max(16, cellSize * 0.44) : Math.max(12, cellSize * 0.32);
-  const centerHover =
-    picker.hoveringCancel &&
-    Math.hypot(picker.pointerDx, picker.pointerDy) <
-      (allFour ? Math.max(17, cellSize * 0.48) : Math.max(12, cellSize * 0.34));
-
-  ctx.beginPath();
-  ctx.arc(cx, cy, hubR, 0, Math.PI * 2);
-  ctx.fillStyle = centerHover ? '#25201B' : '#FAF7F0';
-  ctx.fill();
-  ctx.strokeStyle = centerHover ? '#25201B' : 'rgba(92, 83, 70, 0.48)';
-  ctx.lineWidth = 1.8;
-  ctx.stroke();
-
-  ctx.fillStyle = centerHover ? '#FAF7F0' : '#5C5346';
-  ctx.font = `700 ${allFour ? 12 : 11}px "DM Sans", sans-serif`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('×', cx, cy + 0.5);
-
   ctx.restore();
 }
 
@@ -1496,10 +903,6 @@ function drawMeniscusLine(
   ctx.restore();
 }
 
-/**
- * Render lingering translucent watercolour ribbons accumulated during Finish Replay.
- * Normal play never calls this (normal play trails stay strictly transient).
- */
 function drawReplayRibbons(
   ctx: CanvasRenderingContext2D,
   geom: BoardGeometry,
@@ -1511,9 +914,10 @@ function drawReplayRibbons(
 
   for (const rb of ribbons) {
     if (rb.fromX === rb.toX && rb.fromY === rb.toY) continue;
-    const x0 = gridX + (rb.fromX + 0.5) * cellSize;
+    const slotDx = getPigmentSlotOffsetX(rb.pigment, cellSize);
+    const x0 = gridX + (rb.fromX + 0.5) * cellSize + slotDx;
     const y0 = gridY + (rb.fromY + 0.5) * cellSize;
-    const x1 = gridX + (rb.toX + 0.5) * cellSize;
+    const x1 = gridX + (rb.toX + 0.5) * cellSize + slotDx;
     const y1 = gridY + (rb.toY + 0.5) * cellSize;
     const meta = PIGMENT_META[rb.pigment];
 
@@ -1523,48 +927,42 @@ function drawReplayRibbons(
     grad.addColorStop(0.18, meta.lightFill);
     grad.addColorStop(1, meta.color);
 
-    // Wide translucent watercolour wash ribbon
     ctx.globalAlpha = 0.34 * ribbonAlpha;
     ctx.strokeStyle = grad;
-    ctx.lineWidth = cellSize * (rb.count >= 2 ? 0.38 : 0.27);
+    ctx.lineWidth = cellSize * 0.24;
     ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(x0, y0);
     ctx.lineTo(x1, y1);
     ctx.stroke();
 
-    // Delicate crisp pigment centre thread so multi-wash geometry reads cleanly
-    ctx.globalAlpha = 0.26 * ribbonAlpha;
+    ctx.globalAlpha = 0.24 * ribbonAlpha;
     ctx.strokeStyle = meta.color;
-    ctx.lineWidth = Math.max(1.5, cellSize * 0.055);
+    ctx.lineWidth = Math.max(1.4, cellSize * 0.048);
     ctx.beginPath();
     ctx.moveTo(x0, y0);
     ctx.lineTo(x1, y1);
     ctx.stroke();
-
     ctx.restore();
   }
 }
 
 /**
- * Draw 1-wash landing preview ONLY on single-direction opening levels (Ch. 1 1-1 & 1-2).
- * Uses dotted trajectory filaments and fine-dotted true-pigment circular rings + shape glyphs
- * so touch players immediately see the 1·2·3 speed ladder after placing ink.
+ * Draw 1-wash landing preview ONLY on 1-1 & 1-2, strictly BEHIND live glyphs & targets.
  */
 function drawLandingPreview(
   ctx: CanvasRenderingContext2D,
   geom: BoardGeometry,
-  preview: WashResult,
-  showLetterLabels: boolean
+  preview: WashResult
 ) {
   const { gridX, gridY, cellSize } = geom;
 
-  // 1. Delicate dotted trajectory filaments from moving spots -> landing cells
   for (const m of preview.motions) {
     if (m.actualSteps === 0) continue;
-    const x0 = gridX + (m.fromX + 0.5) * cellSize;
+    const slotDx = getPigmentSlotOffsetX(m.pigment, cellSize);
+    const x0 = gridX + (m.fromX + 0.5) * cellSize + slotDx;
     const y0 = gridY + (m.fromY + 0.5) * cellSize;
-    const x1 = gridX + (m.toX + 0.5) * cellSize;
+    const x1 = gridX + (m.toX + 0.5) * cellSize + slotDx;
     const y1 = gridY + (m.toY + 0.5) * cellSize;
     const meta = PIGMENT_META[m.pigment];
 
@@ -1573,90 +971,29 @@ function drawLandingPreview(
     ctx.moveTo(x0, y0);
     ctx.lineTo(x1, y1);
     ctx.strokeStyle = meta.color;
-    ctx.globalAlpha = 0.44;
-    ctx.lineWidth = Math.max(1.5, cellSize * 0.044);
-    ctx.setLineDash([3, 3.2]);
+    ctx.globalAlpha = 0.38;
+    ctx.lineWidth = Math.max(1.4, cellSize * 0.042);
+    ctx.setLineDash([3, 3]);
     ctx.lineCap = 'round';
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Soft dotted landing marker behind glyphs in destination slot
+    ctx.beginPath();
+    ctx.arc(x1, y1, Math.max(4.2, cellSize * 0.145), 0, Math.PI * 2);
+    ctx.fillStyle = meta.color;
+    ctx.globalAlpha = 0.1;
+    ctx.fill();
+    ctx.strokeStyle = meta.color;
+    ctx.globalAlpha = 0.62;
+    ctx.lineWidth = 1.35;
+    ctx.setLineDash([2.4, 2]);
     ctx.stroke();
     ctx.setLineDash([]);
     ctx.restore();
   }
-
-  // 2. Group predicted landings by destination cell so multi-pigment cells render clean true-pigment arcs
-  const cols = preview.nextBoard.width;
-  const rows = preview.nextBoard.height;
-  for (let y = 0; y < rows; y++) {
-    for (let x = 0; x < cols; x++) {
-      const c = preview.nextBoard.cells[y * cols + x];
-      const present = PIGMENTS.filter((p) => c[p] > 0);
-      if (present.length === 0) continue;
-
-      const cx = gridX + (x + 0.5) * cellSize;
-      const cy = gridY + (y + 0.5) * cellSize;
-      const r = cellSize * 0.255;
-
-      ctx.save();
-      if (present.length === 1) {
-        const p = present[0];
-        const meta = PIGMENT_META[p];
-
-        ctx.beginPath();
-        ctx.arc(cx, cy, r, 0, Math.PI * 2);
-        ctx.fillStyle = meta.color;
-        ctx.globalAlpha = 0.12;
-        ctx.fill();
-
-        ctx.beginPath();
-        ctx.arc(cx, cy, r, 0, Math.PI * 2);
-        ctx.strokeStyle = meta.color;
-        ctx.globalAlpha = 0.85;
-        ctx.lineWidth = Math.max(1.8, cellSize * 0.05);
-        ctx.setLineDash([2.8, 2.4]);
-        ctx.stroke();
-        ctx.setLineDash([]);
-
-        if (showLetterLabels && cellSize >= 20) {
-          ctx.globalAlpha = 0.88;
-          ctx.font = `700 ${Math.max(10, Math.round(cellSize * 0.28))}px "JetBrains Mono", monospace`;
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillStyle = meta.deepColor;
-          ctx.fillText(p, cx, cy + 0.5);
-        } else {
-          ctx.globalAlpha = 0.78;
-          ctx.fillStyle = meta.color;
-          drawShape(ctx, meta.shape, cx, cy, cellSize * 0.1, 'fill');
-        }
-      } else {
-        const segArc = (Math.PI * 2) / present.length;
-        present.forEach((p, idx) => {
-          const meta = PIGMENT_META[p];
-          const a0 = -Math.PI / 2 + idx * segArc + 0.08;
-          const a1 = -Math.PI / 2 + (idx + 1) * segArc - 0.08;
-          ctx.beginPath();
-          ctx.arc(cx, cy, r, a0, a1);
-          ctx.strokeStyle = meta.color;
-          ctx.globalAlpha = 0.86;
-          ctx.lineWidth = Math.max(1.8, cellSize * 0.05);
-          ctx.setLineDash([2.8, 2.2]);
-          ctx.stroke();
-        });
-        ctx.setLineDash([]);
-      }
-      ctx.restore();
-    }
-  }
 }
 
-/**
- * Render a wash frame strictly as a function of canonical forward time `canonicalU` in [0..1].
- * Forward (0->1) and Reverse (1->0) run this exact code path:
- * - Forward: meniscus sweeps forward, pigments peel apart along trails, converge into Deep spots.
- * - Reverse: trails fade back in, Deep spots split, pigments glide backwards retracting trails
- *   cleanly into their origin drops as the meniscus recedes back to the source edge.
- * When `lingerTrails` is true (Finish Replay only), trails remain luminous instead of fading out
- * at the end of the sweep so the full separation geometry stays readable until the sheet dries.
- */
 function drawAnimatedWash(
   ctx: CanvasRenderingContext2D,
   geom: BoardGeometry,
@@ -1675,15 +1012,7 @@ function drawAnimatedWash(
   if (frame.frontAlpha > 0.01 && frame.frontEase > 0.002) {
     if (step.run.dir === 'E') {
       const w = gridW * frame.frontEase;
-      drawMeniscusLine(
-        ctx,
-        gridX + w,
-        gridY,
-        gridX + w,
-        gridY + gridH,
-        sMeta.waveColor,
-        frame.frontAlpha
-      );
+      drawMeniscusLine(ctx, gridX + w, gridY, gridX + w, gridY + gridH, sMeta.waveColor, frame.frontAlpha);
     } else if (step.run.dir === 'W') {
       const w = gridW * frame.frontEase;
       drawMeniscusLine(
@@ -1697,15 +1026,7 @@ function drawAnimatedWash(
       );
     } else if (step.run.dir === 'S') {
       const h = gridH * frame.frontEase;
-      drawMeniscusLine(
-        ctx,
-        gridX,
-        gridY + h,
-        gridX + gridW,
-        gridY + h,
-        sMeta.waveColor,
-        frame.frontAlpha
-      );
+      drawMeniscusLine(ctx, gridX, gridY + h, gridX + gridW, gridY + h, sMeta.waveColor, frame.frontAlpha);
     } else {
       const h = gridH * frame.frontEase;
       drawMeniscusLine(
@@ -1720,15 +1041,16 @@ function drawAnimatedWash(
     }
   }
 
-  // 2. Capillary trails from origin -> current interpolated position (grows forward, retracts reverse)
-  const effectiveTrailAlpha = lingerTrails ? Math.max(0.36, frame.trailAlpha) : frame.trailAlpha;
+  // 2. Capillary trails from origin slot -> current interpolated slot
+  const effectiveTrailAlpha = lingerTrails ? Math.max(0.34, frame.trailAlpha) : frame.trailAlpha;
   for (const sample of frame.motionSamples) {
     const m = sample.motion;
     if (m.actualSteps === 0 || effectiveTrailAlpha <= 0.01 || sample.localP <= 0.01) continue;
 
-    const x0 = gridX + (m.fromX + 0.5) * cellSize;
+    const slotDx = getPigmentSlotOffsetX(m.pigment, cellSize);
+    const x0 = gridX + (m.fromX + 0.5) * cellSize + slotDx;
     const y0 = gridY + (m.fromY + 0.5) * cellSize;
-    const curX = gridX + (sample.gridX + 0.5) * cellSize;
+    const curX = gridX + (sample.gridX + 0.5) * cellSize + slotDx;
     const curY = gridY + (sample.gridY + 0.5) * cellSize;
     const meta = PIGMENT_META[m.pigment];
 
@@ -1739,7 +1061,7 @@ function drawAnimatedWash(
     grad.addColorStop(1, meta.color);
     ctx.globalAlpha = effectiveTrailAlpha;
     ctx.strokeStyle = grad;
-    ctx.lineWidth = cellSize * (m.count >= 2 ? 0.42 : 0.3);
+    ctx.lineWidth = cellSize * 0.24;
     ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(x0, y0);
@@ -1747,9 +1069,9 @@ function drawAnimatedWash(
     ctx.stroke();
 
     if (lingerTrails) {
-      ctx.globalAlpha = 0.26;
+      ctx.globalAlpha = 0.24;
       ctx.strokeStyle = meta.color;
-      ctx.lineWidth = Math.max(1.5, cellSize * 0.055);
+      ctx.lineWidth = Math.max(1.4, cellSize * 0.048);
       ctx.beginPath();
       ctx.moveTo(x0, y0);
       ctx.lineTo(curX, curY);
@@ -1758,61 +1080,23 @@ function drawAnimatedWash(
     ctx.restore();
   }
 
-  // 3. Spots: during sweep, stationary pigments group as combined ink drops while moving pigments travel;
-  // once sweepT >= 1, settled postWashBoard renders with Deep ×2 bloom pulse.
+  // 3. Binary fixed-slot glyphs gliding smoothly along their lane
   if (!frame.inSettledPhase) {
-    const stationaryByCell = new Map<string, { x: number; y: number; cell: CellState }>();
-    const inTransit: Array<{
-      pigment: Pigment;
-      count: number;
-      px: number;
-      py: number;
-      progress: number;
-      hitWax: boolean;
-    }> = [];
-
     for (const sample of frame.motionSamples) {
       const m = sample.motion;
-      if (sample.localP <= 0.02 || m.actualSteps === 0) {
-        const key = `${m.fromX},${m.fromY}`;
-        const existing = stationaryByCell.get(key) ?? {
-          x: m.fromX,
-          y: m.fromY,
-          cell: emptyCell(),
-        };
-        existing.cell[m.pigment] += m.count;
-        stationaryByCell.set(key, existing);
-      } else {
-        inTransit.push({
-          pigment: m.pigment,
-          count: m.count,
-          px: gridX + (sample.gridX + 0.5) * cellSize,
-          py: gridY + (sample.gridY + 0.5) * cellSize,
-          progress: sample.localP,
-          hitWax: m.hitWax,
-        });
-      }
-    }
+      const slotDx = getPigmentSlotOffsetX(m.pigment, cellSize);
+      const gx = gridX + (sample.gridX + 0.5) * cellSize + slotDx;
+      const gy = gridY + (sample.gridY + 0.5) * cellSize;
+      drawLivePigmentGlyph(ctx, m.pigment, gx, gy, cellSize, showLetterLabels, 0.96, 1, 0);
 
-    for (const entry of stationaryByCell.values()) {
-      const cx = gridX + (entry.x + 0.5) * cellSize;
-      const cy = gridY + (entry.y + 0.5) * cellSize;
-      drawLiveCellSpot(ctx, cx, cy, cellSize, entry.cell, showLetterLabels, 1);
-    }
-
-    for (const ms of inTransit) {
-      const fakeCell: CellState = { B: 0, P: 0, Y: 0 };
-      fakeCell[ms.pigment] = ms.count;
-      drawLiveCellSpot(ctx, ms.px, ms.py, cellSize, fakeCell, showLetterLabels, 0.94);
-
-      if (ms.hitWax && ms.progress > 0.85) {
-        const pulse = (ms.progress - 0.85) / 0.15;
+      if ((m.hitWax || m.hitQueue) && sample.localP > 0.85) {
+        const pulse = (sample.localP - 0.85) / 0.15;
         ctx.save();
         ctx.beginPath();
-        ctx.arc(ms.px, ms.py, cellSize * (0.3 + pulse * 0.16), 0, Math.PI * 2);
-        ctx.strokeStyle = '#B59449';
-        ctx.globalAlpha = (1 - pulse) * 0.7;
-        ctx.lineWidth = 2;
+        ctx.arc(gx, gy, cellSize * (0.16 + pulse * 0.12), 0, Math.PI * 2);
+        ctx.strokeStyle = m.hitWax ? '#AE914C' : PIGMENT_META[m.pigment].color;
+        ctx.globalAlpha = (1 - pulse) * 0.65;
+        ctx.lineWidth = 1.6;
         ctx.stroke();
         ctx.restore();
       }
@@ -1821,30 +1105,15 @@ function drawAnimatedWash(
     for (let y = 0; y < rows; y++) {
       for (let x = 0; x < cols; x++) {
         const c = step.postWashBoard.cells[y * cols + x];
-        if (cellTotal(c) === 0) continue;
+        if (!cellHasAny(c)) continue;
         const cx = gridX + (x + 0.5) * cellSize;
         const cy = gridY + (y + 0.5) * cellSize;
-        drawLiveCellSpot(ctx, cx, cy, cellSize, c, showLetterLabels, 1);
-
-        if ((c.B >= 2 || c.P >= 2 || c.Y >= 2) && frame.fadeT < 0.85) {
-          const p: Pigment = c.B >= 2 ? 'B' : c.P >= 2 ? 'P' : 'Y';
-          ctx.save();
-          ctx.beginPath();
-          ctx.arc(cx, cy, cellSize * (0.34 + frame.fadeT * 0.22), 0, Math.PI * 2);
-          ctx.strokeStyle = PIGMENT_META[p].deepColor;
-          ctx.globalAlpha = (1 - frame.fadeT / 0.85) * 0.55;
-          ctx.lineWidth = 2;
-          ctx.stroke();
-          ctx.restore();
-        }
+        drawLiveCellPigments(ctx, cx, cy, cellSize, c, showLetterLabels, 1);
       }
     }
   }
 }
 
-/**
- * Render a drop-landing (forward u: 0->1) or drop-unlanding (reverse u: 1->0) beat.
- */
 function drawAnimatedDropBeat(
   ctx: CanvasRenderingContext2D,
   geom: BoardGeometry,
@@ -1857,7 +1126,7 @@ function drawAnimatedDropBeat(
   const cols = step.baseBoard.width;
   const rows = step.baseBoard.height;
 
-  // 1. Base spots already on paper before these drops land
+  // 1. Base pigments already on paper before these drops land
   const animatedCellKeys = new Set(step.drops.map((d) => `${d.x},${d.y}`));
   for (let y = 0; y < rows; y++) {
     for (let x = 0; x < cols; x++) {
@@ -1865,75 +1134,45 @@ function drawAnimatedDropBeat(
         canonicalU >= 0.96 && animatedCellKeys.has(`${x},${y}`)
           ? step.afterBoard.cells[y * cols + x]
           : step.baseBoard.cells[y * cols + x];
-      if (cellTotal(c) === 0) continue;
+      if (!cellHasAny(c)) continue;
       const cx = gridX + (x + 0.5) * cellSize;
       const cy = gridY + (y + 0.5) * cellSize;
-      drawLiveCellSpot(ctx, cx, cy, cellSize, c, showLetterLabels, 1);
+      drawLiveCellPigments(ctx, cx, cy, cellSize, c, showLetterLabels, 1);
     }
   }
 
-  // 2. Drops landing (forward) or un-landing back into future ghosts (reverse)
+  // 2. Entering (forward) or retracting (reverse) drop pigments
   if (canonicalU < 0.96) {
-    // Group animated drops by cell so stacked drops in the same turn bloom cleanly together
-    const byCell = new Map<string, { x: number; y: number; cell: CellState; color: string }>();
     for (const d of step.drops) {
-      const key = `${d.x},${d.y}`;
-      const existing = byCell.get(key) ?? {
-        x: d.x,
-        y: d.y,
-        cell: emptyCell(),
-        color: INK_META[d.ink].swatchColor,
-      };
-      for (const p of INK_META[d.ink].pigments) {
-        existing.cell[p] += 1;
-      }
-      byCell.set(key, existing);
-    }
+      const cx = gridX + (d.x + 0.5) * cellSize;
+      const cy = gridY + (d.y + 0.5) * cellSize;
+      const dropCell = emptyCell();
+      for (const p of INK_META[d.ink].pigments) dropCell[p] = true;
 
-    for (const entry of byCell.values()) {
-      const cx = gridX + (entry.x + 0.5) * cellSize;
-      const cy = gridY + (entry.y + 0.5) * cellSize;
-
-      // Subtle ghost ring visible when drop is near un-landed (u close to 0)
-      if (canonicalU < 0.55) {
-        ctx.save();
-        ctx.beginPath();
-        ctx.arc(cx, cy, cellSize * 0.305, 0, Math.PI * 2);
-        ctx.setLineDash([5, 3]);
-        ctx.strokeStyle = entry.color;
-        ctx.globalAlpha = (1 - canonicalU / 0.55) * 0.85;
-        ctx.lineWidth = Math.max(2.1, cellSize * 0.06);
-        ctx.stroke();
-        ctx.setLineDash([]);
-        ctx.restore();
-      }
-
-      // Blooming / shrinking ink spot
-      drawLiveCellSpot(
+      drawLiveCellPigments(
         ctx,
         cx,
         cy,
         cellSize,
-        entry.cell,
+        dropCell,
         showLetterLabels,
         frame.alpha,
         frame.scale
       );
 
-      // Ink ripple (expands forward, contracts reverse)
       if (frame.rippleProgress > 0.02 && frame.rippleProgress < 0.98) {
         ctx.save();
         ctx.beginPath();
         ctx.arc(
           cx,
           cy,
-          cellSize * (0.2 + easeOutCubic(frame.rippleProgress) * 0.34),
+          cellSize * (0.18 + easeOutCubic(frame.rippleProgress) * 0.3),
           0,
           Math.PI * 2
         );
-        ctx.strokeStyle = entry.color;
-        ctx.globalAlpha = (1 - frame.rippleProgress) * 0.65;
-        ctx.lineWidth = 2;
+        ctx.strokeStyle = INK_META[d.ink].bottleColor;
+        ctx.globalAlpha = (1 - frame.rippleProgress) * 0.55;
+        ctx.lineWidth = 1.8;
         ctx.stroke();
         ctx.restore();
       }
@@ -1942,7 +1181,7 @@ function drawAnimatedDropBeat(
 }
 
 /**
- * Main chromatography paper renderer (High-DPI canvas).
+ * Main chromatography paper renderer (High-DPI canvas, binary saturation visual grammar).
  */
 export function renderPaperCanvas(
   canvas: HTMLCanvasElement,
@@ -1975,7 +1214,7 @@ export function renderPaperCanvas(
   const targetBracketAlpha = perf ? perf.targetBracketAlpha : opts.isSolved ? 0 : 1;
   const originAlpha = perf ? perf.originAlpha : opts.isSolved ? 0 : 1;
 
-  // 1. Warm cotton chromatography filter paper background (subtle archival tone shift as sheet dries!)
+  // 1. Warm cotton chromatography filter paper background
   ctx.fillStyle = dryAmount > 0.02 ? '#FCF9F2' : '#FAF7F0';
   ctx.fillRect(0, 0, cssW, cssH);
 
@@ -1993,21 +1232,20 @@ export function renderPaperCanvas(
   ctx.fillRect(0, 0, cssW, cssH);
 
   if (dryAmount > 0.02) {
-    // Warm dry matte archival sheen across the finished chromatogram
     ctx.fillStyle = `rgba(248, 239, 218, ${0.18 * dryAmount})`;
     ctx.fillRect(gridX, gridY, gridW, gridH);
   }
 
-  // 1b. Wet-paper solvent tint drawn UNDER grid lines and target brackets
+  // 1b. Wet-paper solvent tint drawn UNDER grid lines
   if (opts.animation && opts.animation.step.kind === 'wash') {
     drawAnimatedWashTint(ctx, geom, opts.animation.step, opts.animation.canonicalU);
   }
 
-  ctx.strokeStyle = opts.isSolved ? 'rgba(37, 121, 78, 0.36)' : 'rgba(116, 103, 82, 0.28)';
+  ctx.strokeStyle = opts.isSolved ? 'rgba(30, 114, 70, 0.36)' : 'rgba(116, 103, 82, 0.28)';
   ctx.lineWidth = opts.isSolved ? 1.4 : 1;
   ctx.strokeRect(gridX + 0.5, gridY + 0.5, gridW - 1, gridH - 1);
 
-  // 2. Woven cellulose grid lines & center registration dots (quieter on dried finished sheet)
+  // 2. Woven cellulose grid lines & subtle registration dots
   ctx.strokeStyle = `rgba(116, 103, 82, ${0.16 - dryAmount * 0.045})`;
   ctx.lineWidth = 1;
   for (let i = 1; i < cols; i++) {
@@ -2025,24 +1263,25 @@ export function renderPaperCanvas(
     ctx.stroke();
   }
 
-  ctx.fillStyle = `rgba(116, 103, 82, ${0.22 - dryAmount * 0.09})`;
+  ctx.fillStyle = `rgba(116, 103, 82, ${0.18 - dryAmount * 0.08})`;
   for (let y = 0; y < rows; y++) {
     for (let x = 0; x < cols; x++) {
       if (opts.board.wax[y * cols + x]) continue;
       const cx = gridX + (x + 0.5) * cellSize;
       const cy = gridY + (y + 0.5) * cellSize;
       ctx.beginPath();
-      ctx.arc(cx, cy, 1.15, 0, Math.PI * 2);
+      ctx.arc(cx, cy, 1.0, 0, Math.PI * 2);
       ctx.fill();
     }
   }
 
-  // 3. Quiet coordinate axis labels
+  // 3. Coordinate axis labels (A-I, 1-9)
   const selectedDrop =
     opts.selectedDropId !== null
       ? opts.programDrops.find((d) => d.id === opts.selectedDropId) ?? null
       : null;
   const focusCell =
+    (opts.bottleDrag?.targetCell ?? null) ??
     (opts.boardDrag ? { x: opts.boardDrag.toX, y: opts.boardDrag.toY } : null) ??
     opts.hoverCell ??
     (selectedDrop ? { x: selectedDrop.x, y: selectedDrop.y } : null) ??
@@ -2071,7 +1310,7 @@ export function renderPaperCanvas(
     );
   }
 
-  // 4. Wax barriers
+  // 4. Wax matte tiles
   for (let y = 0; y < rows; y++) {
     for (let x = 0; x < cols; x++) {
       if (opts.board.wax[y * cols + x]) {
@@ -2080,79 +1319,67 @@ export function renderPaperCanvas(
     }
   }
 
-  // 5. Target markers (count-neutral brackets; fade away as Finish Replay begins; green ticks final-turn only!)
+  // 4b. Armed / dragged bottle: faint diagonal hatch on banned cells (drawn BEHIND glyphs!)
+  const activePlacementInk = opts.bottleDrag?.ink ?? opts.armedInk;
+  if (activePlacementInk && !opts.animation && !opts.isSolved) {
+    for (let y = 0; y < rows; y++) {
+      for (let x = 0; x < cols; x++) {
+        if (opts.board.wax[y * cols + x]) continue;
+        const legality = checkDropLegality(opts.board, activePlacementInk, x, y);
+        if (!legality.legal) {
+          drawBannedCellHatch(ctx, gridX + x * cellSize, gridY + y * cellSize, cellSize);
+        }
+      }
+    }
+  }
+
+  // 5. Preview trail BEHIND glyphs (1-1 & 1-2 only)
+  if (opts.landingPreview && !opts.animation && !opts.isSolved) {
+    drawLandingPreview(ctx, geom, opts.landingPreview);
+  }
+
+  // 6. Target frames + empty hollow glyphs / occupied-mismatched top pip rail
   const allowMatchTicks =
     !opts.animation &&
     !opts.isInspectingEarlierTurn &&
     !opts.suppressMatchTicks &&
     targetBracketAlpha > 0.5;
-  const matchedCoords: Array<{ cx: number; cy: number }> = [];
+  const matchedCells: Array<{ x: number; y: number }> = [];
+  const occupiedMismatchedSet = new Set<number>();
+
   if (targetBracketAlpha > 0.01) {
     for (let y = 0; y < rows; y++) {
       for (let x = 0; x < cols; x++) {
         const idx = y * cols + x;
         const tCell = opts.targetBoard.cells[idx];
-        if (cellTotal(tCell) === 0) continue;
-        const cx = gridX + (x + 0.5) * cellSize;
-        const cy = gridY + (y + 0.5) * cellSize;
-        const matched = allowMatchTicks && cellsEqual(opts.board.cells[idx], tCell);
-        drawTargetGhost(
+        if (!cellHasAny(tCell)) continue;
+        const liveCell = opts.animation ? emptyCell() : opts.board.cells[idx];
+        const matched = allowMatchTicks && cellsEqual(liveCell, tCell);
+        if (!matched && cellHasAny(liveCell)) {
+          occupiedMismatchedSet.add(idx);
+        }
+        drawTargetCell(
           ctx,
-          cx,
-          cy,
+          gridX + x * cellSize,
+          gridY + y * cellSize,
           cellSize,
           tCell,
+          liveCell,
           matched,
           opts.showLetterLabels,
           targetBracketAlpha
         );
-        if (matched) matchedCoords.push({ cx, cy });
+        if (matched) matchedCells.push({ x, y });
       }
     }
   }
 
-  // 5b. Single-direction opening-level landing preview (training wheels in Ch.1 1-1 & 1-2 only!)
-  if (opts.landingPreview && !opts.animation && !opts.isSolved && !opts.holdPicker) {
-    drawLandingPreview(ctx, geom, opts.landingPreview, opts.showLetterLabels);
-  }
-
-  // 6. Past & future drop ghosts (future drops ALWAYS stay ghosted while playhead is earlier!)
-  if (opts.programDrops.length > 0 && originAlpha > 0.01) {
-    const animStep = opts.animation?.step ?? null;
-    // During wash `w`, turn `w + 1` drops have NOT landed yet — keep refTurn strictly <= `w`
-    // so future drops NEVER appear solid or vanish during wash forward/reverse!
-    const ghostRefTurn = animStep
-      ? animStep.kind === 'wash'
-        ? animStep.washIndex
-        : animStep.turnIndex
-      : opts.playheadTurn;
-    const ghostBaseBoard = animStep
-      ? animStep.kind === 'wash'
-        ? animStep.preBoard
-        : animStep.baseBoard
-      : opts.board;
-    const excludeTurn =
-      animStep && animStep.kind === 'drop-beat' ? animStep.turnIndex : undefined;
-
-    drawGhostDropBodies(
-      ctx,
-      geom,
-      ghostBaseBoard,
-      opts.programDrops,
-      ghostRefTurn,
-      opts.selectedDropId,
-      opts.boardDrag ?? null,
-      excludeTurn,
-      originAlpha
-    );
-  }
-
-  // 6b. Lingering replay watercolour ribbons (Finish Replay ONLY — fade as sheet settles/dries)
+  // 6b. Lingering replay watercolour ribbons (Finish Replay ONLY)
   if (perf && perf.ribbons.length > 0 && perf.ribbonAlpha > 0.01) {
     drawReplayRibbons(ctx, geom, perf.ribbons, perf.ribbonAlpha);
   }
 
-  // 7. Present-moment SOLID spots OR active wash / drop-beat animation
+  // 7. Live binary cell pigments OR active wash / drop-beat animation
   if (opts.animation) {
     if (opts.animation.step.kind === 'wash') {
       drawAnimatedWash(
@@ -2175,69 +1402,71 @@ export function renderPaperCanvas(
   } else {
     for (let y = 0; y < rows; y++) {
       for (let x = 0; x < cols; x++) {
-        const c = opts.board.cells[y * cols + x];
-        if (cellTotal(c) === 0) continue;
+        const idx = y * cols + x;
+        const c = opts.board.cells[idx];
+        if (!cellHasAny(c)) continue;
         const cx = gridX + (x + 0.5) * cellSize;
         const cy = gridY + (y + 0.5) * cellSize;
-        drawLiveCellSpot(ctx, cx, cy, cellSize, c, opts.showLetterLabels, 1, 1, dryAmount);
+        // Shift live glyphs gently down when occupied mismatched top pip rail is visible
+        const hasTopRail = occupiedMismatchedSet.has(idx);
+        const yShift = hasTopRail ? cellSize * 0.145 : 0;
+        const glyphScale = hasTopRail && opts.showLetterLabels ? 0.9 : 1;
+        drawLiveCellPigments(
+          ctx,
+          cx,
+          cy,
+          cellSize,
+          c,
+          opts.showLetterLabels,
+          1,
+          glyphScale,
+          dryAmount,
+          yShift
+        );
       }
     }
   }
 
-  // 7a. Matched checkmarks cleanly ON TOP of live solid spots (final turn ONLY, before solve dry)
+  // 7a. Matched checkmarks on matched target cells (non-colour-only cue)
   if (allowMatchTicks) {
-    for (const pos of matchedCoords) {
-      drawMatchedCheckBadge(ctx, pos.cx, pos.cy, cellSize);
+    for (const pos of matchedCells) {
+      drawMatchedCheckBadge(ctx, gridX + pos.x * cellSize, gridY + pos.y * cellSize, cellSize);
     }
   }
 
-  // 7a-bis. Subtle selection halo on selected drop's currently-present pigment spots (at playheadTurn only)
-  if (!opts.animation && selectedDrop && opts.selectedSpotCells && opts.selectedSpotCells.length > 0) {
-    const inkCol = INK_META[selectedDrop.ink].swatchColor;
-    ctx.save();
-    ctx.strokeStyle = inkCol;
-    ctx.globalAlpha = 0.72;
-    ctx.lineWidth = 2;
-    for (const sc of opts.selectedSpotCells) {
-      if (sc.x === selectedDrop.x && sc.y === selectedDrop.y) continue;
-      const cx = gridX + (sc.x + 0.5) * cellSize;
-      const cy = gridY + (sc.y + 0.5) * cellSize;
-      ctx.beginPath();
-      ctx.arc(cx, cy, cellSize * 0.41, 0, Math.PI * 2);
-      ctx.stroke();
+  // 7b. Current-turn drop origin subtle hairline ring (current turn ONLY, no corner dots!)
+  if (!opts.animation && opts.programDrops.length > 0 && originAlpha > 0.01) {
+    drawCurrentTurnDropOrigins(ctx, geom, opts.programDrops, opts.playheadTurn, originAlpha);
+  }
+
+  // 7c. Selected drop: focus frame + single bottle badge K/G/V/O (+ ghost ONLY if other turn!)
+  if (!opts.animation && selectedDrop) {
+    // Subtle highlight on separated pigment cells owned by selected drop at current turn
+    if (opts.selectedSpotCells && opts.selectedSpotCells.length > 0) {
+      const inkCol = INK_META[selectedDrop.ink].bottleColor;
+      ctx.save();
+      ctx.strokeStyle = inkCol;
+      ctx.globalAlpha = 0.56;
+      ctx.lineWidth = 1.8;
+      for (const sc of opts.selectedSpotCells) {
+        if (sc.x === selectedDrop.x && sc.y === selectedDrop.y) continue;
+        const sx = gridX + sc.x * cellSize;
+        const sy = gridY + sc.y * cellSize;
+        roundRectPath(ctx, sx + 2, sy + 2, cellSize - 4, cellSize - 4, Math.max(4, cellSize * 0.14));
+        ctx.stroke();
+      }
+      ctx.restore();
     }
-    ctx.restore();
+
+    drawSelectedDropOverlay(ctx, geom, selectedDrop, opts.playheadTurn);
   }
 
-  // 7b. Fixed corner identity markers (TL=G, TR=V, BL=O, BR=K): solid = now, hollow = ghost
-  if (opts.programDrops.length > 0) {
-    const animStep = opts.animation?.step ?? null;
-    // During wash `w`, turn `w + 1` drops have NOT landed yet so keep cornerTurn <= `w` (or past for `w` once moving)
-    const cornerTurn = animStep
-      ? animStep.kind === 'wash'
-        ? opts.animation!.canonicalU > 0.15
-          ? animStep.washIndex + 0.5 // `w` is past (spent), `w + 1` is still future (> w + 0.5)!
-          : animStep.washIndex
-        : opts.animation!.canonicalU >= 0.5
-          ? animStep.turnIndex
-          : animStep.turnIndex - 0.5
-      : opts.playheadTurn;
-
-    drawDropOriginCorners(
-      ctx,
-      geom,
-      opts.programDrops,
-      cornerTurn,
-      opts.selectedDropId,
-      opts.boardDrag ?? null,
-      Boolean(opts.animation),
-      originAlpha
-    );
-  }
-
-  // 7c. Board drop drag visual
+  // 7d. Board drop drag overlay & dock bottle drag-out board highlight
   if (!opts.animation && opts.boardDrag) {
     drawBoardDragOverlay(ctx, geom, opts.boardDrag);
+  }
+  if (!opts.animation && opts.bottleDrag) {
+    drawBottleDragBoardHighlight(ctx, geom, opts.bottleDrag, opts.showLetterLabels);
   }
 
   // 8. Interactive dot placement ripples
@@ -2248,53 +1477,52 @@ export function renderPaperCanvas(
     const cy = gridY + (rip.y + 0.5) * cellSize;
     ctx.save();
     ctx.beginPath();
-    ctx.arc(cx, cy, cellSize * (0.2 + easeOutCubic(t) * 0.32), 0, Math.PI * 2);
+    ctx.arc(cx, cy, cellSize * (0.2 + easeOutCubic(t) * 0.3), 0, Math.PI * 2);
     ctx.strokeStyle = rip.color;
-    ctx.globalAlpha = (1 - t) * 0.6;
-    ctx.lineWidth = 2;
+    ctx.globalAlpha = (1 - t) * 0.55;
+    ctx.lineWidth = 1.8;
     ctx.stroke();
     ctx.restore();
   }
 
-  // 9. Desktop hover reticle
-  if (!opts.animation && !opts.boardDrag && !opts.holdPicker && opts.hoverCell) {
+  // 9. Desktop hover preview — ARMED ONLY! (No hover preview when no bottle is armed)
+  if (
+    !opts.animation &&
+    !opts.boardDrag &&
+    !opts.bottleDrag &&
+    opts.armedInk !== null &&
+    opts.hoverCell &&
+    !opts.isSolved
+  ) {
     const { x, y } = opts.hoverCell;
-    const idx = y * cols + x;
-    const cx = gridX + (x + 0.5) * cellSize;
-    const cy = gridY + (y + 0.5) * cellSize;
+    const tx = gridX + x * cellSize;
+    const ty = gridY + y * cellSize;
+    const cx = tx + cellSize * 0.5;
+    const cy = ty + cellSize * 0.5;
+    const legality = checkDropLegality(opts.board, opts.armedInk, x, y);
 
     ctx.save();
-    if (opts.board.wax[idx]) {
-      ctx.strokeStyle = 'rgba(160, 72, 42, 0.55)';
+    if (!legality.legal) {
+      ctx.strokeStyle = 'rgba(168, 38, 38, 0.72)';
       ctx.lineWidth = 1.6;
-      const r = cellSize * 0.18;
+      const r = cellSize * 0.16;
       ctx.beginPath();
       ctx.moveTo(cx - r, cy - r);
       ctx.lineTo(cx + r, cy + r);
       ctx.moveTo(cx + r, cy - r);
       ctx.lineTo(cx - r, cy + r);
       ctx.stroke();
-    } else if (!opts.isSolved) {
-      const inkMeta = INK_META[opts.selectedInk];
-      const isSelect = Boolean(opts.selectToolActive);
-      if (!isSelect) {
-        ctx.fillStyle = inkMeta.swatchColor;
-        ctx.globalAlpha = 0.18;
-        ctx.beginPath();
-        ctx.arc(cx, cy, cellSize * 0.25, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.globalAlpha = 0.72;
-      ctx.strokeStyle = isSelect ? '#5C5346' : inkMeta.swatchColor;
-      ctx.lineWidth = 1.5;
-      if (isSelect) ctx.setLineDash([4, 3]);
-      ctx.strokeRect(
-        gridX + x * cellSize + 1.5,
-        gridY + y * cellSize + 1.5,
-        cellSize - 3,
-        cellSize - 3
-      );
-      ctx.setLineDash([]);
+    } else {
+      const meta = INK_META[opts.armedInk];
+      roundRectPath(ctx, tx + 1.5, ty + 1.5, cellSize - 3, cellSize - 3, 5);
+      ctx.strokeStyle = meta.bottleColor;
+      ctx.globalAlpha = 0.75;
+      ctx.lineWidth = 1.7;
+      ctx.stroke();
+
+      const previewCell = emptyCell();
+      for (const p of meta.pigments) previewCell[p] = true;
+      drawLiveCellPigments(ctx, cx, cy, cellSize, previewCell, opts.showLetterLabels, 0.42, 0.92);
     }
     ctx.restore();
   }
@@ -2316,17 +1544,12 @@ export function renderPaperCanvas(
     if (elapsed < 900) {
       const t = elapsed / 900;
       ctx.save();
-      ctx.strokeStyle = '#25794E';
+      ctx.strokeStyle = TARGET_MATCHED_FRAME_COLOR;
       ctx.globalAlpha = (1 - t) * 0.55;
       ctx.lineWidth = 4;
       ctx.strokeRect(gridX + 2, gridY + 2, gridW - 4, gridH - 4);
       ctx.restore();
     }
-  }
-
-  // 11. Press-and-hold stacked-cell quadrant selector (ALWAYS topmost layer on paper!)
-  if (!opts.animation && opts.holdPicker) {
-    drawHoldPickerOverlay(ctx, geom, cssW, cssH, opts.holdPicker, opts.playheadTurn, opts.now);
   }
 
   ctx.restore();

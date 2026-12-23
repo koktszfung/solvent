@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { CAMPAIGN_LEVELS } from '../levels/campaign';
-import { CORNER_INK_ORDER, INK_CORNER, InkId } from './types';
+import { parseCoord } from './types';
 import {
   addDrop,
   addWash,
@@ -11,7 +11,6 @@ import {
   deleteWash,
   deriveBoardAtTurn,
   deriveBoardBeforeTurnDrops,
-  getDropsAtCell,
   getDropsContributingToCell,
   getProgramMoveCount,
   getTurnCount,
@@ -29,459 +28,308 @@ import {
   BASE_WASH_TOTAL_MS,
   FINISH_FINAL_WASH_SPEED_SCALE,
   RecordedWashStep,
+  TRAVEL_BASE_DURATION_MS,
+  TRAVEL_EXTRA_WASH_MS,
   buildFinishReplaySteps,
   buildForwardTransitionSteps,
   buildFullProgramPlaybackSteps,
-  buildReverseTransitionSteps,
+  buildNavigationTransitionPlan,
   computeCanonicalProgress,
-  computeRewindSpeedScale,
+  computeTimelineTravelDurationMs,
   evaluateWashFrame,
+  getNavigationPlanTotalMs,
   getStepDurationMs,
+  retargetNavigationPlan,
 } from './animation';
-import {
-  NEUTRAL_TARGET_BRACKET_COLOR,
-  getHoldPickerQuadrantSign,
-  getRestingCornerOffset,
-  getTargetBracketColors,
-  resolveHoldPickerCorner,
-} from '../ui/renderer';
 
-describe('Opus Magnum programme timeline engine (one-moment model, swappable bars, scoped preview, quicker rewind)', () => {
+describe('Saturation timeline engine (disjoint drops, queuing traces, scoped preview)', () => {
   const lvl11 = CAMPAIGN_LEVELS.find((l) => l.id === '1-1')!;
   const lvl12 = CAMPAIGN_LEVELS.find((l) => l.id === '1-2')!;
   const lvl13 = CAMPAIGN_LEVELS.find((l) => l.id === '1-3')!;
-  const lvl21 = CAMPAIGN_LEVELS.find((l) => l.id === '2-1')!; // Double Dose: Grn(2,4) + Prp(2,4) + W→
-  const lvl31 = CAMPAIGN_LEVELS.find((l) => l.id === '3-1')!; // Second Drop: Blk(1,2) · W→ · Blk(6,2) · W↓
-  const lvl34 = CAMPAIGN_LEVELS.find((l) => l.id === '3-4')!; // Still Life: Blk(1,1) · W→ · W↓ · Prp(4,2)
-  const lvl42 = CAMPAIGN_LEVELS.find((l) => l.id === '4-2')!; // Bent Triangle: Blk(2,2) · W→ · E↓
-  const lvl51 = CAMPAIGN_LEVELS.find((l) => l.id === '5-1')!; // The Dam: Blk(2,4) · W→ (wax 5,4)
-  const lvl64 = CAMPAIGN_LEVELS.find((l) => l.id === '6-4')!; // Distillation (Finale)
+  const lvl24 = CAMPAIGN_LEVELS.find((l) => l.id === '2-4')!; // Slipstream: G B5 | W→ | O B5 | W→
+  const lvl25 = CAMPAIGN_LEVELS.find((l) => l.id === '2-5')!; // Still Life
+  const lvl41 = CAMPAIGN_LEVELS.find((l) => l.id === '4-1')!; // The Dam (wax F5)
+  const lvl53 = CAMPAIGN_LEVELS.find((l) => l.id === '5-3')!; // Underpainting (printed D5:B)
+  const lvl55 = CAMPAIGN_LEVELS.find((l) => l.id === '5-5')!; // Sluice (chain queue)
+  const lvl63 = CAMPAIGN_LEVELS.find((l) => l.id === '6-3')!; // Distillation (Finale)
 
-  it('bans same-ink-same-cell across all turns while allowing stacked different inks in fixed corner order', () => {
+  it('enforces disjoint drop legality (replacing same-ink-same-cell) and allows same-cell drops across turns after wash clears', () => {
+    const [bx, by] = parseCoord('B5');
     let prog = createInitialProgram();
-    const d1 = addDrop(prog, 'V', 2, 4);
-    expect(d1.drop).not.toBeNull();
-    prog = d1.next;
 
-    const dupSameTurn = addDrop(prog, 'V', 2, 4);
-    expect(dupSameTurn.drop).toBeNull();
-    expect(dupSameTurn.rejectedReason).toBe('same-ink-same-cell');
-
-    const d2 = addDrop(prog, 'G', 2, 4);
-    expect(d2.drop).not.toBeNull();
-    prog = d2.next;
-
-    const stacked = getDropsAtCell(prog, 2, 4);
-    expect(stacked.map((d) => d.ink)).toEqual(['G', 'V']);
-
-    prog = addWash(prog, 'water', 'E').next;
-    expect(getTurnCount(prog)).toBe(2);
-    const dupLaterTurn = addDrop(prog, 'G', 2, 4, 1);
-    expect(dupLaterTurn.drop).toBeNull();
-    expect(dupLaterTurn.rejectedReason).toBe('same-ink-same-cell');
-
-    expect(getProgramMoveCount(prog)).toBe(3);
-    expect(isProgramSolved(lvl21, prog)).toBe(true);
-  });
-
-  it('shifts drops horizontally across wash boundaries and inserts washes cleanly at playhead turn', () => {
-    let prog = createInitialProgram();
-    const b1 = addDrop(prog, 'K', 1, 2, 0);
-    prog = b1.next;
-    const b2 = addDrop(prog, 'K', 6, 2, 0);
-    prog = b2.next;
-    prog = addWash(prog, 'water', 'E').next;
-    prog = addWash(prog, 'water', 'S').next;
-
-    expect(getProgramMoveCount(prog)).toBe(4);
-    expect(isProgramSolved(lvl31, prog)).toBe(false);
-
-    const shifted = moveDropTurn(prog, b2.drop!.id, 1);
-    expect(shifted.changed).toBe(true);
-    prog = shifted.next;
-    expect(isProgramSolved(lvl31, prog)).toBe(true);
-
-    // Inserting a wash at playhead turn 0 splits programme at T0 (shifts T1 drops right to T2!)
-    const inserted = addWash(prog, 'water', 'N', 0);
-    expect(inserted.insertedIndex).toBe(0);
-    expect(inserted.next.washes.map((w) => w.dir)).toEqual(['N', 'E', 'S']);
-    expect(inserted.next.drops.find((d) => d.id === b1.drop!.id)?.turn).toBe(0);
-    expect(inserted.next.drops.find((d) => d.id === b2.drop!.id)?.turn).toBe(2);
-
-    // At playhead T0: only b1 is solid; future drop b2 is NOT present as pigment yet
-    const boardAtT0 = deriveBoardAtTurn(lvl31, prog, 0);
-    expect(boardAtT0.cells[2 * 9 + 1]).toEqual({ B: 1, P: 1, Y: 1 });
-    expect(boardAtT0.cells[2 * 9 + 6]).toEqual({ B: 0, P: 0, Y: 0 });
-    expect(isProgramSolved(lvl31, prog, 0)).toBe(false);
-
-    // deriveBoardBeforeTurnDrops at T1 has b1's separated pigments but NOT b2 yet
-    const beforeT1Drops = deriveBoardBeforeTurnDrops(lvl31, prog, 1);
-    expect(beforeT1Drops.cells[2 * 9 + 4]).toEqual({ B: 0, P: 0, Y: 1 });
-    expect(beforeT1Drops.cells[2 * 9 + 6]).toEqual({ B: 0, P: 0, Y: 0 });
-  });
-
-  it('finds contributing drops for separated pigments on the board so board selection reveals timeline rows', () => {
-    let prog = createInitialProgram();
-    const g = addDrop(prog, 'G', 1, 4, 0);
+    // T0: drop G at B5 -> legal
+    const g = addDrop(prog, 'G', bx, by, 0, lvl24);
+    expect(g.drop).not.toBeNull();
     prog = g.next;
-    const v = addDrop(prog, 'V', 2, 4, 0);
-    prog = v.next;
-    prog = addWash(prog, 'water', 'E').next;
 
-    const at44 = getDropsContributingToCell(lvl21, prog, 4, 4, 1);
-    expect(at44.map((d) => d.id)).toEqual([g.drop!.id, v.drop!.id]);
+    // T0: dropping O (P+Y) on B5 while G (B+Y) is still there -> rejected for Y overlap!
+    const overlapSameTurn = addDrop(prog, 'O', bx, by, 0, lvl24);
+    expect(overlapSameTurn.drop).toBeNull();
+    expect(overlapSameTurn.rejectedReason).toContain('Yellow');
 
-    const at34 = getDropsContributingToCell(lvl21, prog, 3, 4, 1);
-    expect(at34.map((d) => d.id)).toEqual([v.drop!.id]);
+    // Add wash Water E -> B5 clears!
+    prog = addWash(prog, 'water', 'E', undefined, lvl24).next;
+    expect(getTurnCount(prog)).toBe(2);
 
-    expect(getDropsContributingToCell(lvl21, prog, 1, 4, 1)).toEqual([]);
+    // T1: dropping O (or even G again!) on cleared B5 is LEGAL!
+    const gAgainLater = addDrop(prog, 'G', bx, by, 1, lvl24);
+    expect(gAgainLater.drop).not.toBeNull();
+
+    const oLater = addDrop(prog, 'O', bx, by, 1, lvl24);
+    expect(oLater.drop).not.toBeNull();
+    prog = oLater.next;
+
+    // Deleting wash 0 would merge T0 (G at B5) and T1 (O at B5) -> rejected!
+    const delBlocked = deleteWash(prog, prog.washes[0].id, lvl24);
+    expect(delBlocked.removed).toBe(false);
+    expect(delBlocked.rejectedReason).toContain('Yellow');
+
+    prog = addWash(prog, 'water', 'E', undefined, lvl24).next;
+    expect(getProgramMoveCount(prog)).toBe(4);
+    expect(isProgramSolved(lvl24, prog)).toBe(true);
   });
 
-  it('swaps adjacent wash bars via reorderWash while every drop keeps its exact turn and board re-simulates', () => {
-    // |a| W→ |b| E↓ |c| dragged past neighbour becomes |a| E↓ |b| W→ |c|
+  it('allows complementary drop onto printed pigment (5-3 Underpainting) and rejects overlapping ink', () => {
+    const [dx, dy] = parseCoord('D5');
+    const prog = createInitialProgram();
+
+    // Printed B is on D5: Black, Green, Purple all overlap Blue -> rejected!
+    expect(addDrop(prog, 'K', dx, dy, 0, lvl53).drop).toBeNull();
+    expect(addDrop(prog, 'G', dx, dy, 0, lvl53).drop).toBeNull();
+    expect(addDrop(prog, 'V', dx, dy, 0, lvl53).drop).toBeNull();
+
+    // Orange (P+Y) is disjoint from printed B -> legal!
+    const o = addDrop(prog, 'O', dx, dy, 0, lvl53);
+    expect(o.drop).not.toBeNull();
+    let solvedProg = addWash(o.next, 'water', 'E', undefined, lvl53).next;
+    solvedProg = addWash(solvedProg, 'ethanol', 'S', undefined, lvl53).next;
+    expect(isProgramSolved(lvl53, solvedProg)).toBe(true);
+  });
+
+  it('traces drops and contributing cells accurately through saturation queuing (5-5 Sluice)', () => {
+    const [cx, cy] = parseCoord('C5');
+    const [dx, dy] = parseCoord('D5');
     let prog = createInitialProgram();
-    const a = addDrop(prog, 'K', 2, 2, 0);
-    prog = a.next;
-    const w0 = addWash(prog, 'water', 'E');
-    prog = w0.next;
-    const b = addDrop(prog, 'G', 4, 2, 1);
-    prog = b.next;
-    const w1 = addWash(prog, 'ethanol', 'S');
-    prog = w1.next;
-    const c = addDrop(prog, 'V', 6, 6, 2);
-    prog = c.next;
+    const g = addDrop(prog, 'G', cx, cy, 0, lvl55);
+    prog = g.next;
+    const o = addDrop(prog, 'O', dx, dy, 0, lvl55);
+    prog = o.next;
+    prog = addWash(prog, 'water', 'E', undefined, lvl55).next;
+    prog = addWash(prog, 'water', 'S', undefined, lvl55).next;
 
-    const boardBefore = deriveBoardAtTurn(lvl42, prog, 2);
-    const swapped = reorderWash(prog, 0, 1);
-    expect(swapped.changed).toBe(true);
-    expect(swapped.next.washes.map((w) => `${w.solvent}:${w.dir}`)).toEqual([
-      'ethanol:S',
-      'water:E',
-    ]);
-    // Every single drop keeps its exact turn!
-    expect(swapped.next.drops.find((d) => d.id === a.drop!.id)?.turn).toBe(0);
-    expect(swapped.next.drops.find((d) => d.id === b.drop!.id)?.turn).toBe(1);
-    expect(swapped.next.drops.find((d) => d.id === c.drop!.id)?.turn).toBe(2);
+    expect(isProgramSolved(lvl55, prog)).toBe(true);
 
-    // Re-simulated board differs because b (at T2) now receives W→ instead of E↓
-    const boardAfter = deriveBoardAtTurn(lvl42, swapped.next, 2);
-    expect(boardAfter.cells).not.toEqual(boardBefore.cells);
+    // G's Y was chain-queued at E5 on wash 1, then moved full speed to E8 on wash 2!
+    const gTrace = traceDropThroughProgram(lvl55, prog, g.drop!.id);
+    expect(gTrace).not.toBeNull();
+    const [e8x, e8y] = parseCoord('E8');
+    expect(gTrace!.finalPositions.some((p) => p.pigment === 'Y' && p.x === e8x && p.y === e8y)).toBe(true);
+    expect(gTrace!.segments.some((s) => s.pigment === 'Y' && s.hitQueue)).toBe(true);
 
-    // Swapping back restores exact order & board
-    const restored = reorderWash(swapped.next, 1, 0);
-    expect(restored.next.washes.map((w) => w.id)).toEqual([w0.wash.id, w1.wash.id]);
-    expect(deriveBoardAtTurn(lvl42, restored.next, 2).cells).toEqual(boardBefore.cells);
-
-    // Also supports dragging across 2+ neighbours
-    const withThird = addWash(prog, 'water', 'W').next;
-    const draggedFar = reorderWash(withThird, 0, 2);
-    expect(draggedFar.changed).toBe(true);
-    expect(draggedFar.next.washes.map((w) => `${w.solvent}:${w.dir}`)).toEqual([
-      'ethanol:S',
-      'water:W',
-      'water:E',
-    ]);
-    expect(draggedFar.next.drops.map((d) => d.turn)).toEqual([0, 1, 2]);
+    // E8 is contributed by G; G8 came from printed G5:Y (owner null -> 0 player drops)
+    expect(getDropsContributingToCell(lvl55, prog, e8x, e8y).map((d) => d.id)).toEqual([g.drop!.id]);
+    const [g8x, g8y] = parseCoord('G8');
+    expect(getDropsContributingToCell(lvl55, prog, g8x, g8y)).toEqual([]);
   });
 
-  it('regroups turns when dragging a wash bar across an adjacent turn column (including 3-4 Still Life)', () => {
-    let prog = createInitialProgram();
-    const a = addDrop(prog, 'G', 1, 1, 0).drop!;
-    prog = addDrop(prog, 'G', 1, 1, 0).next;
-    const b = addDrop(prog, 'V', 1, 2, 0).drop!;
-    prog = addDrop(prog, 'V', 1, 2, 0).next;
-    prog = addWash(prog, 'water', 'E').next;
-    const c = addDrop(prog, 'O', 2, 1, 1).drop!;
-    prog = addDrop(prog, 'O', 2, 1, 1).next;
-    const d = addDrop(prog, 'K', 2, 2, 1).drop!;
-    prog = addDrop(prog, 'K', 2, 2, 1).next;
-
-    const dragRight = shiftWashGate(prog, 0, 1);
-    expect(dragRight.changed).toBe(true);
-    expect(dragRight.movedDropIds.sort()).toEqual([c.id, d.id].sort());
-    expect(dragRight.next.drops.every((drop) => drop.turn === 0)).toBe(true);
-    expect(shiftWashGate(dragRight.next, 0, 1).changed).toBe(false);
-
-    const dragLeft = shiftWashGate(dragRight.next, 0, -1);
-    expect(dragLeft.changed).toBe(true);
-    expect(dragLeft.movedDropIds.sort()).toEqual([a.id, b.id, c.id, d.id].sort());
-    expect(dragLeft.next.drops.every((drop) => drop.turn === 1)).toBe(true);
-
-    let sl = createInitialProgram();
-    sl = addDrop(sl, 'K', 1, 1, 0).next;
-    const w0 = addWash(sl, 'water', 'E');
-    sl = w0.next;
-    sl = addDrop(sl, 'V', 4, 2, 1).next;
-    const w1 = addWash(sl, 'water', 'S');
-    sl = w1.next;
-
-    expect(isProgramSolved(lvl34, sl)).toBe(false);
-    const shiftedBar = shiftWashGate(sl, 1, -1);
-    expect(shiftedBar.changed).toBe(true);
-    expect(shiftedBar.next.washes.map((w) => w.id)).toEqual([w0.wash.id, w1.wash.id]);
-    expect(shiftedBar.next.drops.find((x) => x.ink === 'K')?.turn).toBe(0);
-    expect(shiftedBar.next.drops.find((x) => x.ink === 'V')?.turn).toBe(2);
-    expect(isProgramSolved(lvl34, shiftedBar.next)).toBe(true);
-    expect(getProgramMoveCount(shiftedBar.next)).toBe(4);
-  });
-
-  it('enables landing preview ONLY on single-direction opening levels (1-1 & 1-2) and returns null from 1-3 onward', () => {
+  it('enables landing preview ONLY on 1-1 and 1-2 and returns null from 1-3 onward', () => {
     expect(isSingleDirectionPreviewLevel(lvl11)).toBe(true);
     expect(isSingleDirectionPreviewLevel(lvl12)).toBe(true);
     expect(isSingleDirectionPreviewLevel(lvl13)).toBe(false);
 
     for (const lvl of CAMPAIGN_LEVELS) {
-      expect(isSingleDirectionPreviewLevel(lvl)).toBe(lvl.directions.length === 1);
-      if (lvl.id !== '1-1' && lvl.id !== '1-2') {
-        expect(isSingleDirectionPreviewLevel(lvl)).toBe(false);
-      }
+      const expected = lvl.id === '1-1' || lvl.id === '1-2';
+      expect(isSingleDirectionPreviewLevel(lvl)).toBe(expected);
     }
 
-    // Touch-visible after placing ink on 1-1: live board drop produces exact 1·2·3 landings
+    const [cx, cy] = parseCoord('C5');
     let p11 = createInitialProgram();
-    p11 = addDrop(p11, 'K', 2, 4, 0).next;
-    const b11 = deriveBoardAtTurn(lvl11, p11, 0);
-    const preview11 = computeSingleDirectionPreview(lvl11, b11, 'water');
+    p11 = addDrop(p11, 'K', cx, cy, 0, lvl11).next;
+    const preview11 = computeSingleDirectionPreview(lvl11, deriveBoardAtTurn(lvl11, p11, 0), 'water');
     expect(preview11).not.toBeNull();
-    expect(preview11!.nextBoard.cells[4 * 9 + 3]).toEqual({ B: 1, P: 0, Y: 0 });
-    expect(preview11!.nextBoard.cells[4 * 9 + 4]).toEqual({ B: 0, P: 1, Y: 0 });
-    expect(preview11!.nextBoard.cells[4 * 9 + 5]).toEqual({ B: 0, P: 0, Y: 1 });
+    expect(preview11!.nextBoard.cells[4 * 9 + 3]).toEqual({ B: true, P: false, Y: false });
 
-    // Multi-direction 1-3 onward: strictly null even with ink placed on board
+    const [d7x, d7y] = parseCoord('D7');
     let p13 = createInitialProgram();
-    p13 = addDrop(p13, 'G', 3, 6, 0).next;
-    const b13 = deriveBoardAtTurn(lvl13, p13, 0);
-    expect(computeSingleDirectionPreview(lvl13, b13, 'water')).toBeNull();
+    p13 = addDrop(p13, 'G', d7x, d7y, 0, lvl13).next;
+    expect(computeSingleDirectionPreview(lvl13, deriveBoardAtTurn(lvl13, p13, 0), 'water')).toBeNull();
   });
 
-  it('moves drops on the board, edits/swaps/deletes washes, and solves 6-4 Distillation at par 5', () => {
+  it('solves 6-3 Distillation at par 5 and supports editing, swapping, regrouping, and deleting', () => {
+    const [c4x, c4y] = parseCoord('C4');
+    const [b4x, b4y] = parseCoord('B4');
+    const [e3x, e3y] = parseCoord('E3');
+
     let prog = createInitialProgram();
-    const k = addDrop(prog, 'K', 2, 2, 0);
+    const k = addDrop(prog, 'K', b4x, b4y, 0, lvl63);
     prog = k.next;
-    const w0 = addWash(prog, 'water', 'E');
+    const w0 = addWash(prog, 'water', 'E', undefined, lvl63);
     prog = w0.next;
-    const v = addDrop(prog, 'V', 4, 2, 1);
-    prog = v.next;
-    const w1 = addWash(prog, 'ethanol', 'S');
+    const o = addDrop(prog, 'O', e3x, e3y, 1, lvl63);
+    prog = o.next;
+    const w1 = addWash(prog, 'ethanol', 'S', undefined, lvl63);
     prog = w1.next;
-    const w2 = addWash(prog, 'water', 'N');
+    const w2 = addWash(prog, 'water', 'N', undefined, lvl63);
     prog = w2.next;
 
-    expect(isProgramSolved(lvl64, prog)).toBe(false);
+    expect(isProgramSolved(lvl63, prog)).toBe(false);
 
-    const moved = moveDropCell(prog, k.drop!.id, 3, 2);
+    const moved = moveDropCell(prog, k.drop!.id, c4x, c4y, lvl63);
     expect(moved.changed).toBe(true);
     prog = moved.next;
-    prog = updateWash(prog, w2.wash.id, { dir: 'W' }).next;
-    expect(isProgramSolved(lvl64, prog)).toBe(true);
+    prog = updateWash(prog, w2.wash!.id, { dir: 'W' }, lvl63).next;
+    expect(isProgramSolved(lvl63, prog)).toBe(true);
     expect(getProgramMoveCount(prog)).toBe(5);
 
-    const trace = traceDropThroughProgram(lvl64, prog, v.drop!.id);
-    expect(trace).not.toBeNull();
-    expect(trace!.segments.length).toBe(4);
-
-    expect(changeDropInk(prog, v.drop!.id, 'G').changed).toBe(true);
-
-    const delW = deleteWash(prog, w0.wash.id);
-    expect(delW.removed).toBe(true);
-    expect(delW.next.washes.length).toBe(2);
-    expect(delW.next.drops.find((d) => d.id === v.drop!.id)?.turn).toBe(0);
-
-    const swapped = swapWashes(prog, 0, 1);
-    expect(swapped.changed).toBe(true);
-    expect(swapped.next.washes[0].id).toBe(w1.wash.id);
-
-    const delD = deleteDrop(prog, v.drop!.id);
-    expect(delD.removed).toBe(true);
-    expect(delD.next.drops.length).toBe(1);
+    // Auxiliary operations
+    expect(moveDropTurn(prog, o.drop!.id, 2, lvl63).changed).toBe(true);
+    expect(changeDropInk(prog, o.drop!.id, 'G', lvl63).changed).toBe(true);
+    expect(shiftWashGate(prog, 0, 1, lvl63).changed).toBe(true);
+    expect(swapWashes(prog, 1, 2, lvl63).changed).toBe(true);
+    expect(reorderWash(prog, 0, 2, lvl63).changed).toBe(true);
+    expect(deleteDrop(prog, o.drop!.id).removed).toBe(true);
+    expect(deriveBoardBeforeTurnDrops(lvl63, prog, 1).cells[2 * 9 + 4]).toEqual({
+      B: false,
+      P: false,
+      Y: false,
+    });
   });
 
-  it('runs quicker single- and multi-wash rewinds (~1.75x+) as exact frame-for-frame temporal inverses (including Yellow & wax)', () => {
-    // 5-1 The Dam: Blk(2,4) · W→ with wax at (5,4) so Yellow stops dead at (4,4)
-    let prog = createInitialProgram();
-    prog = addDrop(prog, 'K', 2, 4, 0).next;
-    prog = addWash(prog, 'water', 'E').next;
-
-    const fwdSteps = buildForwardTransitionSteps(lvl51, prog, 0, 1);
-    const revSteps = buildReverseTransitionSteps(lvl51, prog, 1, 0);
-    expect(fwdSteps.length).toBe(1);
-    expect(revSteps.length).toBe(1);
-
-    const fwd = fwdSteps[0] as RecordedWashStep;
-    const rev = revSteps[0] as RecordedWashStep;
-
-    const fwdTotal = getStepDurationMs(fwd);
-    const revTotal = getStepDurationMs(rev);
-
-    // Single-wash rewind runs ~1.5-2x faster than forward (1.75x), never teleports
-    expect(fwdTotal).toBe(BASE_WASH_TOTAL_MS);
-    expect(computeRewindSpeedScale(1)).toBeGreaterThanOrEqual(1.5);
-    expect(computeRewindSpeedScale(1)).toBeLessThanOrEqual(2.0);
-    expect(fwdTotal / revTotal).toBeGreaterThanOrEqual(1.5);
-    expect(fwdTotal / revTotal).toBeLessThanOrEqual(2.0);
-    expect(revTotal).toBeGreaterThan(250);
-
-    // Reverse uses exact forward motions (NEVER opposite-direction simulation!)
-    expect(rev.run.dir).toBe('E');
-    expect(rev.motions).toEqual(fwd.motions);
-
-    // Frame-for-frame exact temporal inverse across normalized timestamps
-    for (const frac of [0, 0.1, 0.25, 0.45, 0.65, 0.75, 0.9, 1]) {
-      const fwdU = computeCanonicalProgress(frac * fwdTotal, fwdTotal, 'forward');
-      const revU = computeCanonicalProgress((1 - frac) * revTotal, revTotal, 'reverse');
-      expect(revU).toBeCloseTo(fwdU, 10);
-
-      const fwdFrame = evaluateWashFrame(fwd, fwdU);
-      const revFrame = evaluateWashFrame(rev, revU);
-      expect(revFrame.sweepT).toBeCloseTo(fwdFrame.sweepT, 2);
-      expect(revFrame.fadeT).toBeCloseTo(fwdFrame.fadeT, 2);
-      expect(revFrame.frontEase).toBeCloseTo(fwdFrame.frontEase, 2);
-      expect(revFrame.trailAlpha).toBeCloseTo(fwdFrame.trailAlpha, 2);
-      expect(revFrame.motionSamples.length).toBe(fwdFrame.motionSamples.length);
-
-      for (let i = 0; i < fwdFrame.motionSamples.length; i++) {
-        expect(revFrame.motionSamples[i].gridX).toBeCloseTo(fwdFrame.motionSamples[i].gridX, 2);
-        expect(revFrame.motionSamples[i].gridY).toBeCloseTo(fwdFrame.motionSamples[i].gridY, 2);
-        expect(revFrame.motionSamples[i].localP).toBeCloseTo(fwdFrame.motionSamples[i].localP, 2);
-      }
-    }
-
-    // Verify Yellow retracts monotonically back to x=2 during reverse (never moves east or west past 2)
-    const yEarly = evaluateWashFrame(
-      rev,
-      computeCanonicalProgress(0.45 * revTotal, revTotal, 'reverse')
-    ).motionSamples.find((s) => s.motion.pigment === 'Y')!;
-    const yLate = evaluateWashFrame(
-      rev,
-      computeCanonicalProgress(0.85 * revTotal, revTotal, 'reverse')
-    ).motionSamples.find((s) => s.motion.pigment === 'Y')!;
-    expect(yEarly.gridX).toBeGreaterThan(yLate.gridX);
-    expect(yEarly.gridX).toBeLessThanOrEqual(4); // wax-clamped destination
-    expect(yLate.gridX).toBeGreaterThanOrEqual(2); // original drop x
-  });
-
-  it('slows final wash (~0.6x) during Finish Replay, speeds up multi-wash rewinds further, and plays Still Life final drop last', () => {
-    // 3-4 Still Life: Blk(1,1) · W→ · W↓ · Prp(4,2)
+  it('keeps Still Life (2-5) Finish Replay final wash slowed (~0.6x) and trailing drop last while Play stays natural 1x', () => {
+    const [b2x, b2y] = parseCoord('B2');
+    const [e3x, e3y] = parseCoord('E3');
     let sl = createInitialProgram();
-    sl = addDrop(sl, 'K', 1, 1, 0).next;
-    sl = addWash(sl, 'water', 'E').next;
-    sl = addWash(sl, 'water', 'S').next;
-    sl = addDrop(sl, 'V', 4, 2, 2).next;
+    sl = addDrop(sl, 'K', b2x, b2y, 0, lvl25).next;
+    sl = addWash(sl, 'water', 'E', undefined, lvl25).next;
+    sl = addWash(sl, 'water', 'S', undefined, lvl25).next;
+    sl = addDrop(sl, 'V', e3x, e3y, 2, lvl25).next;
+    expect(isProgramSolved(lvl25, sl)).toBe(true);
 
-    // Standard manual full programme playback
-    const full = buildFullProgramPlaybackSteps(lvl34, sl, 1);
-    expect(full.map((s) => (s.kind === 'wash' ? `W${s.washIndex}:${s.run.dir}` : `D:T${s.turnIndex}`))).toEqual([
+    // New wash smear (buildForwardTransitionSteps) unchanged at BASE_WASH_TOTAL_MS
+    const newWash = buildForwardTransitionSteps(lvl25, sl, 0, 1, 1);
+    expect(getStepDurationMs(newWash[0])).toBe(BASE_WASH_TOTAL_MS);
+
+    // Play (buildFullProgramPlaybackSteps) unchanged at 1.0x
+    const full = buildFullProgramPlaybackSteps(lvl25, sl, 1);
+    expect(full.map((s) => (s.kind === 'wash' ? `W${s.washIndex}` : `D:T${s.turnIndex}`))).toEqual([
       'D:T0',
-      'W0:E',
-      'W1:S',
+      'W0',
+      'W1',
       'D:T2',
     ]);
+    expect(getStepDurationMs(full[1])).toBe(BASE_WASH_TOTAL_MS);
+    expect(getStepDurationMs(full[2])).toBe(BASE_WASH_TOTAL_MS);
 
-    // Finish Replay performance: earlier wash at 1.0x, final wash slowed to ~0.6x, Still Life Purple drop last!
-    const finishPerf = buildFinishReplaySteps(lvl34, sl);
-    expect(finishPerf.map((s) => (s.kind === 'wash' ? `W${s.washIndex}:${s.run.dir}` : `D:T${s.turnIndex}`))).toEqual([
-      'D:T0',
-      'W0:E',
-      'W1:S',
-      'D:T2',
-    ]);
-    const w0Step = finishPerf[1] as RecordedWashStep;
-    const w1Step = finishPerf[2] as RecordedWashStep;
-    expect(getStepDurationMs(w0Step)).toBe(BASE_WASH_TOTAL_MS);
-    expect(getStepDurationMs(w1Step)).toBeCloseTo(
+    // Finish Replay unchanged: earlier wash 1.0x, final wash ~0.6x, trailing drop last!
+    const finish = buildFinishReplaySteps(lvl25, sl);
+    expect(getStepDurationMs(finish[1])).toBe(BASE_WASH_TOTAL_MS);
+    expect(getStepDurationMs(finish[2])).toBeCloseTo(
       BASE_WASH_TOTAL_MS / FINISH_FINAL_WASH_SPEED_SCALE,
       -1
     );
-    expect(getStepDurationMs(w1Step)).toBeGreaterThan(getStepDurationMs(w0Step) * 1.5);
-
-    // Multi-wash rewind from T2 down to T0: un-land T2 Prp -> reverse W1(S) -> reverse W0(E)
-    const revAll = buildReverseTransitionSteps(lvl34, sl, 2, 0);
-    expect(
-      revAll.map((s) => (s.kind === 'wash' ? `rev-W${s.washIndex}:${s.run.dir}` : `unland:T${s.turnIndex}`))
-    ).toEqual(['unland:T2', 'rev-W1:S', 'rev-W0:E']);
-
-    // Speed scales monotonically faster per extra wash, never teleporting
-    expect(computeRewindSpeedScale(1)).toBe(1.75);
-    expect(computeRewindSpeedScale(2)).toBeGreaterThan(computeRewindSpeedScale(1));
-    expect(computeRewindSpeedScale(3)).toBeGreaterThan(computeRewindSpeedScale(2));
-    expect(computeRewindSpeedScale(6)).toBeLessThanOrEqual(3.2);
-    expect(getStepDurationMs(revAll[1])).toBeGreaterThan(200);
-    expect(getStepDurationMs(revAll[1])).toBeLessThan(BASE_WASH_TOTAL_MS / 1.8);
+    expect(finish[3].kind).toBe('drop-beat');
   });
-});
 
-describe('Corner regression test & count-neutral target brackets (§8, §9)', () => {
-  it('agrees across INK_CORNER, resting markers, tap-cycle order, and hold-expand quadrants for all four inks', () => {
-    // Canonical mapping: Green TL, Purple TR, Orange BL, Black BR
-    const expected: Record<InkId, { corner: 'TL' | 'TR' | 'BL' | 'BR'; dx: -1 | 1; dy: -1 | 1 }> = {
-      G: { corner: 'TL', dx: -1, dy: -1 },
-      V: { corner: 'TR', dx: 1, dy: -1 },
-      O: { corner: 'BL', dx: -1, dy: 1 },
-      K: { corner: 'BR', dx: 1, dy: 1 },
-    };
-
-    expect(CORNER_INK_ORDER).toEqual(['G', 'V', 'O', 'K']);
-
-    // Build a 4-ink stacked cell inserted in deliberately scrambled order (K, O, V, G)
+  it('enforces constant ~650ms travel duration for 1, 2, 4, and 6 washes (both directions, Prev/Next match) and scales +80ms/wash beyond 6 (synthetic 10-wash)', () => {
+    // Build a synthetic 10-wash programme with intermediate drops on a blank 9x9 board
     let prog = createInitialProgram();
     prog = addDrop(prog, 'K', 4, 4, 0).next;
-    prog = addDrop(prog, 'O', 4, 4, 0).next;
-    prog = addDrop(prog, 'V', 4, 4, 0).next;
-    prog = addDrop(prog, 'G', 4, 4, 0).next;
-    const stackedDrops = getDropsAtCell(prog, 4, 4);
-
-    // 1. Tap-cycle order strictly matches CORNER_INK_ORDER (TL -> TR -> BL -> BR)
-    expect(stackedDrops.map((d) => d.ink)).toEqual(['G', 'V', 'O', 'K']);
-
-    const cellSize = 40;
-    const reach = cellSize * 0.9;
-
-    for (const ink of CORNER_INK_ORDER) {
-      const exp = expected[ink];
-
-      // 2. INK_CORNER metadata matches
-      expect(INK_CORNER[ink].corner).toBe(exp.corner);
-      expect(INK_CORNER[ink].dx).toBe(exp.dx);
-      expect(INK_CORNER[ink].dy).toBe(exp.dy);
-
-      // 3. Resting cell corner marker offset matches INK_CORNER quadrant
-      const resting = getRestingCornerOffset(ink, cellSize);
-      expect(Math.sign(resting.dx)).toBe(exp.dx);
-      expect(Math.sign(resting.dy)).toBe(exp.dy);
-
-      // 4. Hold-expand quadrant sign & pointer hit-test match INK_CORNER
-      const qSign = getHoldPickerQuadrantSign(ink);
-      expect(qSign).toEqual({ dx: exp.dx, dy: exp.dy });
-
-      const hit = resolveHoldPickerCorner(exp.dx * reach, exp.dy * reach, cellSize, stackedDrops);
-      expect(hit.hoveringCancel).toBe(false);
-      expect(hit.hoveredInk).toBe(ink);
+    const dirs = ['E', 'W', 'S', 'N', 'E', 'W', 'S', 'N', 'E', 'W'] as const;
+    for (let i = 0; i < 10; i++) {
+      prog = addWash(prog, i % 2 === 0 ? 'water' : 'ethanol', dirs[i]).next;
+      if (i === 2) prog = addDrop(prog, 'G', 1, 1, 3).next;
+      if (i === 5) prog = addDrop(prog, 'O', 7, 7, 6).next;
     }
 
-    // Centre hub cancels when all 4 corners filled
-    const centerCancel = resolveHoldPickerCorner(4, -3, cellSize, stackedDrops);
-    expect(centerCancel.hoveredInk).toBeNull();
-    expect(centerCancel.hoveringCancel).toBe(true);
+    // 1, 2, 4, 6 washes: ~650ms BOTH forward and reverse, NO per-wash floor!
+    for (const dist of [1, 2, 4, 6]) {
+      expect(computeTimelineTravelDurationMs(dist)).toBe(TRAVEL_BASE_DURATION_MS);
 
-    // Empty corner cancels cleanly when only 2 inks are stacked (G TL + K BR -> TR is empty)
-    const twoDrops = stackedDrops.filter((d) => d.ink === 'G' || d.ink === 'K');
-    const emptyTrCancel = resolveHoldPickerCorner(reach, -reach, cellSize, twoDrops);
-    expect(emptyTrCancel.hoveredInk).toBeNull();
-    expect(emptyTrCancel.hoveringCancel).toBe(true);
+      const fwd = buildNavigationTransitionPlan(lvl11, prog, 0, dist);
+      const rev = buildNavigationTransitionPlan(lvl11, prog, dist, 0);
+
+      expect(fwd.totalDurationMs).toBe(TRAVEL_BASE_DURATION_MS);
+      expect(rev.totalDurationMs).toBe(TRAVEL_BASE_DURATION_MS);
+      expect(getNavigationPlanTotalMs(fwd.steps)).toBe(TRAVEL_BASE_DURATION_MS);
+      expect(getNavigationPlanTotalMs(rev.steps)).toBe(TRAVEL_BASE_DURATION_MS);
+
+      // Must include every wash along the path (never teleports!)
+      expect(fwd.steps.filter((s) => s.kind === 'wash').length).toBe(dist);
+      expect(rev.steps.filter((s) => s.kind === 'wash').length).toBe(dist);
+    }
+
+    // Prev / Next (1 wash forward vs 1 wash reverse) match at 650ms!
+    const nextPlan = buildNavigationTransitionPlan(lvl41, prog, 0, 1);
+    const prevPlan = buildNavigationTransitionPlan(lvl41, prog, 1, 0);
+    expect(nextPlan.totalDurationMs).toBe(650);
+    expect(prevPlan.totalDurationMs).toBe(650);
+
+    // Exact time-reversal verification on 4-1 The Dam (wax-clamped Yellow retracts cleanly)
+    let dam = createInitialProgram();
+    const [c5x, c5y] = parseCoord('C5');
+    dam = addDrop(dam, 'K', c5x, c5y, 0, lvl41).next;
+    dam = addWash(dam, 'water', 'E', undefined, lvl41).next;
+    const damFwd = buildNavigationTransitionPlan(lvl41, dam, 0, 1).steps[0] as RecordedWashStep;
+    const damRev = buildNavigationTransitionPlan(lvl41, dam, 1, 0).steps[0] as RecordedWashStep;
+    expect(damRev.run.dir).toBe('E');
+    expect(damRev.motions).toEqual(damFwd.motions);
+
+    for (const frac of [0, 0.25, 0.5, 0.75, 1]) {
+      const fwdU = computeCanonicalProgress(frac * 650, 650, 'forward');
+      const revU = computeCanonicalProgress((1 - frac) * 650, 650, 'reverse');
+      expect(revU).toBeCloseTo(fwdU, 10);
+      const ff = evaluateWashFrame(damFwd, fwdU);
+      const rf = evaluateWashFrame(damRev, revU);
+      expect(rf.frontEase).toBeCloseTo(ff.frontEase, 2);
+      expect(rf.motionSamples[0].gridX).toBeCloseTo(ff.motionSamples[0].gridX, 2);
+    }
+
+    // Beyond 6 washes: 650 + (n - 6) * 80 -> 10 washes = 970ms!
+    expect(computeTimelineTravelDurationMs(7)).toBe(650 + 1 * TRAVEL_EXTRA_WASH_MS);
+    expect(computeTimelineTravelDurationMs(10)).toBe(650 + 4 * TRAVEL_EXTRA_WASH_MS);
+    const fwd10 = buildNavigationTransitionPlan(lvl11, prog, 0, 10);
+    const rev10 = buildNavigationTransitionPlan(lvl11, prog, 10, 0);
+    expect(fwd10.totalDurationMs).toBe(970);
+    expect(rev10.totalDurationMs).toBe(970);
+    expect(fwd10.steps.filter((s) => s.kind === 'wash').length).toBe(10);
+    expect(rev10.steps.filter((s) => s.kind === 'wash').length).toBe(10);
   });
 
-  it('uses a single count-neutral bracket colour for all unmatched targets', () => {
-    const unmatched = getTargetBracketColors(false);
-    expect(unmatched).toEqual([
-      NEUTRAL_TARGET_BRACKET_COLOR,
-      NEUTRAL_TARGET_BRACKET_COLOR,
-      NEUTRAL_TARGET_BRACKET_COLOR,
-      NEUTRAL_TARGET_BRACKET_COLOR,
-    ]);
-    expect(new Set(unmatched).size).toBe(1);
+  it('retargets mid-travel with a fresh budget, exact live canonicalU start, and zero snap/queue', () => {
+    let prog = createInitialProgram();
+    prog = addDrop(prog, 'K', 4, 4, 0).next;
+    for (const dir of ['E', 'S', 'W', 'N', 'E', 'S'] as const) {
+      prog = addWash(prog, 'water', dir).next;
+    }
 
-    const matched = getTargetBracketColors(true);
-    expect(new Set(matched).size).toBe(1);
-    expect(matched[0]).not.toBe(unmatched[0]);
+    const initial = buildNavigationTransitionPlan(lvl11, prog, 0, 6);
+    const wash2 = initial.steps[2] as RecordedWashStep; // washIndex = 2, going forward
+    expect(wash2.kind).toBe('wash');
+    expect(wash2.washIndex).toBe(2);
+
+    // Mid-wash at canonicalU = 0.42, user clicks T1 (reversing direction!)
+    const reversed = retargetNavigationPlan(lvl11, prog, wash2, 0.42, 0);
+    expect(reversed.targetTurn).toBe(0);
+    expect(reversed.totalDurationMs).toBe(650); // fresh budget!
+    expect(reversed.steps[0].kind).toBe('wash');
+    expect(reversed.steps[0].direction).toBe('reverse');
+    expect(reversed.steps[0].startU).toBeCloseTo(0.42, 5);
+    // At elapsed=0 of retargeted step, canonicalU === 0.42 (ZERO visual snap!)
+    expect(
+      computeCanonicalProgress(0, getStepDurationMs(reversed.steps[0]), 'reverse', reversed.steps[0].startU)
+    ).toBeCloseTo(0.42, 5);
+    expect(reversed.steps.filter((s) => s.kind === 'wash').map((s) => (s as RecordedWashStep).washIndex)).toEqual([
+      2, 1, 0,
+    ]);
+
+    // Mid-wash at canonicalU = 0.42, user clicks T5 (continuing forward!)
+    const extended = retargetNavigationPlan(lvl11, prog, wash2, 0.42, 5);
+    expect(extended.targetTurn).toBe(5);
+    expect(extended.totalDurationMs).toBe(650); // fresh budget!
+    expect(extended.steps[0].direction).toBe('forward');
+    expect(extended.steps[0].startU).toBeCloseTo(0.42, 5);
+    expect(extended.steps.filter((s) => s.kind === 'wash').map((s) => (s as RecordedWashStep).washIndex)).toEqual([
+      2, 3, 4,
+    ]);
   });
 });

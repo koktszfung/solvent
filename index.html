@@ -182,22 +182,12 @@
 
           <!-- Active Play Controls (Ink Tray + Solvent Tray; swapped out on solve) -->
           <div class="play-controls-wrap" id="play-controls-wrap">
-            <section class="panel-card inks-card" aria-label="Ink bottles and selection tool">
+            <section class="panel-card inks-card" aria-label="Ink bottles">
               <div class="panel-head">
                 <h3 class="panel-title" id="ink-panel-title">1. Dot Ink</h3>
               </div>
               <div class="ink-bar-wrap">
-                <button
-                  id="btn-select-tool"
-                  class="side-tool-btn"
-                  type="button"
-                  title="Select drops or board pigments (S)"
-                  aria-label="Select tool"
-                  aria-pressed="false"
-                >
-                  <span aria-hidden="true">↖</span>
-                </button>
-                <div class="ink-tray" id="ink-tray" role="radiogroup" aria-label="Ink selection"></div>
+                <div class="ink-tray" id="ink-tray" role="group" aria-label="Ink bottles"></div>
               </div>
             </section>
 
@@ -206,20 +196,20 @@
                 <h3 class="panel-title" id="solvent-panel-title">2. Solvent</h3>
               </div>
 
-              <!-- Water-only armed strip (Ch.1–3) -->
+              <!-- Water-only armed strip (Ch.1–2) -->
               <div class="water-speed-strip is-armed" id="water-speed-strip" aria-label="Water pigment speeds">
                 <span class="speed-strip-left">
                   <span class="seg-dot seg-dot-water" aria-hidden="true"></span>
                   <span class="speed-strip-label">Water</span>
                 </span>
-                <span class="speed-pips-inline">
+                <span class="speed-pips-inline" id="water-strip-speeds">
                   <span class="sp-b">●1</span>
                   <span class="sp-p">◆2</span>
                   <span class="sp-y">▲3</span>
                 </span>
               </div>
 
-              <!-- Integrated Solvent + Speed Switcher (Ch.4–6 once Ethanol unlocks) -->
+              <!-- Integrated Solvent + Speed Switcher (Ch.3–6 once Ethanol unlocks) -->
               <div class="control-block hidden" id="solvent-block">
                 <div class="segmented-control" id="solvent-selector" role="radiogroup" aria-label="Solvent">
                   <button
@@ -234,7 +224,7 @@
                       <span class="seg-dot seg-dot-water"></span>
                       <span class="seg-name">Water</span>
                     </span>
-                    <span class="seg-speeds">
+                    <span class="seg-speeds" id="btn-solvent-water-speeds">
                       <span class="sp-b">●1</span>
                       <span class="sp-p">◆2</span>
                       <span class="sp-y">▲3</span>
@@ -252,7 +242,7 @@
                       <span class="seg-dot seg-dot-ethanol"></span>
                       <span class="seg-name">Ethanol</span>
                     </span>
-                    <span class="seg-speeds">
+                    <span class="seg-speeds" id="btn-solvent-ethanol-speeds">
                       <span class="sp-y">▲1</span>
                       <span class="sp-b">●2</span>
                       <span class="sp-p">◆3</span>
@@ -352,7 +342,7 @@
         <div class="modal-header">
           <div>
             <h2 id="levels-modal-title" class="modal-title">Campaign Sheets</h2>
-            <p class="modal-subtitle" id="campaign-progress-summary">0 / 28 sheets matched</p>
+            <p class="modal-subtitle" id="campaign-progress-summary">0 / 24 sheets matched</p>
           </div>
           <button id="btn-close-levels" class="modal-close-btn" type="button" aria-label="Close">×</button>
         </div>
@@ -376,7 +366,7 @@
             </button>
             <div class="freeplay-confirm hidden" id="freeplay-confirm">
               <div class="freeplay-confirm-copy">
-                <span>Unlock all 28 sheets to play in any order? Later chapter names, sheet titles, and Field Guide entries stay hidden until reached.</span>
+                <span>Unlock all 24 sheets to play in any order? Later chapter names, sheet titles, and Field Guide entries stay hidden until reached.</span>
                 <label class="spoiler-check-label">
                   <input type="checkbox" id="chk-freeplay-spoilers" />
                   <span>Also reveal all chapter/sheet names &amp; Field Guide entries (spoilers)</span>
@@ -442,6 +432,9 @@
         </div>
       </div>
     </div>
+
+    <!-- FLOATING BOTTLE DRAG-OUT GHOST (offset above finger on touch) -->
+    <div id="bottle-drag-ghost" class="bottle-drag-ghost hidden" aria-hidden="true"></div>
 
     <script type="module" src="/src/main.ts"></script>
   </body>

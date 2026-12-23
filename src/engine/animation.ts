@@ -1,19 +1,18 @@
 import {
   BoardState,
-  CORNER_INK_ORDER,
-  LevelDef,
   PigmentMotion,
   RunAction,
 } from './types';
 import { simulateWash } from './simulator';
 import {
+  LevelBoardSpec,
   ProgramDrop,
   ProgramState,
   deriveBoardAtTurn,
   deriveBoardBeforeTurnDrops,
 } from './timeline';
 
-/** Slower, savoury base wash timing so capillary smears & pigment separation linger cleanly */
+/** Natural forward wash timing (used for new wash smear, Play, and Finish Replay — unchanged!) */
 export const BASE_WASH_SWEEP_MS = 720;
 export const BASE_WASH_FADE_MS = 320;
 export const BASE_WASH_TOTAL_MS = BASE_WASH_SWEEP_MS + BASE_WASH_FADE_MS;
@@ -23,6 +22,11 @@ export const BASE_DROP_BEAT_MS = 320;
 
 /** Short breathing beat between consecutive steps during multi-step playback */
 export const INTER_STEP_BEAT_MS = 160;
+
+/** Constant-duration timeline navigation travel budget (<= 6 washes: 650ms; >6: +80ms/extra wash) */
+export const TRAVEL_BASE_DURATION_MS = 650;
+export const TRAVEL_CONSTANT_MAX_WASHES = 6;
+export const TRAVEL_EXTRA_WASH_MS = 80;
 
 /** Short settle before Finish Playback begins */
 export const FINISH_PRE_SETTLE_MS = 220;
@@ -34,7 +38,6 @@ export const FINISH_BRACKET_FADE_MS = 420;
 export const FINISH_FINAL_WASH_SPEED_SCALE = 0.6;
 /** Slightly slower, deliberate drop-landing beat for Still Life's unwashed final drop */
 export const FINISH_FINAL_DROP_SPEED_SCALE = 0.78;
-/** Kept as alias for backwards compatibility */
 export const FINISH_POST_SETTLE_MS = FINISH_DRY_HOLD_MS;
 
 export type PlaybackDirection = 'forward' | 'reverse';
@@ -50,10 +53,14 @@ export interface RecordedWashStep {
   /** Deterministic forward pigment motions recorded from `simulateWash(preBoard, run)` */
   motions: PigmentMotion[];
   hitAnyWax: boolean;
-  hasDeepResult: boolean;
+  hitAnyQueue: boolean;
   direction: PlaybackDirection;
   sweepDurationMs: number;
   fadeDurationMs: number;
+  /** Optional starting canonicalU in [0..1] when seamlessly retargeting mid-step */
+  startU?: number;
+  /** Optional post-step pause compressed inside navigation budget (defaults to 0 when set) */
+  postBeatMs?: number;
   /** Turn playhead holds after this step finishes */
   targetTurnAfter: number;
 }
@@ -68,11 +75,21 @@ export interface RecordedDropBeatStep {
   afterBoard: BoardState;
   direction: PlaybackDirection;
   durationMs: number;
+  /** Optional starting canonicalU in [0..1] when seamlessly retargeting mid-step */
+  startU?: number;
+  /** Optional post-step pause compressed inside navigation budget */
+  postBeatMs?: number;
   /** Turn playhead holds after this step finishes */
   targetTurnAfter: number;
 }
 
 export type PlaybackStep = RecordedWashStep | RecordedDropBeatStep;
+
+export interface NavigationPlan {
+  steps: PlaybackStep[];
+  totalDurationMs: number;
+  targetTurn: number;
+}
 
 export interface WashMotionSample {
   motion: PigmentMotion;
@@ -108,30 +125,35 @@ export function easeOutCubic(t: number): number {
 }
 
 /**
- * Rewind speed scaling (navigation is brisker than forward smear, never teleported):
- * - Single-wash Prev runs at 1.75x forward speed (~594ms exact time-reversal).
- * - Multi-wash rewinds speed up further per additional wash up to 3.2x (~325ms/wash).
+ * Constant-duration timeline navigation budget:
+ * - 1..6 washes (either direction): ~650ms total, beats compressed inside, no per-wash floor.
+ * - Beyond 6 washes: 650ms + 80ms per extra wash.
  */
-export function computeRewindSpeedScale(washSteps: number): number {
-  if (washSteps <= 1) return 1.75;
-  return Math.min(3.2, 1.75 + (washSteps - 1) * 0.35);
+export function computeTimelineTravelDurationMs(washDistance: number): number {
+  const d = Math.max(0, Math.round(washDistance));
+  if (d <= 0) return 0;
+  if (d <= TRAVEL_CONSTANT_MAX_WASHES) return TRAVEL_BASE_DURATION_MS;
+  return TRAVEL_BASE_DURATION_MS + (d - TRAVEL_CONSTANT_MAX_WASHES) * TRAVEL_EXTRA_WASH_MS;
 }
 
 /**
  * Maps elapsed step playback time onto canonical forward parameter `u` in [0..1]:
- * - forward: u goes 0 -> 1
- * - reverse: u goes 1 -> 0 (exact frame-for-frame temporal inverse)
+ * - forward: u goes `startU ?? 0` -> 1
+ * - reverse: u goes `startU ?? 1` -> 0 (exact frame-for-frame temporal inverse)
  */
 export function computeCanonicalProgress(
   elapsedMs: number,
   totalDurationMs: number,
-  direction: PlaybackDirection
+  direction: PlaybackDirection,
+  startU?: number
 ): number {
   const raw =
     totalDurationMs <= 0
       ? 1
       : Math.max(0, Math.min(1, elapsedMs / totalDurationMs));
-  return direction === 'forward' ? raw : 1 - raw;
+  const from = startU ?? (direction === 'forward' ? 0 : 1);
+  const to = direction === 'forward' ? 1 : 0;
+  return from + (to - from) * raw;
 }
 
 export function getStepDurationMs(step: PlaybackStep): number {
@@ -141,14 +163,17 @@ export function getStepDurationMs(step: PlaybackStep): number {
   return step.durationMs;
 }
 
+export function getNavigationPlanTotalMs(steps: readonly PlaybackStep[]): number {
+  let total = 0;
+  for (const s of steps) {
+    total += getStepDurationMs(s) + (s.postBeatMs ?? 0);
+  }
+  return total;
+}
+
 /**
  * Pure frame evaluator for a wash step as a function of canonical forward time `canonicalU` in [0..1].
- * Because BOTH forward and reverse playback evaluate this exact function (with `canonicalU` going
- * 0->1 forward and 1->0 reverse), forward and reverse animations are exact temporal inverses:
- * - Trails grow from origin->cur forward, and retract from cur->origin in reverse.
- * - Pigments retrace their exact forward paths (including wax/edge clamping) backwards.
- * - Deep/merged spots merge at sweepT=1 forward and split apart cleanly below sweepT=1 in reverse.
- * - Solvent meniscus sweeps across forward and recedes back to its entry edge in reverse.
+ * Both forward (0->1) and reverse (1->0) evaluate this exact function for exact temporal inversion.
  */
 export function evaluateWashFrame(
   step: RecordedWashStep,
@@ -209,8 +234,6 @@ export function evaluateWashFrame(
 
 /**
  * Pure frame evaluator for a drop-landing / drop-unlanding beat at canonical forward time `u` in [0..1].
- * Forward (0->1): drop blooms onto the paper with an expanding ink ripple.
- * Reverse (1->0): drop shrinks and un-lands back into a translucent ghost.
  */
 export function evaluateDropBeatFrame(canonicalU: number): DropBeatFrameEvaluation {
   const u = Math.max(0, Math.min(1, canonicalU));
@@ -226,19 +249,14 @@ export function evaluateDropBeatFrame(canonicalU: number): DropBeatFrameEvaluati
 function getSortedTurnDrops(state: ProgramState, turnIndex: number): ProgramDrop[] {
   return state.drops
     .filter((d) => d.turn === turnIndex)
-    .sort(
-      (a, b) =>
-        a.y - b.y ||
-        a.x - b.x ||
-        CORNER_INK_ORDER.indexOf(a.ink) - CORNER_INK_ORDER.indexOf(b.ink)
-    );
+    .sort((a, b) => a.y - b.y || a.x - b.x || a.id - b.id);
 }
 
 /**
- * Record the exact deterministic wash step for `program.washes[washIndex]`.
+ * Record the exact deterministic saturation wash step for `program.washes[washIndex]`.
  */
 export function recordWashStep(
-  level: Pick<LevelDef, 'width' | 'height' | 'wax'>,
+  level: LevelBoardSpec,
   program: ProgramState,
   washIndex: number,
   direction: PlaybackDirection,
@@ -248,9 +266,6 @@ export function recordWashStep(
   const run: RunAction = { type: 'run', solvent: w.solvent, dir: w.dir };
   const preBoard = deriveBoardAtTurn(level, program, washIndex);
   const res = simulateWash(preBoard, run);
-  const hasDeepResult = res.nextBoard.cells.some(
-    (c) => c.B >= 2 || c.P >= 2 || c.Y >= 2
-  );
   const scale = Math.max(0.25, speedScale);
 
   return {
@@ -261,7 +276,7 @@ export function recordWashStep(
     postWashBoard: res.nextBoard,
     motions: res.motions,
     hitAnyWax: res.hitAnyWax,
-    hasDeepResult,
+    hitAnyQueue: res.hitAnyQueue,
     direction,
     sweepDurationMs: Math.round(BASE_WASH_SWEEP_MS / scale),
     fadeDurationMs: Math.round(BASE_WASH_FADE_MS / scale),
@@ -273,7 +288,7 @@ export function recordWashStep(
  * Record a drop-landing (forward) or drop-unlanding (reverse) beat for drops placed in `turnIndex`.
  */
 export function recordDropBeatStep(
-  level: Pick<LevelDef, 'width' | 'height' | 'wax'>,
+  level: LevelBoardSpec,
   program: ProgramState,
   turnIndex: number,
   direction: PlaybackDirection,
@@ -299,11 +314,226 @@ export function recordDropBeatStep(
 }
 
 /**
- * Build forward transition steps from `fromTurn` to `toTurn` (where `toTurn > fromTurn`).
- * Each wash is followed by a drop-beat whenever drops enter the paper in the arrival turn.
+ * Compress a sequence of navigation steps + inter-step beats proportionally into an exact
+ * total millisecond budget with NO per-wash floor.
+ */
+function compressNavigationStepsToBudget(
+  rawSteps: PlaybackStep[],
+  budgetMs: number,
+  targetTurn: number
+): NavigationPlan {
+  if (rawSteps.length === 0 || budgetMs <= 0) {
+    return { steps: [], totalDurationMs: 0, targetTurn };
+  }
+
+  // Assign proportional raw weights (including compressed breathing beats between washes)
+  const sweepRatio = BASE_WASH_SWEEP_MS / BASE_WASH_TOTAL_MS;
+  const rawStepWeights: number[] = [];
+  const rawBeatWeights: number[] = [];
+
+  for (let i = 0; i < rawSteps.length; i++) {
+    const s = rawSteps[i];
+    const next = rawSteps[i + 1];
+
+    const startU = s.startU ?? (s.direction === 'forward' ? 0 : 1);
+    const endU = s.direction === 'forward' ? 1 : 0;
+    const spanFrac = Math.max(0.05, Math.abs(endU - startU));
+
+    const baseDur = s.kind === 'wash' ? BASE_WASH_TOTAL_MS : BASE_DROP_BEAT_MS;
+    rawStepWeights.push(baseDur * spanFrac);
+
+    if (!next) {
+      rawBeatWeights.push(0);
+    } else {
+      const immediatePair =
+        (s.kind === 'wash' &&
+          s.direction === 'forward' &&
+          next.kind === 'drop-beat' &&
+          next.turnIndex === s.washIndex + 1) ||
+        (s.kind === 'drop-beat' &&
+          s.direction === 'reverse' &&
+          next.kind === 'wash' &&
+          next.washIndex === s.turnIndex - 1);
+      rawBeatWeights.push(immediatePair ? 0 : INTER_STEP_BEAT_MS * 0.45);
+    }
+  }
+
+  let rawTotal = 0;
+  for (let i = 0; i < rawSteps.length; i++) {
+    rawTotal += rawStepWeights[i] + rawBeatWeights[i];
+  }
+  const scale = budgetMs / Math.max(1, rawTotal);
+
+  const scaledSteps: PlaybackStep[] = [];
+  let runningTotal = 0;
+
+  for (let i = 0; i < rawSteps.length; i++) {
+    const s = rawSteps[i];
+    const isLast = i === rawSteps.length - 1;
+    const beatMs = isLast ? 0 : Math.round(rawBeatWeights[i] * scale);
+    const stepMs = isLast
+      ? Math.max(1, budgetMs - runningTotal)
+      : Math.max(1, Math.round(rawStepWeights[i] * scale));
+
+    if (s.kind === 'wash') {
+      const sweepMs = Math.max(1, Math.round(stepMs * sweepRatio));
+      const fadeMs = Math.max(0, stepMs - sweepMs);
+      scaledSteps.push({
+        ...s,
+        sweepDurationMs: sweepMs,
+        fadeDurationMs: fadeMs,
+        postBeatMs: beatMs,
+      });
+    } else {
+      scaledSteps.push({
+        ...s,
+        durationMs: stepMs,
+        postBeatMs: beatMs,
+      });
+    }
+    runningTotal += stepMs + beatMs;
+  }
+
+  return {
+    steps: scaledSteps,
+    totalDurationMs: getNavigationPlanTotalMs(scaledSteps),
+    targetTurn,
+  };
+}
+
+/**
+ * Build a constant-duration navigation transition plan between any two turns `fromTurn` -> `toTurn`.
+ * Used for timeline header clicks, Prev, and Next (NEVER for new wash smear, Play, or Finish Replay).
+ * - Exact forward path when `toTurn > fromTurn`.
+ * - Exact time-reversal when `toTurn < fromTurn`.
+ * - Total duration = `computeTimelineTravelDurationMs(|toTurn - fromTurn|)` (~650ms up to 6 washes;
+ *   650ms + 80ms per extra wash beyond 6).
+ */
+export function buildNavigationTransitionPlan(
+  level: LevelBoardSpec,
+  program: ProgramState,
+  fromTurn: number,
+  toTurn: number
+): NavigationPlan {
+  const start = Math.max(0, Math.min(program.washes.length, fromTurn));
+  const end = Math.max(0, Math.min(program.washes.length, toTurn));
+  const distance = Math.abs(end - start);
+  if (distance === 0) {
+    return { steps: [], totalDurationMs: 0, targetTurn: end };
+  }
+
+  const rawSteps: PlaybackStep[] = [];
+  if (end > start) {
+    for (let w = start; w < end; w++) {
+      rawSteps.push(recordWashStep(level, program, w, 'forward', 1));
+      const dropBeat = recordDropBeatStep(level, program, w + 1, 'forward', 1);
+      if (dropBeat) rawSteps.push(dropBeat);
+    }
+  } else {
+    for (let w = start - 1; w >= end; w--) {
+      const unland = recordDropBeatStep(level, program, w + 1, 'reverse', 1);
+      if (unland) rawSteps.push(unland);
+      rawSteps.push(recordWashStep(level, program, w, 'reverse', 1));
+    }
+  }
+
+  const budget = computeTimelineTravelDurationMs(distance);
+  return compressNavigationStepsToBudget(rawSteps, budget, end);
+}
+
+/**
+ * Seamlessly retarget an in-flight timeline navigation (or paused step) to `newTargetTurn`
+ * with a FRESH constant-duration budget, starting from the exact live `currentCanonicalU`
+ * with ZERO snap and ZERO queued backlog.
+ */
+export function retargetNavigationPlan(
+  level: LevelBoardSpec,
+  program: ProgramState,
+  activeStep: PlaybackStep,
+  currentCanonicalU: number,
+  newTargetTurn: number
+): NavigationPlan {
+  const target = Math.max(0, Math.min(program.washes.length, newTargetTurn));
+  const u = Math.max(0, Math.min(1, currentCanonicalU));
+  const rawSteps: PlaybackStep[] = [];
+  let washDistance = 0;
+
+  if (activeStep.kind === 'wash') {
+    const w = activeStep.washIndex;
+    if (target > w) {
+      // Forward from wash `w` at canonical `u` -> `target`
+      washDistance = target - w;
+      if (u < 0.995) {
+        const partial = recordWashStep(level, program, w, 'forward', 1);
+        partial.startU = u;
+        rawSteps.push(partial);
+      }
+      const arrivalDrop = recordDropBeatStep(level, program, w + 1, 'forward', 1);
+      if (arrivalDrop) rawSteps.push(arrivalDrop);
+      for (let nextW = w + 1; nextW < target; nextW++) {
+        rawSteps.push(recordWashStep(level, program, nextW, 'forward', 1));
+        const d = recordDropBeatStep(level, program, nextW + 1, 'forward', 1);
+        if (d) rawSteps.push(d);
+      }
+    } else {
+      // Backward from wash `w` at canonical `u` -> `target` (target <= w)
+      washDistance = w + 1 - target;
+      if (u > 0.005) {
+        const partial = recordWashStep(level, program, w, 'reverse', 1);
+        partial.startU = u;
+        rawSteps.push(partial);
+      }
+      for (let prevW = w - 1; prevW >= target; prevW--) {
+        const unland = recordDropBeatStep(level, program, prevW + 1, 'reverse', 1);
+        if (unland) rawSteps.push(unland);
+        rawSteps.push(recordWashStep(level, program, prevW, 'reverse', 1));
+      }
+    }
+  } else {
+    // Active step is a drop-beat at `t = activeStep.turnIndex`
+    const t = activeStep.turnIndex;
+    if (target >= t) {
+      washDistance = Math.max(1, target - t);
+      if (u < 0.995) {
+        const partialDrop = recordDropBeatStep(level, program, t, 'forward', 1);
+        if (partialDrop) {
+          partialDrop.startU = u;
+          rawSteps.push(partialDrop);
+        }
+      }
+      for (let nextW = t; nextW < target; nextW++) {
+        rawSteps.push(recordWashStep(level, program, nextW, 'forward', 1));
+        const d = recordDropBeatStep(level, program, nextW + 1, 'forward', 1);
+        if (d) rawSteps.push(d);
+      }
+    } else {
+      washDistance = t - target;
+      if (u > 0.005) {
+        const partialDrop = recordDropBeatStep(level, program, t, 'reverse', 1);
+        if (partialDrop) {
+          partialDrop.startU = u;
+          rawSteps.push(partialDrop);
+        }
+      }
+      for (let prevW = t - 1; prevW >= target; prevW--) {
+        if (prevW < t - 1) {
+          const unland = recordDropBeatStep(level, program, prevW + 1, 'reverse', 1);
+          if (unland) rawSteps.push(unland);
+        }
+        rawSteps.push(recordWashStep(level, program, prevW, 'reverse', 1));
+      }
+    }
+  }
+
+  const budget = computeTimelineTravelDurationMs(Math.max(1, washDistance));
+  return compressNavigationStepsToBudget(rawSteps, budget, target);
+}
+
+/**
+ * Build natural-speed forward transition steps from `fromTurn` to `toTurn` (for new wash smear & Play).
  */
 export function buildForwardTransitionSteps(
-  level: Pick<LevelDef, 'width' | 'height' | 'wax'>,
+  level: LevelBoardSpec,
   program: ProgramState,
   fromTurn: number,
   toTurn: number,
@@ -324,44 +554,10 @@ export function buildForwardTransitionSteps(
 }
 
 /**
- * Build exact time-reversed transition steps from `fromTurn` down to `toTurn` (where `toTurn < fromTurn`).
- * - Reverses washes in strict reverse order (last wash first).
- * - Un-lands any drops in `turn w + 1` BEFORE reversing wash `w`.
- * - Single-wash Prev uses base speed (1.0x), matching Next/Play as exact temporal inverse.
- * - Multi-wash rewind scales speed gently per wash via `computeRewindSpeedScale`.
- */
-export function buildReverseTransitionSteps(
-  level: Pick<LevelDef, 'width' | 'height' | 'wax'>,
-  program: ProgramState,
-  fromTurn: number,
-  toTurn: number,
-  speedScaleOverride?: number
-): PlaybackStep[] {
-  const start = Math.max(0, Math.min(program.washes.length, fromTurn));
-  const end = Math.max(0, Math.min(start, toTurn));
-  const washCount = start - end;
-  if (washCount <= 0) return [];
-
-  const speedScale = speedScaleOverride ?? computeRewindSpeedScale(washCount);
-  const steps: PlaybackStep[] = [];
-
-  for (let w = start - 1; w >= end; w--) {
-    const unlandBeat = recordDropBeatStep(level, program, w + 1, 'reverse', speedScale);
-    if (unlandBeat) {
-      steps.push(unlandBeat);
-    }
-    steps.push(recordWashStep(level, program, w, 'reverse', speedScale));
-  }
-  return steps;
-}
-
-/**
- * Build the complete programme playback sequence from blank paper:
- * Turn 0 drops land -> Wash 0 smears -> Turn 1 drops land -> ... -> final turn drops land
- * (including Still Life's unwashed final drop landing last!).
+ * Build the complete programme playback sequence from starting paper (Play button — unchanged speed).
  */
 export function buildFullProgramPlaybackSteps(
-  level: Pick<LevelDef, 'width' | 'height' | 'wax'>,
+  level: LevelBoardSpec,
   program: ProgramState,
   speedScale = 1
 ): PlaybackStep[] {
@@ -379,13 +575,13 @@ export function buildFullProgramPlaybackSteps(
 }
 
 /**
- * Build the Finish Replay performance sequence from blank paper:
+ * Build the Finish Replay performance sequence from starting paper (unchanged):
  * - Earlier washes run at normal forward speed (1.0x).
  * - The final wash slows to ~0.6x so the separation blooms cleanly as a performance.
- * - Any unwashed final drop (e.g. 3-4 Still Life's Purple drop) lands deliberately last.
+ * - Any trailing unwashed drop (2-5 Still Life) lands deliberately last.
  */
 export function buildFinishReplaySteps(
-  level: Pick<LevelDef, 'width' | 'height' | 'wax'>,
+  level: LevelBoardSpec,
   program: ProgramState
 ): PlaybackStep[] {
   const steps: PlaybackStep[] = [];

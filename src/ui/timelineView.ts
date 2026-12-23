@@ -4,11 +4,12 @@ import {
   INK_META,
   InkId,
   LevelDef,
+  PIGMENT_META,
   SOLVENT_META,
   SolventId,
   formatCoord,
 } from '../engine/types';
-import { ProgramDrop, ProgramState, ProgramWash, hasSameInkAtCell } from '../engine/timeline';
+import { ProgramDrop, ProgramState, ProgramWash, changeDropInk } from '../engine/timeline';
 
 export interface TimelineViewCallbacks {
   onFirstInteraction?: () => void;
@@ -36,6 +37,7 @@ export interface TimelineRenderParams {
   selectedDropId: number | null;
   /** Playhead turn index in [0..washes.length] */
   playheadTurn: number;
+  showLetterLabels: boolean;
   disabled: boolean;
 }
 
@@ -276,13 +278,35 @@ export class OpusTimelineView {
   }
 
   /**
-   * Reveal a turn column horizontally (accounting for the sticky left Drops label column).
+   * Reveal a turn column horizontally (accounting for the sticky left Drops label column
+   * and sticky active playhead header).
    */
   public scrollToTurn(turnIndex: number, smooth = true): void {
     requestAnimationFrame(() => {
       const wrap = this.scrollWrapEl;
-      const th = this.gridEl.querySelector<HTMLElement>(`.om-turn-head[data-turn-col="${turnIndex}"]`);
-      const nextLeft = th ? this.computeHorizontalRevealTarget(th) : null;
+      const slot = this.gridEl.querySelector<HTMLElement>(
+        `.om-slot-cell[data-turn-col="${turnIndex}"]`
+      );
+      let nextLeft: number | null = null;
+      if (slot) {
+        nextLeft = this.computeHorizontalRevealTarget(slot);
+      } else {
+        const labelW = this.getStickyLabelWidth();
+        const th = this.gridEl.querySelector<HTMLElement>(`.om-turn-head[data-turn-col="${turnIndex}"]`);
+        const turnW = th ? th.offsetWidth : 44;
+        const wh = this.gridEl.querySelector<HTMLElement>('.om-wash-head');
+        const washW = wh ? wh.offsetWidth : 40;
+        const colLeft = labelW + turnIndex * (turnW + washW);
+        const colRight = colLeft + turnW;
+        const visLeft = wrap.scrollLeft + labelW + 4;
+        const visRight = wrap.scrollLeft + wrap.clientWidth - 14;
+        if (colLeft < visLeft) {
+          nextLeft = Math.max(0, Math.round(colLeft - labelW - 4));
+        } else if (colRight > visRight) {
+          const maxLeft = Math.max(0, wrap.scrollWidth - wrap.clientWidth);
+          nextLeft = Math.min(maxLeft, Math.round(colRight - wrap.clientWidth + 14));
+        }
+      }
       if (nextLeft !== null) {
         this.pendingScrollTarget = {
           top: wrap.scrollTop,
@@ -510,11 +534,11 @@ export class OpusTimelineView {
     this.gridEl.innerHTML = '';
     this.gridEl.className = 'om-grid';
 
-    // Build CSS Grid column template:
+    // Build CSS Grid column template with fixed tap-target turn & wash widths:
     // [Row Label] [T0] ([W0] [T1] [W1] [T2] ...)
     const colTracks: string[] = ['var(--om-label-col)'];
     for (let t = 0; t < turnCount; t++) {
-      colTracks.push('minmax(var(--om-turn-min), 1fr)');
+      colTracks.push('var(--om-turn-col)');
       if (t < washes.length) {
         colTracks.push('var(--om-wash-col)');
       }
@@ -603,8 +627,13 @@ export class OpusTimelineView {
 
       const swatchBtn = document.createElement('button');
       swatchBtn.type = 'button';
-      swatchBtn.className = `om-swatch-btn${drop.turn !== activeTurn ? ' is-ghost-swatch' : ''}`;
+      swatchBtn.className = `om-swatch-btn${drop.turn !== activeTurn ? ' is-ghost-swatch' : ''}${
+        params.showLetterLabels ? ' is-letters' : ''
+      }`;
       swatchBtn.style.setProperty('--drop-color', inkMeta.swatchColor);
+      if (params.showLetterLabels) {
+        swatchBtn.textContent = drop.ink;
+      }
       swatchBtn.title = level.inks.length > 1 ? `${inkMeta.name} — change ink` : `${inkMeta.name}`;
       swatchBtn.setAttribute('aria-label', `${inkMeta.name} ink at ${coord}`);
       swatchBtn.disabled = disabled;
@@ -621,7 +650,7 @@ export class OpusTimelineView {
       const nameBtn = document.createElement('button');
       nameBtn.type = 'button';
       nameBtn.className = 'om-row-select-btn';
-      nameBtn.innerHTML = `<span class="om-row-ink">${inkMeta.shortName}</span><span class="om-row-coord">${coord}</span>`;
+      nameBtn.innerHTML = `<span class="om-row-ink">${inkMeta.name}</span><span class="om-row-coord">${coord}</span>`;
       nameBtn.title = `${inkMeta.name} ${coord} (T${drop.turn + 1})`;
       nameBtn.disabled = disabled;
       nameBtn.addEventListener('click', () => {
@@ -744,16 +773,18 @@ export class OpusTimelineView {
 
   /**
    * Measure every turn column's content-space X coordinates relative to `scrollWrapEl`
-   * so snapping remains 100% exact even as edge auto-scroll moves `scrollLeft`.
+   * so snapping remains 100% exact even with sticky playhead and edge auto-scroll.
    */
   private measureTurnColumnsInContentSpace(washCount: number): TurnColumnMetric[] {
     const wrapRect = this.scrollWrapEl.getBoundingClientRect();
     const scrollLeft = this.scrollWrapEl.scrollLeft;
     const metrics: TurnColumnMetric[] = [];
     for (let t = 0; t <= washCount; t++) {
-      const th = this.gridEl.querySelector<HTMLElement>(`.om-turn-head[data-turn-col="${t}"]`);
-      if (!th) continue;
-      const r = th.getBoundingClientRect();
+      const el =
+        this.gridEl.querySelector<HTMLElement>(`.om-slot-cell[data-turn-col="${t}"]`) ??
+        this.gridEl.querySelector<HTMLElement>(`.om-turn-head[data-turn-col="${t}"]`);
+      if (!el) continue;
+      const r = el.getBoundingClientRect();
       const left = r.left - wrapRect.left + scrollLeft;
       const right = r.right - wrapRect.left + scrollLeft;
       metrics.push({ turn: t, left, right, center: (left + right) / 2 });
@@ -1386,19 +1417,23 @@ export class OpusTimelineView {
     title.textContent = `${formatCoord(drop.x, drop.y)}`;
     this.popoverEl.appendChild(title);
 
+    const showLetters = Boolean(this.lastParams?.showLetterLabels);
     const group = document.createElement('div');
     group.className = 'om-pop-group';
     for (const inkId of level.inks) {
       const meta = INK_META[inkId];
-      const occupied = hasSameInkAtCell(program, inkId, drop.x, drop.y, drop.id);
+      const check =
+        inkId === drop.ink ? { changed: false, rejectedReason: undefined } : changeDropInk(program, drop.id, inkId, level);
+      const blocked = inkId !== drop.ink && !check.changed;
       const b = document.createElement('button');
       b.type = 'button';
       b.className = `om-pop-btn${inkId === drop.ink ? ' active' : ''}`;
-      b.disabled = occupied;
-      b.title = occupied
-        ? `${meta.name} is already at ${formatCoord(drop.x, drop.y)}`
-        : meta.name;
-      b.innerHTML = `<span class="om-pop-swatch" style="background:${meta.swatchColor}"></span>${meta.shortName}`;
+      b.disabled = blocked;
+      b.title = blocked ? (check.rejectedReason ?? `${meta.name} conflicts here`) : meta.name;
+      const recipeText = meta.pigments
+        .map((p) => (showLetters ? p : PIGMENT_META[p].symbol))
+        .join('');
+      b.innerHTML = `<span class="om-pop-swatch" style="background:${meta.swatchColor}"></span><span>${meta.name}</span><span class="om-pop-recipe">${recipeText}</span>`;
       b.addEventListener('click', () => {
         this.closePopovers();
         this.callbacks.onChangeDropInk(drop.id, inkId);

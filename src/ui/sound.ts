@@ -22,14 +22,14 @@ class SoundEngine {
     return this.ctx;
   }
 
-  public playDot(isDeep = false): void {
+  public playDot(): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'sine';
-    const base = isDeep ? 310 : 420;
+    const base = 420;
     osc.frequency.setValueAtTime(base * 1.35, now);
     osc.frequency.exponentialRampToValueAtTime(base * 0.72, now + 0.085);
 
@@ -43,14 +43,13 @@ class SoundEngine {
     osc.stop(now + 0.12);
   }
 
-  public playWash(isEthanol: boolean, hitWax: boolean, hasDeep: boolean, speedScale = 1): void {
+  public playWash(isEthanol: boolean, hitWax: boolean, hitQueue: boolean, speedScale = 1): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
 
-    // Gentle filtered noise sweep simulating capillary wicking across cotton paper
-    const dur = Math.max(0.32, Math.min(0.95, 0.55 / Math.max(0.5, speedScale)));
-    const sampleCount = Math.floor(ctx.sampleRate * dur);
+    const dur = Math.max(0.14, Math.min(0.95, 0.55 / Math.max(0.5, speedScale)));
+    const sampleCount = Math.max(64, Math.floor(ctx.sampleRate * dur));
     const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
     const data = buffer.getChannelData(0);
     for (let i = 0; i < sampleCount; i++) {
@@ -70,7 +69,7 @@ class SoundEngine {
 
     const nGain = ctx.createGain();
     nGain.gain.setValueAtTime(0.001, now);
-    nGain.gain.linearRampToValueAtTime(0.055, now + 0.08);
+    nGain.gain.linearRampToValueAtTime(0.055, now + Math.min(0.06, dur * 0.25));
     nGain.gain.exponentialRampToValueAtTime(0.001, now + dur);
 
     noise.connect(filter);
@@ -78,7 +77,6 @@ class SoundEngine {
     nGain.connect(ctx.destination);
     noise.start(now);
 
-    // Soft glass-bell separation partials
     const notes = isEthanol ? [587.33, 698.46, 880] : [523.25, 659.25, 783.99];
     const step = dur * 0.16;
     notes.forEach((freq, i) => {
@@ -89,11 +87,11 @@ class SoundEngine {
       osc.frequency.setValueAtTime(freq, t);
       g.gain.setValueAtTime(0.001, t);
       g.gain.linearRampToValueAtTime(0.032, t + 0.02);
-      g.gain.exponentialRampToValueAtTime(0.0008, t + 0.28);
+      g.gain.exponentialRampToValueAtTime(0.0008, t + Math.min(0.28, dur * 0.7));
       osc.connect(g);
       g.connect(ctx.destination);
       osc.start(t);
-      osc.stop(t + 0.3);
+      osc.stop(t + Math.min(0.3, dur * 0.75));
     });
 
     if (hitWax) {
@@ -112,19 +110,20 @@ class SoundEngine {
       osc.stop(t + 0.12);
     }
 
-    if (hasDeep) {
-      const t = now + dur * 0.76;
+    if (hitQueue) {
+      const t = now + dur * 0.74;
       const osc = ctx.createOscillator();
       const g = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(440, t);
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(360, t);
+      osc.frequency.exponentialRampToValueAtTime(280, t + 0.07);
       g.gain.setValueAtTime(0.001, t);
-      g.gain.linearRampToValueAtTime(0.045, t + 0.03);
-      g.gain.exponentialRampToValueAtTime(0.001, t + 0.32);
+      g.gain.linearRampToValueAtTime(0.045, t + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.09);
       osc.connect(g);
       g.connect(ctx.destination);
       osc.start(t);
-      osc.stop(t + 0.34);
+      osc.stop(t + 0.1);
     }
   }
 
@@ -132,9 +131,9 @@ class SoundEngine {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
-    const dur = Math.max(0.24, Math.min(0.68, 0.52 / Math.max(0.6, durationScale)));
+    const dur = Math.max(0.12, Math.min(0.68, 0.52 / Math.max(0.6, durationScale)));
 
-    const sampleCount = Math.floor(ctx.sampleRate * dur);
+    const sampleCount = Math.max(64, Math.floor(ctx.sampleRate * dur));
     const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
     const data = buffer.getChannelData(0);
     for (let i = 0; i < sampleCount; i++) {
@@ -144,7 +143,6 @@ class SoundEngine {
     const noise = ctx.createBufferSource();
     noise.buffer = buffer;
 
-    // Reverse sweep: high -> low capillary pull-back
     const filter = ctx.createBiquadFilter();
     filter.type = 'bandpass';
     filter.Q.value = 1.7;
@@ -163,7 +161,6 @@ class SoundEngine {
     nGain.connect(ctx.destination);
     noise.start(now);
 
-    // Descending glass-bell partials (mirror of forward wash)
     const notes = isEthanol ? [880, 698.46, 587.33] : [783.99, 659.25, 523.25];
     const step = dur * 0.2;
     notes.forEach((freq, i) => {
@@ -173,12 +170,12 @@ class SoundEngine {
       osc.type = 'triangle';
       osc.frequency.setValueAtTime(freq, t);
       g.gain.setValueAtTime(0.001, t);
-      g.gain.linearRampToValueAtTime(0.025, t + 0.02);
-      g.gain.exponentialRampToValueAtTime(0.0008, t + 0.2);
+      g.gain.linearRampToValueAtTime(0.025, t + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.0008, t + Math.min(0.2, dur * 0.65));
       osc.connect(g);
       g.connect(ctx.destination);
       osc.start(t);
-      osc.stop(t + 0.22);
+      osc.stop(t + Math.min(0.22, dur * 0.7));
     });
   }
 
@@ -189,7 +186,6 @@ class SoundEngine {
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'sine';
-    // Mirror of playDot: pitch lifts gently as ink retracts
     osc.frequency.setValueAtTime(300, now);
     osc.frequency.exponentialRampToValueAtTime(520, now + 0.085);
 

@@ -8,7 +8,6 @@ import {
   verifyCanonicalSolution,
 } from '../src/engine/solver';
 import { LevelDef } from '../src/engine/types';
-import { hasSameInkSameCell } from '../src/engine/simulator';
 import { buildProgressiveHints, getHintBreakdown } from '../src/ui/hints';
 
 interface AuditRow {
@@ -43,7 +42,7 @@ function runAudit() {
 
   for (const level of CAMPAIGN_LEVELS) {
     const canon = verifyCanonicalSolution(level);
-    const maxRuns = Math.max(4, canon.runs + (level.id === '6-4' ? 1 : 0));
+    const maxRuns = Math.max(3, canon.runs);
     const res = solveLevel(level, { maxRuns, maxPar: canon.moves, maxSampleSolutions: 24 });
 
     const flags: string[] = [];
@@ -63,37 +62,28 @@ function runAudit() {
       totalErrors++;
     }
 
-    // Verify solver-derived hint arithmetic matches true optimal par breakdown
+    // Verify hints: no Deep, no count/multiplicity wording, exact step count on Hint 3
     const breakdown = getHintBreakdown(level);
     const hints = buildProgressiveHints(level);
-    if (
-      breakdown.par !== res.par ||
-      breakdown.dots !== res.dotsAtPar ||
-      breakdown.runs !== res.minRunsAtPar
-    ) {
-      flags.push(
-        `ERR:HINT_PAR_MISMATCH(${breakdown.dots}+${breakdown.runs}!=${res.dotsAtPar}+${res.minRunsAtPar})`
-      );
+    if (breakdown.par !== res.par) {
+      flags.push(`ERR:HINT_PAR_MISMATCH(${breakdown.par}!=${res.par})`);
       totalErrors++;
     }
-    const h1Match = hints[0]?.text.match(/\((\d+) drops?, (\d+) solvent runs?\)/);
-    const h2Match = hints[1]?.text.match(/^Run (\d+) wash(?:es)?/);
     const h3Steps = hints[2]?.text.split(' · ').length ?? 0;
-    if (
-      !h1Match ||
-      Number(h1Match[1]) !== res.dotsAtPar ||
-      Number(h1Match[2]) !== res.minRunsAtPar ||
-      !h2Match ||
-      Number(h2Match[1]) !== res.minRunsAtPar ||
-      h3Steps !== res.par
-    ) {
-      flags.push('ERR:HINT_TEXT_MISMATCH');
+    if (h3Steps !== res.par) {
+      flags.push(`ERR:HINT3_STEPS(${h3Steps}!=${res.par})`);
       totalErrors++;
+    }
+    for (const h of hints) {
+      if (/\bdeep\b|×\d|\b\d+\s+(?:drops?|washes?|solvent\s+runs?)\b/i.test(h.text)) {
+        flags.push('ERR:HINT_COUNT_OR_DEEP');
+        totalErrors++;
+      }
     }
 
-    // Verify exact-one unwashed final-drop level invariant (3-4 Still Life)
+    // Verify exact-one unwashed trailing-drop level invariant (2-5 Still Life)
     let washEndingMinPar: number | null | undefined;
-    const isFinalDropLevel = level.id === '3-4';
+    const isFinalDropLevel = level.id === '2-5';
     if (isFinalDropLevel) {
       finalDropLevelCount++;
       if (!res.allOptimalUseUnwashed || res.minRunsAtPar < 1) {
@@ -110,7 +100,7 @@ function runAudit() {
       }
       const washOnly = solveLevel(level, {
         maxRuns: 4,
-        maxPar: res.par + 2,
+        maxPar: res.par + 1,
         disallowUnwashed: true,
         maxSampleSolutions: 4,
       });
@@ -124,29 +114,27 @@ function runAudit() {
       totalErrors++;
     }
 
-    if (res.sampleSolutions.some((s) => hasSameInkSameCell(s.actions))) {
-      flags.push('ERR:SAME_INK_SAME_CELL');
+    const hasPrinted = level.printed.length > 0;
+    const expectedPrinted = ['5-1', '5-2', '5-3', '5-5'].includes(level.id);
+    if (hasPrinted !== expectedPrinted) {
+      flags.push('ERR:PRINTED_SCOPE');
       totalErrors++;
     }
 
-    if (res.anyOptimalUsesEdgeClamp) {
-      flags.push('EDGE_CLAMP');
+    const expectedPreview = level.id === '1-1' || level.id === '1-2';
+    if (level.preview !== expectedPreview) {
+      flags.push('ERR:PREVIEW_SCOPE');
+      totalErrors++;
     }
 
-    const hasReinforced = level.target.some(
-      (t) => (t.B ?? 0) >= 2 || (t.P ?? 0) >= 2 || (t.Y ?? 0) >= 2
-    );
     const hasMixed = level.target.some(
-      (t) => Number((t.B ?? 0) > 0) + Number((t.P ?? 0) > 0) + Number((t.Y ?? 0) > 0) >= 2
+      (t) => Number(Boolean(t.B)) + Number(Boolean(t.P)) + Number(Boolean(t.Y)) >= 2
     );
 
-    if (level.chapter === 3 && !isFinalDropLevel && !res.allOptimalUseLateDot) {
-      flags.push('LATE_NOT_REQ');
-    }
-    if (level.chapter === 4 && !res.allOptimalUseEthanol) {
+    if (level.chapter === 3 && !res.allOptimalUseEthanol) {
       flags.push('ETH_NOT_REQ');
     }
-    if (level.chapter === 5 && !res.allOptimalUseWax) {
+    if (level.chapter === 4 && !res.allOptimalUseWax) {
       flags.push('WAX_NOT_REQ');
     }
     if (level.id === CAMPAIGN_LEVELS[CAMPAIGN_LEVELS.length - 1].id) {
@@ -154,26 +142,27 @@ function runAudit() {
       if (!res.allOptimalUseEthanol) flags.push('FINALE_NO_ETH');
       if (!res.allOptimalUseWater) flags.push('FINALE_NO_WATER');
       if (!res.allOptimalUseWax) flags.push('FINALE_NO_WAX');
-      if (!hasReinforced) flags.push('FINALE_NO_DEEP');
+      if (!res.allOptimalUseQueue) flags.push('FINALE_NO_QUEUE');
     }
 
     const diff = estimateDifficulty(level, res);
     const delta = prevDiff === null ? null : Math.round((diff - prevDiff) * 10) / 10;
 
     const isChapterOpener = level.chapter !== prevChapter && prevChapter !== 0;
-    if (delta !== null) {
-      if (!isChapterOpener && !isFinalDropLevel && delta > 2.8) {
-        flags.push(`SPIKE(+${delta})`);
-      }
+    if (delta !== null && !isChapterOpener && !isFinalDropLevel && delta > 2.8) {
+      flags.push(`SPIKE(+${delta})`);
     }
 
     const mechanics: string[] = [];
-    if (hasReinforced) mechanics.push('×2');
     if (hasMixed) mechanics.push('mix');
     if (res.allOptimalUseLateDot) mechanics.push('late');
-    if (res.allOptimalUseUnwashed) mechanics.push('final-drop');
+    if (res.allOptimalUseUnwashed) mechanics.push('trailing-drop');
     if (res.allOptimalUseEthanol) mechanics.push('EtOH');
     if (res.allOptimalUseWax) mechanics.push('wax');
+    if (hasPrinted) mechanics.push('printed');
+    if (res.allOptimalUseQueue) mechanics.push('queue');
+    else if (res.anyOptimalUsesQueue) mechanics.push('queue?');
+    if (res.anyOptimalUsesEdgeClamp) mechanics.push('edge');
     if (mechanics.length === 0) mechanics.push('base');
 
     let sampleAlt: string | undefined;
@@ -202,19 +191,18 @@ function runAudit() {
     prevChapter = level.chapter;
   }
 
+  if (CAMPAIGN_LEVELS.length !== 24) {
+    totalErrors++;
+  }
   if (finalDropLevelCount !== 1) {
     totalErrors++;
   }
 
   const lines: string[] = [];
-  lines.push('# SOLVENT — Exhaustive Campaign Audit (v3 · 28 Curated Levels)');
+  lines.push('# SOLVENT — Exhaustive Saturation Campaign Audit (24 Levels · 6 Chapters)');
   lines.push('');
   lines.push(
-    'Generated by `bun run audit` via exact pigment-conservation + suffix run-sequence decomposition over the single-wash action space (every ink, every open cell, every wash solvent/direction, including late dots, same-cell multi-ink stacking, and unwashed drops; same-ink-same-cell banned across all turns), plus automated hint-text arithmetic verification across all 28 levels.'
-  );
-  lines.push('');
-  lines.push(
-    '> **Note on `Heur.` (Heuristic Difficulty):** `Heur.` is an *uncalibrated structural pacing heuristic* (move depth + run count + mechanic stack), not an empirically measured solve-time metric. See [`docs/DESIGN_LOG.md`](DESIGN_LOG.md) §6.'
+    'Generated by `bun run audit` via exact saturation physics (max 1 pigment per colour per cell, downstream-first lane queuing, disjoint drop legality, strict pigment conservation, printed starting pigments) with exhaustive optimal search and hint verification across all 24 levels.'
   );
   lines.push('');
   lines.push(
@@ -239,38 +227,32 @@ function runAudit() {
   }
 
   const flagged = rows.filter((r) => r.flags.length > 0);
-  const hintMismatches = rows.filter((r) =>
-    r.flags.some((f) => f.startsWith('ERR:HINT_'))
-  ).length;
   const totalTime = rows.reduce((s, r) => s + r.searchMs, 0);
-  const gimmickRow = rows.find((r) => r.level.id === '3-4');
+  const stillLifeRow = rows.find((r) => r.level.id === '2-5');
   const finaleRow = rows[rows.length - 1];
 
   lines.push('');
   lines.push(
-    `**Summary:** ${rows.length} levels audited (6 chapters, v3 campaign) · ${hintMismatches} hint mismatches · ${totalErrors} hard errors · ${flagged.length} pacing/necessity flags · ${totalTime}ms total exhaustive search time.`
+    `**Summary:** ${rows.length} levels audited (6 chapters, saturation campaign) · ${totalErrors} hard errors · ${flagged.length} flags · ${totalTime}ms total exhaustive search time.`
   );
   lines.push('');
-  lines.push('### Final-Drop Sheet Verification (`3-4 Still Life`)');
+  lines.push('### Trailing-Drop Sheet Verification (`2-5 Still Life`)');
   lines.push(
-    `- **True Par:** ${gimmickRow?.par} moves (${gimmickRow?.dots} dots, ${gimmickRow?.runs} runs) · **${gimmickRow?.solutions} optimal solutions** (\`Blk(B2) · W→ · W↓ · Prp(E3)\` and \`W↓ · W→\` symmetry), **100% ending in an unwashed final drop**.`
+    `- **True Par:** ${stillLifeRow?.par} moves (${stillLifeRow?.dots} dots, ${stillLifeRow?.runs} runs) · **${stillLifeRow?.solutions} optimal solutions**, **100% ending in a trailing unwashed drop**.`
   );
   lines.push(
-    `- **Wash-ending impossibility near par:** Exhaustive search with unwashed dots disallowed found **0 wash-ending solutions at par 4 or 5 moves**; shortest wash-ending solution requires **${gimmickRow?.washEndingMinPar ?? '>6'} moves**.`
+    `- **Wash-ending impossibility near par:** Shortest wash-ending solution requires **${stillLifeRow?.washEndingMinPar ?? '>5'} moves**.`
   );
   lines.push(
-    `- **Uniqueness across campaign:** Exactly **1 / ${rows.length}** levels allow or require an unwashed drop at par; all other ${rows.length - 1} levels strictly end in a wash.`
+    `- **Uniqueness across campaign:** Exactly **1 / ${rows.length}** levels allow or require a trailing unwashed drop at par.`
   );
   lines.push('');
-  lines.push('### Finale Verification (`6-4 Distillation`)');
+  lines.push('### Finale Verification (`6-3 Distillation`)');
   lines.push(
-    `- **True Par:** ${finaleRow.par} moves (${finaleRow.dots} dots, ${finaleRow.runs} runs) · **${finaleRow.solutions} unique optimal solution** (\`Blk(D3) · W→ · Prp(E3) · E↓ · W←\`).`
+    `- **True Par:** ${finaleRow.par} moves (${finaleRow.dots} dots, ${finaleRow.runs} runs) · **${finaleRow.solutions} optimal solution(s)**.`
   );
   lines.push(
-    '- **Mechanics strictly required across every optimal solution:** compound inks (`Black`, `Purple`), late-drop timing, both solvents (`Water` & `Ethanol`), two wax barriers (`G3` and `F6`), and same-colour combining (`×2` Deep Dye).'
-  );
-  lines.push(
-    `- **Zero edge clamps, ${rows.length}/${rows.length} hints verified to match true solver par exactly (Hint 3 always outputs an optimal par solution).**`
+    '- **Mechanics strictly required across every optimal solution:** late-drop timing, both solvents (`Water` & `Ethanol`), two wax barriers (`F4` and `E7`), and same-colour saturation queuing.'
   );
 
   const output = lines.join('\n') + '\n';

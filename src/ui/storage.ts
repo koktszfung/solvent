@@ -1,7 +1,13 @@
 import { ALL_DIRECTIONS, ALL_INKS, ALL_SOLVENTS, LevelDef } from '../engine/types';
-import { ProgramDrop, ProgramState, ProgramWash, createInitialProgram } from '../engine/timeline';
+import {
+  ProgramDrop,
+  ProgramState,
+  ProgramWash,
+  createInitialProgram,
+  validateProgram,
+} from '../engine/timeline';
 
-const STORAGE_KEY = 'solvent_save_v1';
+const STORAGE_KEY = 'solvent_save_v2';
 
 export interface LevelProgress {
   completed: boolean;
@@ -20,11 +26,8 @@ export interface SaveState {
   showLetterLabels: boolean;
   freePlayUnlocked: boolean;
   freePlaySpoilersUnlocked: boolean;
-  /** Shown once on first timeline interaction so retiming hints never repeat */
   seenTimelineHint: boolean;
-  /** Persisted player programmes per level ID so navigating away and back restores work */
   savedPrograms: Record<string, SavedLevelProgram>;
-  /** Already-celebrated solved programme signatures per level ID so Finish Playback never retriggers */
   celebratedSignatures: Record<string, string[]>;
 }
 
@@ -54,7 +57,7 @@ function sanitizeRawProgramEntry(raw: unknown): SavedLevelProgram | null {
   }
 
   const drops: ProgramDrop[] = [];
-  const seenInkCell = new Set<string>();
+  const seenIds = new Set<number>();
   if (Array.isArray(rawProg.drops)) {
     for (const d of rawProg.drops) {
       if (
@@ -66,16 +69,14 @@ function sanitizeRawProgramEntry(raw: unknown): SavedLevelProgram | null {
         typeof (d as ProgramDrop).y === 'number' &&
         typeof (d as ProgramDrop).turn === 'number'
       ) {
-        const x = Math.floor((d as ProgramDrop).x);
-        const y = Math.floor((d as ProgramDrop).y);
-        const key = `${(d as ProgramDrop).ink}:${x},${y}`;
-        if (seenInkCell.has(key)) continue;
-        seenInkCell.add(key);
+        const id = Math.floor((d as ProgramDrop).id);
+        if (seenIds.has(id)) continue;
+        seenIds.add(id);
         drops.push({
-          id: Math.floor((d as ProgramDrop).id),
+          id,
           ink: (d as ProgramDrop).ink,
-          x,
-          y,
+          x: Math.floor((d as ProgramDrop).x),
+          y: Math.floor((d as ProgramDrop).y),
           turn: Math.max(0, Math.min(washes.length, Math.floor((d as ProgramDrop).turn))),
         });
       }
@@ -138,9 +139,6 @@ export function createDefaultSave(): SaveState {
   };
 }
 
-/**
- * Parse a persisted save string cleanly, ignoring/dropping any legacy fields such as `notebook`.
- */
 export function parseSaveJson(raw: string | null): SaveState {
   if (!raw) return createDefaultSave();
   try {
@@ -200,9 +198,6 @@ export function recordCompletion(
   return { isFirstClear, isNewBest };
 }
 
-/**
- * Persist a level's current programme & playhead turn so navigating away and back preserves work.
- */
 export function saveLevelProgram(
   state: SaveState,
   levelId: string,
@@ -229,13 +224,10 @@ export function saveLevelProgram(
 }
 
 /**
- * Restore a previously persisted programme for `level`, validating every drop and wash against
- * the level's bounds, wax cells, and unlocked inks/solvents/directions.
+ * Restore a previously persisted programme for `level`, validating bounds, unlocked tools,
+ * and full saturation legality (no wax, disjoint pigments).
  */
-export function loadLevelProgram(
-  state: SaveState,
-  level: LevelDef
-): SavedLevelProgram {
+export function loadLevelProgram(state: SaveState, level: LevelDef): SavedLevelProgram {
   const raw = state.savedPrograms[level.id];
   if (!raw) {
     return { program: createInitialProgram(), playheadTurn: 0 };
@@ -256,14 +248,10 @@ export function loadLevelProgram(
   oldToNewTurn.set(raw.program.washes.length, newWashIdx);
 
   const validDrops: ProgramDrop[] = [];
-  const seenInkCell = new Set<string>();
   for (const d of raw.program.drops) {
     if (!level.inks.includes(d.ink)) continue;
     if (d.x < 0 || d.x >= level.width || d.y < 0 || d.y >= level.height) continue;
     if (waxSet.has(`${d.x},${d.y}`)) continue;
-    const key = `${d.ink}:${d.x},${d.y}`;
-    if (seenInkCell.has(key)) continue;
-    seenInkCell.add(key);
     const mappedTurn = oldToNewTurn.get(d.turn) ?? validWashes.length;
     validDrops.push({
       ...d,
@@ -275,10 +263,15 @@ export function loadLevelProgram(
   for (const d of validDrops) if (d.id > maxId) maxId = d.id;
   for (const w of validWashes) if (w.id > maxId) maxId = w.id;
   const nextId = Math.max(raw.program.nextId, maxId + 1);
-  const mappedPlayhead = oldToNewTurn.get(raw.playheadTurn) ?? validWashes.length;
+  const candidate: ProgramState = { drops: validDrops, washes: validWashes, nextId };
 
+  if (!validateProgram(level, candidate).valid) {
+    return { program: createInitialProgram(), playheadTurn: 0 };
+  }
+
+  const mappedPlayhead = oldToNewTurn.get(raw.playheadTurn) ?? validWashes.length;
   return {
-    program: { drops: validDrops, washes: validWashes, nextId },
+    program: candidate,
     playheadTurn: Math.max(0, Math.min(validWashes.length, mappedPlayhead)),
   };
 }

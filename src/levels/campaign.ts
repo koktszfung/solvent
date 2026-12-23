@@ -1,4 +1,12 @@
-import { Direction, GameAction, InkId, LevelDef, SolventId } from '../engine/types';
+import {
+  CellPigmentSpec,
+  Direction,
+  GameAction,
+  InkId,
+  LevelDef,
+  SolventId,
+  parseCoord,
+} from '../engine/types';
 import { boardToTargetSpecs, replayActions } from '../engine/simulator';
 
 interface LevelBlueprint {
@@ -8,24 +16,43 @@ interface LevelBlueprint {
   title: string;
   subtitle: string;
   teachingNote?: string;
-  isInterlude?: boolean;
-  wax?: Array<[number, number]>;
+  wax?: string[];
+  printed?: Record<string, string>;
   inks: InkId[];
   solvents: SolventId[];
   directions: Direction[];
+  preview: boolean;
   solution: GameAction[];
 }
 
-const dot = (ink: InkId, x: number, y: number): GameAction => ({ type: 'dot', ink, x, y });
+const dot = (ink: InkId, coord: string): GameAction => {
+  const [x, y] = parseCoord(coord);
+  return { type: 'dot', ink, x, y };
+};
+
 const run = (solvent: SolventId, dir: Direction): GameAction => ({
   type: 'run',
   solvent,
   dir,
 });
 
+function parsePrinted(printed?: Record<string, string>): CellPigmentSpec[] {
+  if (!printed) return [];
+  const specs: CellPigmentSpec[] = [];
+  for (const [coord, pigments] of Object.entries(printed)) {
+    const [x, y] = parseCoord(coord);
+    const spec: CellPigmentSpec = { x, y };
+    if (pigments.includes('B')) spec.B = true;
+    if (pigments.includes('P')) spec.P = true;
+    if (pigments.includes('Y')) spec.Y = true;
+    specs.push(spec);
+  }
+  return specs;
+}
+
 const BLUEPRINTS: LevelBlueprint[] = [
   // =========================================================================
-  // CHAPTER 1: FIRST WASH — Separation, Recipes & Four Directions
+  // CHAPTER 1: FIRST WASH (4 levels)
   // =========================================================================
   {
     id: '1-1',
@@ -33,11 +60,12 @@ const BLUEPRINTS: LevelBlueprint[] = [
     chapterTitle: 'First Wash',
     title: 'First Bloom',
     subtitle: 'Wet paper.',
-    teachingNote: 'Tap a cell to place ink, then tap → to wash.',
+    teachingNote: 'Tap or drag Black onto paper, then tap → to wash.',
     inks: ['K'],
     solvents: ['water'],
     directions: ['E'],
-    solution: [dot('K', 2, 4), run('water', 'E')],
+    preview: true,
+    solution: [dot('K', 'C5'), run('water', 'E')],
   },
   {
     id: '1-2',
@@ -48,7 +76,8 @@ const BLUEPRINTS: LevelBlueprint[] = [
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water'],
     directions: ['E'],
-    solution: [dot('G', 2, 4), run('water', 'E')],
+    preview: true,
+    solution: [dot('G', 'C5'), run('water', 'E')],
   },
   {
     id: '1-3',
@@ -59,319 +88,295 @@ const BLUEPRINTS: LevelBlueprint[] = [
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water'],
     directions: ['E', 'W', 'S', 'N'],
-    solution: [dot('G', 3, 6), dot('O', 5, 7), run('water', 'N')],
+    preview: false,
+    solution: [dot('G', 'D7'), dot('O', 'F8'), run('water', 'N')],
   },
   {
     id: '1-4',
     chapter: 1,
     chapterTitle: 'First Wash',
-    title: 'Interleaved',
-    subtitle: 'Stitched tight.',
-    inks: ['K', 'G', 'V', 'O'],
-    solvents: ['water'],
-    directions: ['E', 'W', 'S', 'N'],
-    solution: [dot('G', 1, 4), dot('O', 0, 4), run('water', 'E'), run('water', 'E')],
-  },
-
-  // =========================================================================
-  // CHAPTER 2: CONFLUENCE — Stacking, Deep Dye (×2) & Two-Axis Separation
-  // =========================================================================
-  {
-    id: '2-1',
-    chapter: 2,
-    chapterTitle: 'Confluence',
-    title: 'Double Dose',
-    subtitle: 'Heavy hand.',
-    inks: ['K', 'G', 'V', 'O'],
-    solvents: ['water'],
-    directions: ['E', 'W', 'S', 'N'],
-    solution: [dot('G', 2, 4), dot('V', 2, 4), run('water', 'E')],
-  },
-  {
-    id: '2-2',
-    chapter: 2,
-    chapterTitle: 'Confluence',
     title: 'Crossing Paths',
     subtitle: 'Passing acquaintance.',
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water'],
     directions: ['E', 'W', 'S', 'N'],
-    solution: [dot('G', 1, 4), dot('V', 2, 4), run('water', 'E')],
+    preview: false,
+    solution: [dot('G', 'B5'), dot('V', 'C5'), run('water', 'E')],
   },
+
+  // =========================================================================
+  // CHAPTER 2: CROSSWIND (5 levels — 2-5 Still Life is sole trailing-drop level)
+  // =========================================================================
   {
-    id: '2-3',
+    id: '2-1',
     chapter: 2,
-    chapterTitle: 'Confluence',
-    title: 'Trinity',
-    subtitle: 'Borrowed shadow.',
-    inks: ['K', 'G', 'V', 'O'],
-    solvents: ['water'],
-    directions: ['E', 'W', 'S', 'N'],
-    solution: [dot('G', 2, 4), dot('O', 3, 4), dot('G', 4, 4), run('water', 'E')],
-  },
-  {
-    id: '2-4',
-    chapter: 2,
-    chapterTitle: 'Confluence',
+    chapterTitle: 'Crosswind',
     title: 'Diagonal',
     subtitle: 'Bias cut.',
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water'],
     directions: ['E', 'W', 'S', 'N'],
-    solution: [dot('K', 2, 2), run('water', 'E'), run('water', 'S')],
+    preview: false,
+    solution: [dot('K', 'C3'), run('water', 'E'), run('water', 'S')],
   },
   {
-    id: '2-5',
+    id: '2-2',
     chapter: 2,
-    chapterTitle: 'Confluence',
+    chapterTitle: 'Crosswind',
     title: 'Upwind',
     subtitle: 'Homeward.',
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water'],
     directions: ['E', 'W', 'S', 'N'],
-    solution: [dot('G', 7, 7), dot('V', 5, 5), run('water', 'W'), run('water', 'N')],
+    preview: false,
+    solution: [dot('G', 'H8'), dot('V', 'F6'), run('water', 'W'), run('water', 'N')],
   },
-
-  // =========================================================================
-  // CHAPTER 3: TIMING — Late Drops & Still Life
-  // =========================================================================
   {
-    id: '3-1',
-    chapter: 3,
-    chapterTitle: 'Timing',
-    title: 'Second Drop',
+    id: '2-3',
+    chapter: 2,
+    chapterTitle: 'Crosswind',
+    title: 'Twin Wake',
     subtitle: 'Late arrival.',
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water'],
     directions: ['E', 'W', 'S', 'N'],
-    solution: [dot('K', 1, 2), run('water', 'E'), dot('K', 6, 2), run('water', 'S')],
+    preview: false,
+    solution: [dot('K', 'B3'), run('water', 'E'), dot('K', 'G3'), run('water', 'S')],
   },
   {
-    id: '3-2',
-    chapter: 3,
-    chapterTitle: 'Timing',
+    id: '2-4',
+    chapter: 2,
+    chapterTitle: 'Crosswind',
     title: 'Slipstream',
     subtitle: 'Drafting.',
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water'],
     directions: ['E', 'W', 'S', 'N'],
-    solution: [dot('G', 1, 4), run('water', 'E'), dot('O', 1, 4), run('water', 'E')],
+    preview: false,
+    solution: [dot('G', 'B5'), run('water', 'E'), dot('O', 'B5'), run('water', 'E')],
   },
   {
-    id: '3-3',
-    chapter: 3,
-    chapterTitle: 'Timing',
-    title: 'Rendezvous',
-    subtitle: 'Passing lane.',
-    inks: ['K', 'G', 'V', 'O'],
-    solvents: ['water'],
-    directions: ['E', 'W', 'S', 'N'],
-    solution: [dot('G', 1, 2), run('water', 'E'), dot('V', 2, 2), run('water', 'S')],
-  },
-  {
-    id: '3-4',
-    chapter: 3,
-    chapterTitle: 'Timing',
+    id: '2-5',
+    chapter: 2,
+    chapterTitle: 'Crosswind',
     title: 'Still Life',
     subtitle: 'Quiet corner.',
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water'],
     directions: ['E', 'W', 'S', 'N'],
-    solution: [dot('K', 1, 1), run('water', 'E'), run('water', 'S'), dot('V', 4, 2)],
-  },
-  {
-    id: '3-5',
-    chapter: 3,
-    chapterTitle: 'Timing',
-    title: 'Mirror Tide',
-    subtitle: 'Counterpoint.',
-    inks: ['K', 'G', 'V', 'O'],
-    solvents: ['water'],
-    directions: ['E', 'W', 'S', 'N'],
-    solution: [dot('K', 1, 4), run('water', 'E'), run('water', 'E'), dot('K', 7, 4), run('water', 'W')],
+    preview: false,
+    solution: [dot('K', 'B2'), run('water', 'E'), run('water', 'S'), dot('V', 'E3')],
   },
 
   // =========================================================================
-  // CHAPTER 4: SECOND SOLVENT — Ethanol (▲1 ●2 ◆3)
+  // CHAPTER 3: TINCTURE (4 levels — Ethanol introduced)
   // =========================================================================
   {
-    id: '4-1',
-    chapter: 4,
-    chapterTitle: 'Second Solvent',
+    id: '3-1',
+    chapter: 3,
+    chapterTitle: 'Tincture',
     title: 'Clear Spirit',
     subtitle: 'Proof.',
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water', 'ethanol'],
     directions: ['E', 'W', 'S', 'N'],
-    solution: [dot('K', 2, 4), run('ethanol', 'E')],
+    preview: false,
+    solution: [dot('K', 'C5'), run('ethanol', 'E')],
   },
   {
-    id: '4-2',
-    chapter: 4,
-    chapterTitle: 'Second Solvent',
+    id: '3-2',
+    chapter: 3,
+    chapterTitle: 'Tincture',
     title: 'Bent Triangle',
     subtitle: 'Out of true.',
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water', 'ethanol'],
     directions: ['E', 'W', 'S', 'N'],
-    solution: [dot('K', 2, 2), run('water', 'E'), run('ethanol', 'S')],
+    preview: false,
+    solution: [dot('K', 'C3'), run('water', 'E'), run('ethanol', 'S')],
   },
   {
-    id: '4-3',
-    chapter: 4,
-    chapterTitle: 'Second Solvent',
+    id: '3-3',
+    chapter: 3,
+    chapterTitle: 'Tincture',
     title: 'Middle Ground',
     subtitle: 'Between friends.',
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water', 'ethanol'],
     directions: ['E', 'W', 'S', 'N'],
-    solution: [dot('K', 1, 4), run('water', 'E'), run('ethanol', 'E')],
+    preview: false,
+    solution: [dot('K', 'B5'), run('water', 'E'), run('ethanol', 'E')],
   },
   {
-    id: '4-4',
-    chapter: 4,
-    chapterTitle: 'Second Solvent',
+    id: '3-4',
+    chapter: 3,
+    chapterTitle: 'Tincture',
     title: 'Eclipse',
     subtitle: 'Shadow play.',
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water', 'ethanol'],
     directions: ['E', 'W', 'S', 'N'],
-    solution: [dot('G', 4, 2), dot('K', 4, 5), run('water', 'S'), run('ethanol', 'N')],
-  },
-  {
-    id: '4-5',
-    chapter: 4,
-    chapterTitle: 'Second Solvent',
-    title: 'Inverted Catch',
-    subtitle: 'Change of pace.',
-    inks: ['K', 'G', 'V', 'O'],
-    solvents: ['water', 'ethanol'],
-    directions: ['E', 'W', 'S', 'N'],
-    solution: [dot('G', 2, 2), run('water', 'E'), dot('O', 5, 2), run('ethanol', 'S')],
-  },
-  {
-    id: '4-6',
-    chapter: 4,
-    chapterTitle: 'Second Solvent',
-    title: 'Undertow',
-    subtitle: 'Riptide.',
-    inks: ['K', 'G', 'V', 'O'],
-    solvents: ['water', 'ethanol'],
-    directions: ['E', 'W', 'S', 'N'],
-    solution: [dot('K', 2, 4), run('water', 'E'), dot('O', 4, 4), run('ethanol', 'W')],
+    preview: false,
+    solution: [dot('G', 'E3'), dot('K', 'E6'), run('water', 'S'), run('ethanol', 'N')],
   },
 
   // =========================================================================
-  // CHAPTER 5: WAX — Hydrophobic Barriers
+  // CHAPTER 4: BREAKWATER (3 levels — Wax barriers introduced)
+  // =========================================================================
+  {
+    id: '4-1',
+    chapter: 4,
+    chapterTitle: 'Breakwater',
+    title: 'The Dam',
+    subtitle: 'Held back.',
+    wax: ['F5'],
+    inks: ['K', 'G', 'V', 'O'],
+    solvents: ['water', 'ethanol'],
+    directions: ['E', 'W', 'S', 'N'],
+    preview: false,
+    solution: [dot('K', 'C5'), run('water', 'E')],
+  },
+  {
+    id: '4-2',
+    chapter: 4,
+    chapterTitle: 'Breakwater',
+    title: 'Echo',
+    subtitle: 'Return changed.',
+    wax: ['E3'],
+    inks: ['K', 'G', 'V', 'O'],
+    solvents: ['water', 'ethanol'],
+    directions: ['E', 'W', 'S', 'N'],
+    preview: false,
+    solution: [dot('K', 'E6'), run('water', 'N'), run('water', 'S')],
+  },
+  {
+    id: '4-3',
+    chapter: 4,
+    chapterTitle: 'Breakwater',
+    title: 'Cornerstone',
+    subtitle: 'Set in place.',
+    wax: ['F4'],
+    inks: ['K', 'G', 'V', 'O'],
+    solvents: ['water', 'ethanol'],
+    directions: ['E', 'W', 'S', 'N'],
+    preview: false,
+    solution: [dot('K', 'C4'), run('ethanol', 'E'), run('water', 'S')],
+  },
+
+  // =========================================================================
+  // CHAPTER 5: THE BRIM (5 levels — Saturation queuing & printed paper)
   // =========================================================================
   {
     id: '5-1',
     chapter: 5,
-    chapterTitle: 'Wax',
-    title: 'The Dam',
-    subtitle: 'Dead stop.',
-    wax: [[5, 4]],
+    chapterTitle: 'The Brim',
+    title: 'Backwater',
+    subtitle: 'Held by colour.',
+    wax: ['G5'],
+    printed: { F5: 'Y' },
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water', 'ethanol'],
     directions: ['E', 'W', 'S', 'N'],
-    solution: [dot('K', 2, 4), run('water', 'E')],
+    preview: false,
+    solution: [dot('K', 'C5'), run('water', 'E')],
   },
   {
     id: '5-2',
     chapter: 5,
-    chapterTitle: 'Wax',
-    title: 'Peel Away',
-    subtitle: 'Hard edge.',
-    wax: [[4, 6]],
+    chapterTitle: 'The Brim',
+    title: 'Margin',
+    subtitle: 'Edge of paper.',
+    printed: { I5: 'P' },
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water', 'ethanol'],
     directions: ['E', 'W', 'S', 'N'],
-    solution: [dot('K', 4, 3), run('water', 'S'), run('water', 'W')],
+    preview: false,
+    solution: [dot('K', 'G5'), run('water', 'E')],
   },
   {
     id: '5-3',
     chapter: 5,
-    chapterTitle: 'Wax',
-    title: 'Bounce Back',
-    subtitle: 'Echo.',
-    wax: [[4, 2]],
+    chapterTitle: 'The Brim',
+    title: 'Underpainting',
+    subtitle: 'Already begun.',
+    printed: { D5: 'B' },
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water', 'ethanol'],
     directions: ['E', 'W', 'S', 'N'],
-    solution: [dot('K', 4, 5), run('water', 'N'), run('water', 'S')],
+    preview: false,
+    solution: [dot('O', 'D5'), run('water', 'E'), run('ethanol', 'S')],
   },
   {
     id: '5-4',
     chapter: 5,
-    chapterTitle: 'Wax',
-    title: 'Checkpoint',
-    subtitle: 'Waiting room.',
-    wax: [[5, 3]],
+    chapterTitle: 'The Brim',
+    title: 'Headway',
+    subtitle: 'Make your own wall.',
+    wax: ['G5'],
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water', 'ethanol'],
     directions: ['E', 'W', 'S', 'N'],
-    solution: [dot('K', 2, 3), run('water', 'E'), dot('V', 3, 3), run('water', 'S')],
+    preview: false,
+    solution: [dot('K', 'C5'), dot('O', 'D5'), run('water', 'E'), run('water', 'S')],
+  },
+  {
+    id: '5-5',
+    chapter: 5,
+    chapterTitle: 'The Brim',
+    title: 'Sluice',
+    subtitle: 'Three in line.',
+    wax: ['H5'],
+    printed: { G5: 'Y' },
+    inks: ['K', 'G', 'V', 'O'],
+    solvents: ['water', 'ethanol'],
+    directions: ['E', 'W', 'S', 'N'],
+    preview: false,
+    solution: [dot('G', 'C5'), dot('O', 'D5'), run('water', 'E'), run('water', 'S')],
   },
 
   // =========================================================================
-  // CHAPTER 6: SYNTHESIS — Mastery Finale
+  // CHAPTER 6: FINAL PROOF (3 levels — Synthesis)
   // =========================================================================
   {
     id: '6-1',
     chapter: 6,
-    chapterTitle: 'Synthesis',
-    title: 'Cornerstone',
-    subtitle: 'Turning point.',
-    wax: [[5, 3]],
+    chapterTitle: 'Final Proof',
+    title: 'Amber Lock',
+    subtitle: 'Pinned pink.',
+    wax: ['E7'],
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water', 'ethanol'],
     directions: ['E', 'W', 'S', 'N'],
-    solution: [dot('K', 2, 3), run('ethanol', 'E'), run('water', 'S')],
+    preview: false,
+    solution: [dot('K', 'E3'), dot('V', 'E4'), run('ethanol', 'S'), run('water', 'E')],
   },
   {
     id: '6-2',
     chapter: 6,
-    chapterTitle: 'Synthesis',
-    title: 'Amber Lock',
-    subtitle: 'Pressed glass.',
-    wax: [[4, 6]],
+    chapterTitle: 'Final Proof',
+    title: 'Undertow',
+    subtitle: 'Pulled back.',
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water', 'ethanol'],
     directions: ['E', 'W', 'S', 'N'],
-    solution: [dot('V', 4, 2), dot('K', 4, 3), run('ethanol', 'S'), run('water', 'E')],
+    preview: false,
+    solution: [dot('K', 'F5'), dot('V', 'G5'), run('ethanol', 'E'), run('water', 'W')],
   },
   {
     id: '6-3',
     chapter: 6,
-    chapterTitle: 'Synthesis',
-    title: 'Two Walls',
-    subtitle: 'Narrow passage.',
-    wax: [
-      [5, 2],
-      [4, 4],
-    ],
-    inks: ['K', 'G', 'V', 'O'],
-    solvents: ['water', 'ethanol'],
-    directions: ['E', 'W', 'S', 'N'],
-    solution: [dot('K', 2, 2), run('ethanol', 'E'), dot('G', 3, 2), run('water', 'S')],
-  },
-  {
-    id: '6-4',
-    chapter: 6,
-    chapterTitle: 'Synthesis',
+    chapterTitle: 'Final Proof',
     title: 'Distillation',
-    subtitle: 'Last word.',
-    wax: [
-      [6, 2],
-      [5, 5],
-    ],
+    subtitle: 'Everything at once.',
+    wax: ['F4', 'E7'],
     inks: ['K', 'G', 'V', 'O'],
     solvents: ['water', 'ethanol'],
     directions: ['E', 'W', 'S', 'N'],
+    preview: false,
     solution: [
-      dot('K', 3, 2),
+      dot('K', 'C4'),
       run('water', 'E'),
-      dot('V', 4, 2),
+      dot('O', 'E3'),
       run('ethanol', 'S'),
       run('water', 'W'),
     ],
@@ -381,8 +386,9 @@ const BLUEPRINTS: LevelBlueprint[] = [
 export const CAMPAIGN_LEVELS: LevelDef[] = BLUEPRINTS.map((bp, idx) => {
   const width = 9;
   const height = 9;
-  const wax = bp.wax ?? [];
-  const finalBoard = replayActions({ width, height, wax }, bp.solution);
+  const wax: Array<[number, number]> = (bp.wax ?? []).map(parseCoord);
+  const printed = parsePrinted(bp.printed);
+  const finalBoard = replayActions({ width, height, wax, printed }, bp.solution);
   return {
     id: bp.id,
     index: idx + 1,
@@ -391,13 +397,14 @@ export const CAMPAIGN_LEVELS: LevelDef[] = BLUEPRINTS.map((bp, idx) => {
     title: bp.title,
     subtitle: bp.subtitle,
     teachingNote: bp.teachingNote,
-    isInterlude: bp.isInterlude,
     width,
     height,
     wax,
+    printed,
     inks: bp.inks,
     solvents: bp.solvents,
     directions: bp.directions,
+    preview: bp.preview,
     target: boardToTargetSpecs(finalBoard),
     canonicalSolution: bp.solution,
   };

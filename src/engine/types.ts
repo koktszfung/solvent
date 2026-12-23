@@ -46,7 +46,7 @@ export const PIGMENT_META: Record<Pigment, PigmentMeta> = {
     shape: 'triangle',
     symbol: '▲',
     color: '#DC9000',
-    deepColor: '#A66300',
+    deepColor: '#9A5B00',
     lightFill: 'rgba(232, 166, 14, 0.28)',
     strokeColor: '#945B00',
   },
@@ -100,29 +100,6 @@ export const INK_META: Record<InkId, InkMeta> = {
     keyHint: '4',
   },
 };
-
-export type CornerId = 'TL' | 'TR' | 'BL' | 'BR';
-
-export interface InkCornerMeta {
-  corner: CornerId;
-  dx: -1 | 1;
-  dy: -1 | 1;
-  label: string;
-}
-
-/**
- * Fixed global corner assignment per ink across the entire game.
- * Used for both resting cell corner indicators and hold-expand quadrant selection.
- */
-export const INK_CORNER: Record<InkId, InkCornerMeta> = {
-  G: { corner: 'TL', dx: -1, dy: -1, label: 'Top-Left' },
-  V: { corner: 'TR', dx: 1, dy: -1, label: 'Top-Right' },
-  O: { corner: 'BL', dx: -1, dy: 1, label: 'Bottom-Left' },
-  K: { corner: 'BR', dx: 1, dy: 1, label: 'Bottom-Right' },
-};
-
-/** Canonical corner cycling order: TL (Green) -> TR (Purple) -> BL (Orange) -> BR (Black) */
-export const CORNER_INK_ORDER: readonly InkId[] = ['G', 'V', 'O', 'K'] as const;
 
 /**
  * Exact integer pigment travel speeds (cells per wash).
@@ -183,10 +160,13 @@ export const DIR_META: Record<
   N: { id: 'N', dx: 0, dy: -1, arrow: '↑', label: 'Up', fromEdge: 'bottom' },
 };
 
+/**
+ * Binary saturation cell state: each cell holds at most one pigment per colour (subset of {B, P, Y}).
+ */
 export interface CellState {
-  B: number;
-  P: number;
-  Y: number;
+  B: boolean;
+  P: boolean;
+  Y: boolean;
 }
 
 export interface BoardState {
@@ -213,7 +193,6 @@ export type GameAction = DotAction | RunAction;
 
 export interface PigmentMotion {
   pigment: Pigment;
-  count: number;
   fromX: number;
   fromY: number;
   toX: number;
@@ -222,6 +201,7 @@ export interface PigmentMotion {
   actualSteps: number;
   hitWax: boolean;
   hitEdge: boolean;
+  hitQueue: boolean;
   path: Array<{ x: number; y: number }>;
 }
 
@@ -231,14 +211,23 @@ export interface WashResult {
   movedAny: boolean;
   hitAnyWax: boolean;
   hitAnyEdge: boolean;
+  hitAnyQueue: boolean;
 }
 
-export interface TargetCellSpec {
+export interface CellPigmentSpec {
   x: number;
   y: number;
-  B?: number;
-  P?: number;
-  Y?: number;
+  B?: boolean;
+  P?: boolean;
+  Y?: boolean;
+}
+
+export type TargetCellSpec = CellPigmentSpec;
+
+export interface DropLegalityResult {
+  legal: boolean;
+  reason?: 'out-of-bounds' | 'wax' | 'overlap';
+  conflictingPigments?: Pigment[];
 }
 
 export interface LevelDef {
@@ -251,20 +240,29 @@ export interface LevelDef {
   width: number;
   height: number;
   wax: Array<[number, number]>;
+  /** Pre-printed starting pigments on the paper (e.g. Ch.5 levels 5-1, 5-2, 5-3, 5-5) */
+  printed: CellPigmentSpec[];
   inks: InkId[];
   solvents: SolventId[];
   directions: Direction[];
+  /** Explicit preview flag (true on 1-1 & 1-2 only) */
+  preview: boolean;
   target: TargetCellSpec[];
   canonicalSolution: GameAction[];
-  /** Optional chapter/level teaching whisper shown delicately below the title */
+  /** Optional teaching note shown delicately on 1-1 until first solve */
   teachingNote?: string;
-  /** Marks the standalone post-Timing interlude sheet (does not gate next chapter) */
-  isInterlude?: boolean;
 }
 
 export function formatCoord(x: number, y: number): string {
   const col = String.fromCharCode(65 + x);
   return `${col}${y + 1}`;
+}
+
+export function parseCoord(coord: string): [number, number] {
+  const clean = coord.trim().toUpperCase();
+  const x = clean.charCodeAt(0) - 65;
+  const y = Number.parseInt(clean.slice(1), 10) - 1;
+  return [x, y];
 }
 
 export function pigmentSpeed(solvent: SolventId, pigment: Pigment): number {
