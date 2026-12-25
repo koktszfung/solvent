@@ -109,6 +109,7 @@ import {
   writeSave,
 } from './ui/storage';
 import { sound } from './ui/sound';
+import { createDebugAutoplayController } from './ui/debugAutoplay';
 
 // ============================================================================
 // DOM HELPERS
@@ -322,6 +323,8 @@ let lastUnlockedChapterNotice: number | null = null;
 
 let ripples: DotRipple[] = [];
 let rafId: number | null = null;
+let debugSpeedMultiplier = 1;
+let debugSuppressSave = false;
 
 // ============================================================================
 // REDUCED MOTION & PERSISTENCE HELPERS
@@ -335,6 +338,7 @@ function prefersReducedMotion(): boolean {
 }
 
 function persistCurrentProgram(): void {
+  if (debugSuppressSave) return;
   saveLevelProgram(saveState, currentLevel.id, program, playheadTurn);
 }
 
@@ -492,7 +496,8 @@ function launchNextQueuedStep(): void {
   }
 
   playSoundForStep(next);
-  const dur = getStepDurationMs(next);
+  const rawDur = getStepDurationMs(next);
+  const dur = Math.max(24, Math.round(rawDur / Math.max(0.25, debugSpeedMultiplier)));
   activeStep = {
     step: next,
     startTime: performance.now(),
@@ -1425,10 +1430,14 @@ function renderFrame(now: number): void {
               }
             } else {
               syncDynamicUI();
+              const beatMs = Math.max(
+                10,
+                Math.round(INTER_STEP_BEAT_MS / Math.max(0.25, debugSpeedMultiplier))
+              );
               playbackBeatTimerId = window.setTimeout(() => {
                 playbackBeatTimerId = null;
                 launchNextQueuedStep();
-              }, INTER_STEP_BEAT_MS);
+              }, beatMs);
             }
           }
         } else {
@@ -1579,10 +1588,14 @@ function clearActiveBoardGesture(): void {
 
 let hasBooted = false;
 
-function loadLevel(index: number, updateUrl = false): void {
+function loadLevel(
+  index: number,
+  updateUrl = false,
+  opts?: { bypassLock?: boolean; freshProgram?: boolean }
+): void {
   const clamped = Math.max(0, Math.min(CAMPAIGN_LEVELS.length - 1, index));
   const candidate = CAMPAIGN_LEVELS[clamped];
-  if (!isLevelUnlocked(saveState, candidate)) return;
+  if (!opts?.bypassLock && !isLevelUnlocked(saveState, candidate)) return;
 
   if (hasBooted) {
     cancelAndSettleAnimation();
@@ -1593,8 +1606,10 @@ function loadLevel(index: number, updateUrl = false): void {
   currentLevelIndex = clamped;
   currentLevel = candidate;
 
-  saveState.lastLevelId = currentLevel.id;
-  writeSave(saveState);
+  if (!debugSuppressSave) {
+    saveState.lastLevelId = currentLevel.id;
+    writeSave(saveState);
+  }
 
   if (updateUrl && typeof history !== 'undefined') {
     const url = new URL(window.location.href);
@@ -1617,9 +1632,14 @@ function loadLevel(index: number, updateUrl = false): void {
   timelineView.closePopovers();
   timelineView.hideFirstInteractionHint();
 
-  const restored = loadLevelProgram(saveState, currentLevel);
-  program = restored.program;
-  playheadTurn = restored.playheadTurn;
+  if (opts?.freshProgram) {
+    program = createInitialProgram();
+    playheadTurn = 0;
+  } else {
+    const restored = loadLevelProgram(saveState, currentLevel);
+    program = restored.program;
+    playheadTurn = restored.playheadTurn;
+  }
   undoStack = [];
   selectedDropId = null;
 
@@ -1813,6 +1833,17 @@ function evaluateProgramSolve(mode: SolveEvaluationMode): void {
     const sig = getProgramSignature(program);
     const moves = getProgramMoveCount(program);
     const par = currentLevel.canonicalSolution.length;
+
+    if (debugSuppressSave) {
+      if (isDisplayedSolved()) {
+        finalizeSolvedPresentation(moves, par, false);
+        return;
+      }
+      winBanner.classList.add('hidden');
+      syncDynamicUI();
+      return;
+    }
+
     const alreadyCelebrated = hasCelebratedSignature(saveState, currentLevel.id, sig);
 
     if (!alreadyCelebrated && mode === 'finish-playback-if-fresh') {
@@ -3194,6 +3225,16 @@ btnGuideSpoilersHide.addEventListener('click', () => {
 
 // Keyboard shortcuts: 1-4 arm one-shot bottle, S / Esc disarm!
 window.addEventListener('keydown', (ev) => {
+  // Hidden debug autoplay toggle (Ctrl+Shift+D or Alt+Shift+D) — never surfaced in normal UI
+  if (ev.shiftKey && (ev.ctrlKey || ev.altKey) && ev.key.toLowerCase() === 'd') {
+    ev.preventDefault();
+    debugAutoplay.toggle();
+    if (debugAutoplay.isOpen()) {
+      (window as unknown as Record<string, unknown>).__solventDebug = debugAutoplay;
+    }
+    return;
+  }
+
   if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
   const targetEl = ev.target as HTMLElement | null;
   const tag = targetEl?.tagName;
@@ -3337,6 +3378,81 @@ window.addEventListener('keydown', (ev) => {
   }
 });
 
+// ============================================================================
+// HIDDEN DEBUG AUTOPLAY CONTROLLER (?debug=1 or Ctrl+Shift+D / Alt+Shift+D)
+// ============================================================================
+function describeActivePlaybackStep(): string {
+  if (!activeStep) return '';
+  const step = activeStep.step;
+  const dirLabel = step.direction === 'forward' ? '→' : '←';
+  if (step.kind === 'wash') {
+    const sName = step.run.solvent === 'water' ? 'W' : 'E';
+    return `${dirLabel} Wash #${step.washIndex + 1} (${sName}${DIR_META[step.run.dir].arrow})`;
+  }
+  const coords = step.drops.map((d) => `${d.ink} ${formatCoord(d.x, d.y)}`).join(', ');
+  return `${dirLabel} Drop T${step.turnIndex + 1} (${coords})`;
+}
+
+const debugAutoplay = createDebugAutoplayController({
+  levels: CAMPAIGN_LEVELS,
+  loadDebugLevel: (index) => {
+    loadLevel(index, false, { bypassLock: true, freshProgram: true });
+  },
+  loadProgram: (prog, turn) => {
+    cancelAndSettleAnimation();
+    program = cloneProgram(prog);
+    playheadTurn = Math.max(0, Math.min(program.washes.length, turn));
+    selectedDropId = null;
+    armedInk = null;
+    winBanner.classList.add('hidden');
+    syncDerivedBoard();
+    timelineView.scrollToTurn(playheadTurn);
+    syncAllUI();
+    scheduleRender();
+  },
+  triggerPlayFromStart: () => {
+    startManualPlaybackFromStart();
+  },
+  triggerPrev: () => {
+    stepBackPlayhead();
+  },
+  triggerNext: () => {
+    stepForwardOneWash();
+  },
+  togglePausePlayback: () => {
+    togglePlayPause();
+  },
+  cancelPlayback: () => {
+    cancelAndSettleAnimation();
+  },
+  getSnapshot: () => ({
+    levelIndex: currentLevelIndex,
+    level: currentLevel,
+    program,
+    playheadTurn,
+    board,
+    targetBoard,
+    isPlaybackActive: isActivelyPlaying(),
+    isPlaybackPaused: playbackPaused,
+    playbackMode,
+    activeStepLabel: describeActivePlaybackStep(),
+    isDisplayedSolved: isDisplayedSolved(),
+  }),
+  setSpeedMultiplier: (s) => {
+    debugSpeedMultiplier = s;
+  },
+  setSuppressSave: (suppress) => {
+    debugSuppressSave = suppress;
+  },
+  captureCanvasDataUrl: () => {
+    try {
+      return paperCanvas.toDataURL('image/png');
+    } catch {
+      return '';
+    }
+  },
+});
+
 // Resize observer keeps canvas & map scroll affordances razor-sharp
 const resizeObserver = new ResizeObserver(() => {
   updateMapScrollAffordance();
@@ -3347,3 +3463,21 @@ resizeObserver.observe(levelsGridContainer);
 
 // Boot
 loadLevel(resolveInitialLevelIndex(), false);
+
+// Activate hidden debug overlay ONLY when ?debug=1 (or ?debug=true) is explicitly present
+if (typeof window !== 'undefined') {
+  const params = new URLSearchParams(window.location.search);
+  const debugParam = params.get('debug');
+  if (debugParam === '1' || debugParam === 'true') {
+    const speedParam = Number.parseFloat(params.get('speed') ?? '');
+    if (Number.isFinite(speedParam) && speedParam > 0) {
+      debugAutoplay.setSpeed(speedParam);
+    }
+    debugAutoplay.open();
+    (window as unknown as Record<string, unknown>).__solventDebug = debugAutoplay;
+    const autorun = params.get('autorun') ?? params.get('autoplay');
+    if (autorun === '1' || autorun === 'true') {
+      debugAutoplay.startAll();
+    }
+  }
+}

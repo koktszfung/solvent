@@ -3112,3 +3112,350 @@ kbd {
     scroll-behavior: auto !important;
   }
 }
+
+/* ============================================================================
+   HIDDEN DEBUG AUTOPLAY OVERLAY (?debug=1 or Ctrl+Shift+D / Alt+Shift+D)
+   ============================================================================ */
+.debug-overlay {
+  position: fixed;
+  right: 12px;
+  bottom: 12px;
+  width: min(368px, calc(100vw - 24px));
+  max-height: min(72vh, 520px);
+  display: flex;
+  flex-direction: column;
+  z-index: 2000;
+  border-radius: 12px;
+  background: rgba(31, 27, 23, 0.94);
+  color: #f4efe4;
+  border: 1px solid rgba(214, 198, 168, 0.28);
+  box-shadow: 0 14px 36px rgba(16, 12, 8, 0.42);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  overflow: hidden;
+  backdrop-filter: blur(8px);
+}
+
+.debug-overlay.hidden {
+  display: none !important;
+}
+
+.debug-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  background: rgba(255, 250, 240, 0.06);
+  border-bottom: 1px solid rgba(214, 198, 168, 0.16);
+}
+
+.debug-hdr-left,
+.debug-hdr-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.debug-tag {
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  font-size: 0.66rem;
+  color: #e6d7bb;
+}
+
+.debug-status-pill {
+  padding: 2px 6px;
+  border-radius: 999px;
+  font-size: 0.62rem;
+  font-weight: 700;
+  background: rgba(255, 255, 255, 0.12);
+  color: #f4efe4;
+}
+
+.debug-status-pill.is-running {
+  background: #256f9e;
+  color: #ffffff;
+}
+
+.debug-status-pill.is-paused {
+  background: #a96d1e;
+  color: #ffffff;
+}
+
+.debug-status-pill.is-passed {
+  background: #1f7848;
+  color: #ffffff;
+}
+
+.debug-status-pill.is-failed {
+  background: #b02e2e;
+  color: #ffffff;
+}
+
+.debug-tally {
+  font-size: 0.66rem;
+  color: #cfc2aa;
+}
+
+.debug-icon-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  border: 1px solid rgba(214, 198, 168, 0.24);
+  background: rgba(255, 255, 255, 0.07);
+  color: #f4efe4;
+  font-size: 0.85rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.debug-icon-btn:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.debug-body {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 8px 10px 10px;
+  overflow: hidden;
+}
+
+.debug-body.hidden {
+  display: none !important;
+}
+
+.debug-controls {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.debug-btn {
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(214, 198, 168, 0.28);
+  background: rgba(255, 255, 255, 0.08);
+  color: #f4efe4;
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.debug-btn:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.debug-btn-primary {
+  background: #25794e;
+  border-color: #349c67;
+  color: #ffffff;
+}
+
+.debug-btn-primary:hover {
+  background: #2d8d5b;
+}
+
+.debug-speeds {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: auto;
+}
+
+.debug-speed-btn {
+  padding: 3px 5px;
+  border-radius: 5px;
+  border: 1px solid rgba(214, 198, 168, 0.2);
+  background: transparent;
+  color: #cfc2aa;
+  font-family: var(--font-mono);
+  font-size: 0.63rem;
+  cursor: pointer;
+}
+
+.debug-speed-btn.is-active {
+  background: #e6d7bb;
+  color: #1f1b17;
+  border-color: #e6d7bb;
+  font-weight: 700;
+}
+
+.debug-jump-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.debug-jump-label {
+  font-size: 0.64rem;
+  color: #b7a991;
+  text-transform: uppercase;
+}
+
+.debug-jump-select {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 6px;
+  border-radius: 6px;
+  border: 1px solid rgba(214, 198, 168, 0.26);
+  background: #2c2620;
+  color: #f4efe4;
+  font-family: var(--font-mono);
+  font-size: 0.67rem;
+}
+
+.debug-readout {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(214, 198, 168, 0.14);
+}
+
+.debug-readout-row {
+  display: flex;
+  gap: 6px;
+  line-height: 1.3;
+}
+
+.debug-k {
+  flex: 0 0 38px;
+  color: #9e9079;
+  text-transform: uppercase;
+  font-size: 0.62rem;
+}
+
+.debug-v {
+  flex: 1;
+  min-width: 0;
+  color: #faf7f0;
+  overflow-wrap: anywhere;
+}
+
+.debug-mono {
+  color: #f0cf88;
+}
+
+.debug-failure {
+  padding: 7px 8px;
+  border-radius: 7px;
+  background: rgba(176, 46, 46, 0.24);
+  border: 1px solid rgba(224, 90, 90, 0.6);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.debug-failure.hidden {
+  display: none !important;
+}
+
+.debug-fail-title {
+  font-weight: 700;
+  color: #ff9f9f;
+}
+
+.debug-fail-msg {
+  color: #ffffff;
+}
+
+.debug-fail-meta {
+  font-size: 0.63rem;
+  color: #f2cfcf;
+}
+
+.debug-fail-thumb {
+  margin-top: 4px;
+  max-width: 100%;
+  max-height: 140px;
+  object-fit: contain;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+}
+
+.debug-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 210px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.debug-row {
+  display: grid;
+  grid-template-columns: 32px 1fr 24px 44px 40px;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  padding: 3px 6px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: rgba(255, 255, 255, 0.03);
+  color: #e4dac8;
+  font-family: var(--font-mono);
+  font-size: 0.64rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.debug-row:hover {
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.debug-row.is-current {
+  border-color: rgba(230, 215, 187, 0.52);
+  background: rgba(230, 215, 187, 0.12);
+}
+
+.debug-row-id {
+  font-weight: 700;
+  color: #f4efe4;
+}
+
+.debug-row-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.debug-row-par,
+.debug-row-ms {
+  text-align: right;
+  color: #a99b84;
+  font-size: 0.6rem;
+}
+
+.debug-row-badge {
+  text-align: center;
+  border-radius: 4px;
+  padding: 1px 4px;
+  font-size: 0.58rem;
+  font-weight: 700;
+}
+
+.debug-row-badge.is-pass {
+  background: rgba(37, 121, 78, 0.35);
+  color: #7ee3ad;
+}
+
+.debug-row-badge.is-fail {
+  background: rgba(176, 46, 46, 0.45);
+  color: #ffb3b3;
+}
+
+.debug-row-badge.is-running {
+  background: rgba(37, 111, 158, 0.45);
+  color: #9dd4ff;
+}
+
+.debug-row-badge.is-pending {
+  color: #8a7d68;
+}
+

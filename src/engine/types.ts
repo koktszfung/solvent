@@ -101,6 +101,28 @@ export const INK_META: Record<InkId, InkMeta> = {
   },
 };
 
+export type CornerId = 'TL' | 'TR' | 'BL' | 'BR';
+
+export interface InkCornerMeta {
+  corner: CornerId;
+  dx: -1 | 1;
+  dy: -1 | 1;
+  label: string;
+}
+
+/**
+ * Fixed global corner assignment per ink across the entire game (restored from 1f2db2f):
+ * Green = Top-Left (TL), Purple = Top-Right (TR), Orange = Bottom-Left (BL), Black = Bottom-Right (BR).
+ */
+export const INK_CORNER: Record<InkId, InkCornerMeta> = {
+  G: { corner: 'TL', dx: -1, dy: -1, label: 'Top-Left' },
+  V: { corner: 'TR', dx: 1, dy: -1, label: 'Top-Right' },
+  O: { corner: 'BL', dx: -1, dy: 1, label: 'Bottom-Left' },
+  K: { corner: 'BR', dx: 1, dy: 1, label: 'Bottom-Right' },
+};
+
+export const CORNER_INK_ORDER: readonly InkId[] = ['G', 'V', 'O', 'K'] as const;
+
 /**
  * Exact integer pigment travel speeds (cells per wash).
  * Water:   Blue ● 1 · Pink ◆ 2 · Yellow ▲ 3
