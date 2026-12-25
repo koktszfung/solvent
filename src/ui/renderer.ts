@@ -1660,7 +1660,9 @@ function drawAnimatedWash(
   step: RecordedWashStep,
   canonicalU: number,
   showLetterLabels: boolean,
-  lingerTrails = false
+  lingerTrails = false,
+  targetBoard: BoardState | null = null,
+  targetBracketAlpha = 0
 ) {
   const { gridX, gridY, gridW, gridH, cellSize } = geom;
   const frame = evaluateWashFrame(step, canonicalU);
@@ -1744,6 +1746,51 @@ function drawAnimatedWash(
   //    - Moving pigments glide as rounded swatch tiles showing their count (1..3 pips).
   //    - During the final 16% of the sweep, landing cells crossfade smoothly into their
   //      combined full-cell weighted tile so handoff to settled postWashBoard is seamless.
+  const drawSettledAnimatedCell = (
+    cellX: number,
+    cellY: number,
+    gx: number,
+    gy: number,
+    cell: CellState,
+    alpha = 1,
+    scale = 1
+  ) => {
+    const tCell =
+      targetBoard && targetBracketAlpha > 0.01
+        ? targetBoard.cells[gy * cols + gx]
+        : null;
+    const hasT = tCell !== null && cellHasAny(tCell);
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    if (scale !== 1) {
+      const cx = cellX + cellSize * 0.5;
+      const cy = cellY + cellSize * 0.5;
+      ctx.translate(cx, cy);
+      ctx.scale(scale, scale);
+      ctx.translate(-cx, -cy);
+    }
+
+    drawFullCellTile(ctx, cellX, cellY, cellSize, cell, null, showLetterLabels, {
+      drawPips: false,
+    });
+    if (hasT) {
+      drawTargetFrame(ctx, cellX, cellY, cellSize, false, targetBracketAlpha, true);
+    }
+    drawCellPips(
+      ctx,
+      cellX,
+      cellY,
+      cellSize,
+      cell,
+      hasT ? tCell : null,
+      showLetterLabels,
+      true,
+      1
+    );
+    ctx.restore();
+  };
+
   if (!frame.inSettledPhase) {
     const stationaryByCell = new Map<string, { x: number; y: number; cell: CellState }>();
     const inTransit: Array<{
@@ -1793,7 +1840,7 @@ function drawAnimatedWash(
     for (const entry of stationaryByCell.values()) {
       const cellX = gridX + entry.x * cellSize;
       const cellY = gridY + entry.y * cellSize;
-      drawFullCellTile(ctx, cellX, cellY, cellSize, entry.cell, null, showLetterLabels);
+      drawSettledAnimatedCell(cellX, cellY, entry.x, entry.y, entry.cell, 1, 1);
     }
 
     for (const ms of inTransit) {
@@ -1829,7 +1876,7 @@ function drawAnimatedWash(
       }
     }
 
-    // Smoothly fade in settled full-cell tiles as pigments arrive
+    // Smoothly fade in settled full-cell tiles (including target-hole inner rings) as pigments arrive
     if (settleBlend > 0.01) {
       for (let y = 0; y < rows; y++) {
         for (let x = 0; x < cols; x++) {
@@ -1837,10 +1884,7 @@ function drawAnimatedWash(
           if (!cellHasAny(c)) continue;
           const cellX = gridX + x * cellSize;
           const cellY = gridY + y * cellSize;
-          drawFullCellTile(ctx, cellX, cellY, cellSize, c, null, showLetterLabels, {
-            alpha: settleBlend,
-            scale: 0.96 + 0.04 * settleBlend,
-          });
+          drawSettledAnimatedCell(cellX, cellY, x, y, c, settleBlend, 0.96 + 0.04 * settleBlend);
         }
       }
     }
@@ -1851,7 +1895,7 @@ function drawAnimatedWash(
         if (!cellHasAny(c)) continue;
         const cellX = gridX + x * cellSize;
         const cellY = gridY + y * cellSize;
-        drawFullCellTile(ctx, cellX, cellY, cellSize, c, null, showLetterLabels);
+        drawSettledAnimatedCell(cellX, cellY, x, y, c, 1, 1);
       }
     }
   }
@@ -2148,7 +2192,9 @@ export function renderPaperCanvas(
         opts.animation.step,
         opts.animation.canonicalU,
         opts.showLetterLabels,
-        Boolean(perf)
+        Boolean(perf),
+        opts.targetBoard,
+        targetBracketAlpha
       );
     } else {
       drawAnimatedDropBeat(
