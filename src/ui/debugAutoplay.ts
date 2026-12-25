@@ -157,7 +157,11 @@ function summarizeBoardCells(board: BoardState): string[] {
   for (let y = 0; y < board.height; y++) {
     for (let x = 0; x < board.width; x++) {
       const c = board.cells[y * board.width + x];
-      const bits = `${c.B ? 'B' : ''}${c.P ? 'P' : ''}${c.Y ? 'Y' : ''}`;
+      const bits = [
+        c.B > 0 ? (c.B > 1 ? `B${c.B}` : 'B') : '',
+        c.P > 0 ? (c.P > 1 ? `P${c.P}` : 'P') : '',
+        c.Y > 0 ? (c.Y > 1 ? `Y${c.Y}` : 'Y') : '',
+      ].join('');
       if (bits) out.push(`${formatCoord(x, y)}:${bits}`);
     }
   }
@@ -227,14 +231,14 @@ export function createDebugAutoplayController(host: DebugAppHost): DebugAutoplay
           <span class="debug-status-pill" data-role="status">IDLE</span>
         </div>
         <div class="debug-hdr-right">
-          <span class="debug-tally" data-role="tally">0/25</span>
+          <span class="debug-tally" data-role="tally">0/${host.levels.length}</span>
           <button type="button" class="debug-icon-btn" data-role="collapse" title="Collapse/Expand">−</button>
           <button type="button" class="debug-icon-btn" data-role="close" title="Close Debug Mode">×</button>
         </div>
       </div>
       <div class="debug-body" data-role="body">
         <div class="debug-controls">
-          <button type="button" class="debug-btn debug-btn-primary" data-role="run-pause">Run All 25</button>
+          <button type="button" class="debug-btn debug-btn-primary" data-role="run-pause">Run All ${host.levels.length}</button>
           <button type="button" class="debug-btn" data-role="restart">Restart</button>
           <div class="debug-speeds" data-role="speeds"></div>
         </div>
@@ -352,7 +356,7 @@ export function createDebugAutoplayController(host: DebugAppHost): DebugAutoplay
     if (btnRunPauseEl) {
       if (status === 'running') btnRunPauseEl.textContent = 'Pause';
       else if (status === 'paused') btnRunPauseEl.textContent = 'Resume';
-      else btnRunPauseEl.textContent = 'Run All 25';
+      else btnRunPauseEl.textContent = `Run All ${host.levels.length}`;
     }
     if (jumpSelectEl && jumpSelectEl.value !== String(currentIndex)) {
       jumpSelectEl.value = String(currentIndex);

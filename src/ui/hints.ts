@@ -3,6 +3,7 @@ import {
   INK_META,
   InkId,
   LevelDef,
+  MAX_PIGMENT_COUNT,
   SOLVENT_META,
   formatCoord,
 } from '../engine/types';
@@ -22,9 +23,9 @@ export interface HintBreakdown {
   hasLateDot: boolean;
   hasUnwashedDot: boolean;
   startsWithWash: boolean;
-  usesDropOntoPigmentMerge: boolean;
-  usesWaxMerge: boolean;
-  usesEdgeMerge: boolean;
+  usesStack: boolean;
+  usesCap: boolean;
+  usesWaxCap: boolean;
 }
 
 /**
@@ -38,9 +39,9 @@ export function getHintBreakdown(level: LevelDef): HintBreakdown {
   let seenRun = false;
   let hasLateDot = false;
   let lastActionWasDot = false;
-  let usesDropOntoPigmentMerge = false;
-  let usesWaxMerge = false;
-  let usesEdgeMerge = false;
+  let usesStack = false;
+  let usesCap = false;
+  let usesWaxCap = false;
 
   const startsWithWash = sol.length > 0 && sol[0].type === 'run';
 
@@ -55,8 +56,10 @@ export function getHintBreakdown(level: LevelDef): HintBreakdown {
       const idx = act.y * board.width + act.x;
       const cell = board.cells[idx];
       for (const p of INK_META[act.ink].pigments) {
-        if (cell[p]) usesDropOntoPigmentMerge = true;
-        cell[p] = true;
+        const raw = cell[p] + 1;
+        if (raw >= 2) usesStack = true;
+        if (raw > MAX_PIGMENT_COUNT) usesCap = true;
+        cell[p] = Math.min(MAX_PIGMENT_COUNT, raw);
       }
     } else {
       runs++;
@@ -64,9 +67,10 @@ export function getHintBreakdown(level: LevelDef): HintBreakdown {
       lastActionWasDot = false;
 
       const res = simulateWash(board, act);
+      if (res.hitAnyStack) usesStack = true;
+      if (res.hitAnyCap) usesCap = true;
       for (const m of res.motions) {
-        if (m.hitMerge && m.hitWax) usesWaxMerge = true;
-        if (m.hitMerge && m.hitEdge) usesEdgeMerge = true;
+        if (m.hitCap && m.hitWax) usesWaxCap = true;
       }
       board = res.nextBoard;
     }
@@ -80,9 +84,9 @@ export function getHintBreakdown(level: LevelDef): HintBreakdown {
     hasLateDot: hasLateDot && !lastActionWasDot,
     hasUnwashedDot: lastActionWasDot,
     startsWithWash,
-    usesDropOntoPigmentMerge,
-    usesWaxMerge,
-    usesEdgeMerge,
+    usesStack,
+    usesCap,
+    usesWaxCap,
   };
 }
 
@@ -94,64 +98,56 @@ function joinNatural(items: string[]): string {
 }
 
 /**
- * Generate fresh progressive 3-stage hints directly from each level's canonical programme:
- * - Stage 1: Which bottle(s) the programme draws from (never spoils trailing drops or merging).
- * - Stage 2: Wash order & timing/technique nudge (never explains duplicate-merging before Ch. 5).
+ * Generate progressive 3-stage hints directly from each level's canonical programme:
+ * - Stage 1: Which bottle(s) the programme draws from (never spoils trailing drops or overflow).
+ * - Stage 2: Wash order & timing/technique nudge (never spoils the <=3 cap before Chapter 6).
  * - Stage 3: Complete canonical sequence at exact par.
  */
 export function buildProgressiveHints(level: LevelDef): HintStage[] {
   const sol = level.canonicalSolution;
   const info = getHintBreakdown(level);
 
-  // Stage 1 — Bottles (fresh wording, no numeric counts, no spoilers)
+  // Stage 1 — Bottles
   const inkSeq: InkId[] = [];
   for (const act of sol) {
     if (act.type === 'dot') inkSeq.push(act.ink);
   }
 
+  const uniqueInks = Array.from(new Set(inkSeq));
   let stage1Text: string;
   if (inkSeq.length === 1) {
     const name = INK_META[inkSeq[0]].name;
-    stage1Text =
-      level.printed.length > 0
-        ? `Only ${name} ink is needed alongside the printed trace.`
-        : `Reach for ${name} ink alone.`;
-  } else if (new Set(inkSeq).size === 1) {
-    const name = INK_META[inkSeq[0]].name;
-    stage1Text = `Place ${name} ink more than once.`;
+    stage1Text = `Reach for ${name} ink alone.`;
+  } else if (uniqueInks.length === 1) {
+    const name = INK_META[uniqueInks[0]].name;
+    stage1Text = `Use ${name} ink across multiple cells.`;
   } else {
-    const names = inkSeq.map((id) => INK_META[id].name);
+    const names = uniqueInks.map((id) => INK_META[id].name);
     stage1Text = `Combine ${joinNatural(names)} inks.`;
   }
 
-  // Stage 2 — Washes & Timing (NO duplicate-merging explanation before Chapter 5!)
+  // Stage 2 — Washes & Timing (no <=3 overflow hint before Chapter 6)
   const runActions = sol.filter((a) => a.type === 'run');
   const runParts = runActions.map(
     (r) => `${SOLVENT_META[r.solvent].name} ${DIR_META[r.dir].arrow}`
   );
 
   const nudges: string[] = [];
-  if (info.startsWithWash) {
-    nudges.push('Wash the printed pigment before placing your first drop.');
-  }
   if (info.hasUnwashedDot) {
     nudges.push('Leave the last drop unwashed at the end.');
-  } else if (info.hasLateDot && !info.startsWithWash) {
+  } else if (info.hasLateDot) {
     nudges.push('Add a later drop after an earlier wash has swept through.');
   }
 
-  // Duplicate-merging nudges appear ONLY from Chapter 5 onward
-  if (level.chapter >= 5) {
-    if (info.usesDropOntoPigmentMerge) {
+  if (level.chapter >= 6 && info.usesCap) {
+    if (info.usesWaxCap) {
       nudges.push(
-        level.printed.length > 0
-          ? 'Drop directly onto colour already on the sheet to absorb the duplicate pigment.'
-          : 'Drop right onto resting pigment so matching colour merges into one.'
+        'Pile matching pigment against the wax so any excess past three layers merges into three.'
       );
-    } else if (info.usesWaxMerge) {
-      nudges.push('Let matching pigments catch up and merge against the wax barrier.');
-    } else if (info.usesEdgeMerge) {
-      nudges.push('Pin matching pigments together at the paper edge so duplicates merge.');
+    } else {
+      nudges.push(
+        'Stack matching pigment onto a cell so any excess past three layers merges into three.'
+      );
     }
   }
 

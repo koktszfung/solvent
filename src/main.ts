@@ -2194,9 +2194,12 @@ function renderPigmentBudget(): void {
 function describeCellState(c: CellState): string {
   const parts: string[] = [];
   for (const p of PIGMENTS) {
-    if (c[p]) {
+    const count = c[p];
+    if (count > 0) {
       const glyph = showLetterLabels ? p : PIGMENT_META[p].symbol;
-      parts.push(`${glyph} ${PIGMENT_META[p].name}`);
+      parts.push(
+        count > 1 ? `${glyph} ${PIGMENT_META[p].name} ×${count}` : `${glyph} ${PIGMENT_META[p].name}`
+      );
     }
   }
   return parts.length > 0 ? parts.join(' + ') : 'Empty';

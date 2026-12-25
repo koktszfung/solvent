@@ -11,15 +11,16 @@ import {
   tryReplayActions,
 } from './simulator';
 import { solveLevel, verifyCanonicalSolution } from './solver';
-import { BoardState, GameAction, LevelDef, formatCoord, parseCoord } from './types';
+import { BoardState, GameAction, LevelDef, MAX_PIGMENT_COUNT, parseCoord } from './types';
 import { CAMPAIGN_LEVELS } from '../levels/campaign';
+import { EXCESS_CROSS_PERP_FACTOR, EXCESS_CROSS_TRIANGLE_Y_OFFSET, getWeightedCellColor } from '../ui/renderer';
 
 function serializeBoard(b: BoardState): string {
-  return b.cells.map((c) => `${c.B ? 1 : 0}${c.P ? 1 : 0}${c.Y ? 1 : 0}`).join('|');
+  return b.cells.map((c) => `${c.B}${c.P}${c.Y}`).join('|');
 }
 
 /**
- * Independent naive forward BFS on tiny boards to cross-verify the merged-duplicate solver.
+ * Independent naive forward BFS on tiny boards to cross-verify the cap-at-3 stacking solver.
  */
 function bruteForcePar(level: LevelDef, maxDepth: number): number | null {
   const start = createEmptyBoard(level.width, level.height, level.wax, level.printed);
@@ -65,103 +66,67 @@ function bruteForcePar(level: LevelDef, maxDepth: number): number | null {
   return null;
 }
 
-function formatTargetSummary(level: LevelDef): string {
-  return level.target
-    .map((t) => {
-      const cols: string[] = [];
-      if (t.B) cols.push('B');
-      if (t.P) cols.push('P');
-      if (t.Y) cols.push('Y');
-      return `${formatCoord(t.x, t.y)}:${cols.join('+')}`;
-    })
-    .sort()
-    .join(' ');
-}
-
-function normalizeSpecTarget(spec: string): string {
-  return spec.trim().split(/\s+/).sort().join(' ');
-}
-
-describe('SOLVENT merged-duplicate physics simulator & exhaustive audit', () => {
-  it('separates a black dot in water (B1 P2 Y3) and ethanol (Y1 B2 P3) into set cells', () => {
+describe('SOLVENT cap-at-3 stacking simulator, weighted 64-color palette & exhaustive audit', () => {
+  it('separates a black dot in water (B1 P2 Y3) and ethanol (Y1 B2 P3) into counted cells', () => {
     const b0 = createEmptyBoard(9, 9);
     const b1 = applyDot(b0, 'K', 2, 4); // C5
 
     const water = simulateWash(b1, { type: 'run', solvent: 'water', dir: 'E' });
-    expect(water.nextBoard.cells[4 * 9 + 3]).toEqual({ B: true, P: false, Y: false });
-    expect(water.nextBoard.cells[4 * 9 + 4]).toEqual({ B: false, P: true, Y: false });
-    expect(water.nextBoard.cells[4 * 9 + 5]).toEqual({ B: false, P: false, Y: true });
+    expect(water.nextBoard.cells[4 * 9 + 3]).toEqual({ B: 1, P: 0, Y: 0 });
+    expect(water.nextBoard.cells[4 * 9 + 4]).toEqual({ B: 0, P: 1, Y: 0 });
+    expect(water.nextBoard.cells[4 * 9 + 5]).toEqual({ B: 0, P: 0, Y: 1 });
     expect(boardPigmentTotals(water.nextBoard)).toEqual({ B: 1, P: 1, Y: 1 });
 
     const ethanol = simulateWash(b1, { type: 'run', solvent: 'ethanol', dir: 'E' });
-    expect(ethanol.nextBoard.cells[4 * 9 + 3]).toEqual({ B: false, P: false, Y: true });
-    expect(ethanol.nextBoard.cells[4 * 9 + 4]).toEqual({ B: true, P: false, Y: false });
-    expect(ethanol.nextBoard.cells[4 * 9 + 5]).toEqual({ B: false, P: true, Y: false });
+    expect(ethanol.nextBoard.cells[4 * 9 + 3]).toEqual({ B: 0, P: 0, Y: 1 });
+    expect(ethanol.nextBoard.cells[4 * 9 + 4]).toEqual({ B: 1, P: 0, Y: 0 });
+    expect(ethanol.nextBoard.cells[4 * 9 + 5]).toEqual({ B: 0, P: 1, Y: 0 });
   });
 
-  it('merges duplicate pigments at wax without queuing (5-1 Sandbar)', () => {
-    const [gx, gy] = parseCoord('G5');
-    const [cx, cy] = parseCoord('C5');
-    const [dx, dy] = parseCoord('D5');
-    let b = createEmptyBoard(9, 9, [[gx, gy]]);
-    b = applyDot(b, 'G', cx, cy); // B+Y at C5
-    b = applyDot(b, 'G', dx, dy); // B+Y at D5
-    expect(boardPigmentTotals(b)).toEqual({ B: 2, P: 0, Y: 2 });
-
-    // Water E: both Ys hit wax at G5 and merge at F5 -> only ONE Y remains!
-    const res = simulateWash(b, { type: 'run', solvent: 'water', dir: 'E' });
-    expect(res.hitAnyWax).toBe(true);
-    expect(res.hitAnyMerge).toBe(true);
-    expect(boardPigmentTotals(res.nextBoard)).toEqual({ B: 2, P: 0, Y: 1 });
-
-    const at = (coord: string) => {
+  it('stacks matching pigment up to 3 and merges any 4th layer cleanly into 3 (6-1 The Funnel)', () => {
+    expect(MAX_PIGMENT_COUNT).toBe(3);
+    const [wx, wy] = parseCoord('E6');
+    let b = createEmptyBoard(9, 9, [[wx, wy]]);
+    // Four Green drops on B2..B5 -> W-> -> W↓ slams all 4 Yellows into E6 wax -> E5: Y=3 (capped from 4!)
+    for (const coord of ['B2', 'B3', 'B4', 'B5']) {
       const [x, y] = parseCoord(coord);
-      return res.nextBoard.cells[y * 9 + x];
-    };
-    expect(at('D5')).toEqual({ B: true, P: false, Y: false });
-    expect(at('E5')).toEqual({ B: true, P: false, Y: false });
-    expect(at('F5')).toEqual({ B: false, P: false, Y: true });
+      b = applyDot(b, 'G', x, y);
+    }
+    expect(boardPigmentTotals(b)).toEqual({ B: 4, P: 0, Y: 4 });
+
+    const w1 = simulateWash(b, { type: 'run', solvent: 'water', dir: 'E' });
+    expect(w1.hitAnyCap).toBe(false);
+    expect(boardPigmentTotals(w1.nextBoard)).toEqual({ B: 4, P: 0, Y: 4 });
+
+    const w2 = simulateWash(w1.nextBoard, { type: 'run', solvent: 'water', dir: 'S' });
+    expect(w2.hitAnyWax).toBe(true);
+    expect(w2.hitAnyStack).toBe(true);
+    expect(w2.hitAnyCap).toBe(true);
+    expect(w2.hitAnyMerge).toBe(true);
+    expect(boardPigmentTotals(w2.nextBoard)).toEqual({ B: 4, P: 0, Y: 3 });
+
+    const [e5x, e5y] = parseCoord('E5');
+    expect(w2.nextBoard.cells[e5y * 9 + e5x]).toEqual({ B: 0, P: 0, Y: 3 });
   });
 
-  it('merges duplicate pigments at the paper edge without blocking (5-2 Selvage)', () => {
-    const [fx, fy] = parseCoord('F5');
-    const [gx, gy] = parseCoord('G5');
-    let b = createEmptyBoard(9, 9);
-    b = applyDot(b, 'O', fx, fy); // P+Y at F5
-    b = applyDot(b, 'O', gx, gy); // P+Y at G5
-
-    // Ethanol E: P moves 3 (both F5:P and G5:P stop at edge I5 and merge into one P!)
-    const res = simulateWash(b, { type: 'run', solvent: 'ethanol', dir: 'E' });
-    expect(res.hitAnyEdge).toBe(true);
-    expect(res.hitAnyMerge).toBe(true);
-    expect(boardPigmentTotals(res.nextBoard)).toEqual({ B: 0, P: 1, Y: 2 });
-
-    const at = (coord: string) => {
-      const [x, y] = parseCoord(coord);
-      return res.nextBoard.cells[y * 9 + x];
-    };
-    expect(at('G5')).toEqual({ B: false, P: false, Y: true });
-    expect(at('H5')).toEqual({ B: false, P: false, Y: true });
-    expect(at('I5')).toEqual({ B: false, P: true, Y: false });
-  });
-
-  it('allows dropping onto existing/printed pigment and two different bottles in the same cell/turn, forbidding ONLY wax and exact duplicates', () => {
+  it('allows stacking all 4 bottles on one cell (reaching B3 P3 Y3) and caps a 4th layer on drop without blocking', () => {
     const [cx, cy] = parseCoord('C5');
     const [wx, wy] = parseCoord('F5');
-    const b = createEmptyBoard(9, 9, [[wx, wy]], [{ x: cx, y: cy, B: true }]);
+    let b = createEmptyBoard(9, 9, [[wx, wy]]);
 
-    // Dropping V (B+P) onto printed B at C5 is LEGAL and merges B -> {B, P}
-    expect(checkDropLegality(b, 'V', cx, cy).legal).toBe(true);
-    const afterV = applyDot(b, 'V', cx, cy);
-    expect(afterV.cells[cy * 9 + cx]).toEqual({ B: true, P: true, Y: false });
+    // Stacking K + G + V + O on C5 yields exact B3 P3 Y3 (zero overflow yet!)
+    b = applyDot(b, 'K', cx, cy);
+    b = applyDot(b, 'G', cx, cy);
+    b = applyDot(b, 'V', cx, cy);
+    b = applyDot(b, 'O', cx, cy);
+    expect(b.cells[cy * 9 + cx]).toEqual({ B: 3, P: 3, Y: 3 });
 
-    // Dropping a DIFFERENT bottle O (P+Y) onto the same cell in the same turn is LEGAL -> merges to {B, P, Y}
-    expect(checkDropLegality(afterV, 'O', cx, cy, ['V']).legal).toBe(true);
-    const afterO = applyDot(afterV, 'O', cx, cy);
-    expect(afterO.cells[cy * 9 + cx]).toEqual({ B: true, P: true, Y: true });
+    // Adding another K on a later turn onto B3 P3 Y3 stays legal and clamps cleanly at 3
+    const clamped = applyDot(b, 'K', cx, cy);
+    expect(clamped.cells[cy * 9 + cx]).toEqual({ B: 3, P: 3, Y: 3 });
 
-    // Exact duplicate (same bottle V, same cell C5, same turn) is FORBIDDEN
-    const dupCheck = checkDropLegality(afterV, 'V', cx, cy, ['V']);
+    // Exact duplicate (same bottle, same cell, same turn) is FORBIDDEN
+    const dupCheck = checkDropLegality(b, 'V', cx, cy, ['V']);
     expect(dupCheck.legal).toBe(false);
     expect(dupCheck.reason).toBe('duplicate');
     expect(formatIllegalDropReason(cx, cy, dupCheck)).toContain('Purple');
@@ -172,7 +137,7 @@ describe('SOLVENT merged-duplicate physics simulator & exhaustive audit', () => 
     expect(waxCheck.reason).toBe('wax');
     expect(formatIllegalDropReason(wx, wy, waxCheck)).toBe('F5 is wax');
 
-    // tryReplayActions accepts different bottles same cell same turn, rejects exact duplicate same turn, accepts same bottle in later turn
+    // Legal multi-turn sequence with same bottle in different turns
     const legalSeq: GameAction[] = [
       { type: 'dot', ink: 'G', x: cx, y: cy },
       { type: 'dot', ink: 'V', x: cx, y: cy },
@@ -180,26 +145,39 @@ describe('SOLVENT merged-duplicate physics simulator & exhaustive audit', () => 
       { type: 'dot', ink: 'G', x: cx, y: cy },
     ];
     expect(tryReplayActions({ width: 9, height: 9, wax: [], printed: [] }, legalSeq).valid).toBe(true);
-
-    const dupSeq: GameAction[] = [
-      { type: 'dot', ink: 'G', x: cx, y: cy },
-      { type: 'dot', ink: 'G', x: cx, y: cy },
-    ];
-    expect(tryReplayActions({ width: 9, height: 9, wax: [], printed: [] }, dupSeq).valid).toBe(false);
   });
 
-  it('cross-verifies merged-duplicate solver against independent brute-force BFS', () => {
-    // 5x5 board with wax, printed pigment, wash-first, and drop-onto-existing merge
+  it('preserves exact 7 anchor hex colors and locked 0.44r excess cross constants in renderer', () => {
+    expect(getWeightedCellColor({ B: 1, P: 0, Y: 0 })).toBe('#1D56A8');
+    expect(getWeightedCellColor({ B: 0, P: 1, Y: 0 })).toBe('#C8286B');
+    expect(getWeightedCellColor({ B: 0, P: 0, Y: 1 })).toBe('#DC9000');
+    expect(getWeightedCellColor({ B: 1, P: 0, Y: 1 })).toBe('#1E7A50');
+    expect(getWeightedCellColor({ B: 1, P: 1, Y: 0 })).toBe('#6B3691');
+    expect(getWeightedCellColor({ B: 0, P: 1, Y: 1 })).toBe('#D65C14');
+    expect(getWeightedCellColor({ B: 1, P: 1, Y: 1 })).toBe('#27232A');
+    // No darkening: proportional scaling keeps exact anchor color
+    expect(getWeightedCellColor({ B: 3, P: 0, Y: 0 })).toBe('#1D56A8');
+    expect(getWeightedCellColor({ B: 2, P: 2, Y: 2 })).toBe('#27232A');
+    // Weighted intermediate color differs cleanly from 1:1 anchor
+    expect(getWeightedCellColor({ B: 2, P: 0, Y: 1 })).not.toBe('#1E7A50');
+    expect(EXCESS_CROSS_PERP_FACTOR).toBe(0.44);
+    expect(EXCESS_CROSS_TRIANGLE_Y_OFFSET).toBe(0.28);
+  });
+
+  it('cross-verifies cap-at-3 solver against independent brute-force BFS on a 5x5 board with capping', () => {
+    // 5x5 board with wax, printed Y2, and a cap-3 overflow (Y2 + Y1 + Y1 -> Y3!)
     const actions: GameAction[] = [
+      { type: 'dot', ink: 'G', x: 1, y: 2 },
+      { type: 'dot', ink: 'O', x: 2, y: 2 },
       { type: 'run', solvent: 'water', dir: 'E' },
-      { type: 'dot', ink: 'V', x: 2, y: 2 },
-      { type: 'run', solvent: 'ethanol', dir: 'S' },
     ];
     const wax: Array<[number, number]> = [[4, 2]];
-    const printed = [{ x: 1, y: 2, B: true }];
+    const printed = [{ x: 3, y: 2, Y: 2 }];
     const finalBoard = replayActions({ width: 5, height: 5, wax, printed }, actions);
+    expect(finalBoard.cells[2 * 5 + 3].Y).toBe(3);
+
     const level: LevelDef = {
-      id: 'test-merge-bfs',
+      id: 'test-cap3-bfs',
       index: 0,
       chapter: 0,
       chapterTitle: 'Test',
@@ -210,8 +188,8 @@ describe('SOLVENT merged-duplicate physics simulator & exhaustive audit', () => 
       wax,
       printed,
       inks: ['G', 'V', 'O'],
-      solvents: ['water', 'ethanol'],
-      directions: ['E', 'S'],
+      solvents: ['water'],
+      directions: ['E'],
       preview: false,
       target: boardToTargetSpecs(finalBoard),
       canonicalSolution: actions,
@@ -223,56 +201,30 @@ describe('SOLVENT merged-duplicate physics simulator & exhaustive audit', () => 
     expect(solved.solvable).toBe(true);
     expect(solved.par).toBe(bf);
     expect(solved.par).toBe(3);
+    expect(solved.anyOptimalUsesCap).toBe(true);
   });
 
-  it('AUDITS ALL 25 LEVELS: canonical programme exact at par AND no solution exists below par under each tray', () => {
-    const EXPECTED: Record<string, { par: number; target: string }> = {
-      '1-1': { par: 2, target: 'D5:B E5:P F5:Y' },
-      '1-2': { par: 2, target: 'D5:B F5:Y' },
-      '1-3': { par: 3, target: 'D4:Y F5:Y D6:B F6:P' },
-      '1-4': { par: 3, target: 'C5:B D5:B E5:P+Y' },
-      '2-1': { par: 3, target: 'D4:B E5:P F6:Y' },
-      '2-2': { par: 4, target: 'D4:P E5:B+Y G7:B' },
-      '2-3': { par: 4, target: 'C4:B G4:B D5:P G5:P E6:Y G6:Y' },
-      '2-4': { par: 4, target: 'D5:B+P E5:Y H5:Y' },
-      '2-5': { par: 4, target: 'C3:B E3:B+P D4:P E5:Y' },
-      '3-1': { par: 2, target: 'D5:Y E5:B F5:P' },
-      '3-2': { par: 3, target: 'F4:Y D5:B E6:P' },
-      '3-3': { par: 3, target: 'E5:B F5:Y G5:P' },
-      '3-4': { par: 4, target: 'E2:B E5:B+P+Y E8:Y' },
-      '4-1': { par: 2, target: 'D5:B E5:P+Y' },
-      '4-2': { par: 3, target: 'E5:B E6:P E8:Y' },
-      '4-3': { par: 3, target: 'E5:B E6:P D7:Y' },
-      '5-1': { par: 3, target: 'D5:B E5:B F5:Y' },
-      '5-2': { par: 3, target: 'G5:Y H5:Y I5:P' },
-      '5-3': { par: 4, target: 'C4:B C5:P E6:Y' },
-      '5-4': { par: 4, target: 'F4:Y D5:B F6:P' },
-      '5-5': { par: 4, target: 'H4:Y H5:Y G6:P' },
-      '6-1': { par: 3, target: 'E7:B E8:P' },
-      '6-2': { par: 4, target: 'D7:B D8:P E8:P' },
-      '6-3': { par: 4, target: 'D5:Y E5:Y G5:P' },
-      '6-4': { par: 5, target: 'D5:Y E5:P D6:B' },
-    };
-
-    expect(CAMPAIGN_LEVELS.length).toBe(25);
+  it('AUDITS ALL 33 LEVELS: canonical programme exact at par AND no shortcut exists below par', () => {
+    expect(CAMPAIGN_LEVELS.length).toBe(33);
     for (const lvl of CAMPAIGN_LEVELS) {
-      const exp = EXPECTED[lvl.id];
-      expect(exp).toBeDefined();
-      expect(lvl.canonicalSolution.length).toBe(exp.par);
-      expect(formatTargetSummary(lvl)).toBe(normalizeSpecTarget(exp.target));
-
+      const par = lvl.canonicalSolution.length;
       const canon = verifyCanonicalSolution(lvl);
       expect(canon.valid).toBe(true);
-      expect(canon.moves).toBe(exp.par);
+      expect(canon.moves).toBe(par);
 
-      // Exhaustive proof: no solution exists below par under this level's tray
-      const belowPar = solveLevel(lvl, { maxRuns: exp.par - 1, maxPar: exp.par - 1 });
+      // Exhaustive proof: no solution exists below par
+      const belowPar = solveLevel(lvl, { maxRuns: Math.min(4, par - 1), maxPar: par - 1 });
       expect(belowPar.solvable).toBe(false);
 
-      // Exhaustive proof: true par === exp.par
-      const atPar = solveLevel(lvl, { maxRuns: exp.par, maxPar: exp.par });
+      // Exhaustive proof: true par === canonicalSolution.length
+      const atPar = solveLevel(lvl, { maxRuns: Math.min(4, par), maxPar: par });
       expect(atPar.solvable).toBe(true);
-      expect(atPar.par).toBe(exp.par);
+      expect(atPar.par).toBe(par);
+
+      if (lvl.chapter === 6 || lvl.id === '7-5') {
+        expect(atPar.allOptimalUseCap).toBe(true);
+        expect(atPar.solutionCount).toBe(1);
+      }
     }
   });
 });

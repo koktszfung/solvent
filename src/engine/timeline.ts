@@ -7,6 +7,7 @@ import {
   INK_META,
   InkId,
   LevelDef,
+  MAX_PIGMENT_COUNT,
   PIGMENTS,
   Pigment,
   SolventId,
@@ -16,6 +17,7 @@ import {
 import {
   cellHasAny,
   checkDropLegality,
+  clampPigmentCount,
   createBoardFromLevel,
   formatIllegalDropReason,
   isLevelSolved,
@@ -57,6 +59,8 @@ export interface DropTraceSegment {
   toY: number;
   hitWax: boolean;
   hitEdge: boolean;
+  hitStack: boolean;
+  hitCap: boolean;
   hitMerge: boolean;
   actualSteps: number;
 }
@@ -765,7 +769,7 @@ export function shiftWashGate(
 }
 
 interface CellContributorSlot {
-  present: boolean;
+  count: number;
   dropIds: Set<number>;
 }
 
@@ -777,9 +781,9 @@ type CellOwnerMap = {
 
 function makeEmptyOwnerMap(): CellOwnerMap {
   return {
-    B: { present: false, dropIds: new Set<number>() },
-    P: { present: false, dropIds: new Set<number>() },
-    Y: { present: false, dropIds: new Set<number>() },
+    B: { count: 0, dropIds: new Set<number>() },
+    P: { count: 0, dropIds: new Set<number>() },
+    Y: { count: 0, dropIds: new Set<number>() },
   };
 }
 
@@ -808,9 +812,9 @@ function simulateOwnersUpToTurn(
     if (spec.x >= 0 && spec.x < width && spec.y >= 0 && spec.y < height) {
       const idx = spec.y * width + spec.x;
       if (!wax[idx]) {
-        if (spec.B) owners[idx].B.present = true;
-        if (spec.P) owners[idx].P.present = true;
-        if (spec.Y) owners[idx].Y.present = true;
+        owners[idx].B.count = clampPigmentCount(spec.B);
+        owners[idx].P.count = clampPigmentCount(spec.P);
+        owners[idx].Y.count = clampPigmentCount(spec.Y);
       }
     }
   }
@@ -826,7 +830,7 @@ function simulateOwnersUpToTurn(
       const idx = d.y * width + d.x;
       if (wax[idx]) continue;
       for (const p of INK_META[d.ink].pigments) {
-        owners[idx][p].present = true;
+        owners[idx][p].count = Math.min(MAX_PIGMENT_COUNT, owners[idx][p].count + 1);
         owners[idx][p].dropIds.add(d.id);
       }
     }
@@ -838,7 +842,8 @@ function simulateOwnersUpToTurn(
 
       for (const p of PIGMENTS) {
         const intended = pigmentSpeed(w.solvent, p);
-        const destCount = new Uint8Array(len);
+        const destSources = new Uint8Array(len);
+        const destRawSum = new Uint16Array(len);
         const pendingSegs: Array<{ seg: DropTraceSegment; destIdx: number }> = [];
 
         for (let y = 0; y < height; y++) {
@@ -846,7 +851,7 @@ function simulateOwnersUpToTurn(
             const idx = y * width + x;
             if (wax[idx]) continue;
             const slot = owners[idx][p];
-            if (!slot.present) continue;
+            if (slot.count <= 0) continue;
 
             let cx = x;
             let cy = y;
@@ -872,9 +877,10 @@ function simulateOwnersUpToTurn(
             }
 
             const destIdx = cy * width + cx;
-            destCount[destIdx]++;
+            destSources[destIdx]++;
+            destRawSum[destIdx] += slot.count;
             const dst = nextOwners[destIdx][p];
-            dst.present = true;
+            dst.count = Math.min(MAX_PIGMENT_COUNT, destRawSum[destIdx]);
             for (const id of slot.dropIds) {
               dst.dropIds.add(id);
             }
@@ -893,6 +899,8 @@ function simulateOwnersUpToTurn(
                   toY: cy,
                   hitWax,
                   hitEdge,
+                  hitStack: false,
+                  hitCap: false,
                   hitMerge: false,
                   actualSteps,
                 },
@@ -902,7 +910,13 @@ function simulateOwnersUpToTurn(
         }
 
         for (const item of pendingSegs) {
-          if (destCount[item.destIdx] > 1) {
+          if (destSources[item.destIdx] > 1) {
+            item.seg.hitStack = true;
+          }
+          if (destRawSum[item.destIdx] > MAX_PIGMENT_COUNT) {
+            item.seg.hitCap = true;
+          }
+          if (item.seg.hitStack || item.seg.hitCap) {
             item.seg.hitMerge = true;
           }
           trackedSegments.push(item.seg);

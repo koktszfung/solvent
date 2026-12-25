@@ -7,8 +7,8 @@ import {
   validateProgram,
 } from '../engine/timeline';
 
-export const STORAGE_KEY = 'solvent_save_v3';
-export const LEGACY_STORAGE_KEYS = ['solvent_save_v2', 'solvent_save_v1'] as const;
+export const STORAGE_KEY = 'solvent_save_v4';
+export const LEGACY_STORAGE_KEYS = ['solvent_save_v3', 'solvent_save_v2', 'solvent_save_v1'] as const;
 
 export interface LevelProgress {
   completed: boolean;

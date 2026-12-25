@@ -183,12 +183,18 @@ export const DIR_META: Record<
 };
 
 /**
- * Set cell state: each cell holds at most one B, one P, one Y — a set, never counts.
+ * Maximum layers of a single primary pigment per cell.
+ * Same-colour pigment beyond 3 merges cleanly into 3 (min(count, 3)).
+ */
+export const MAX_PIGMENT_COUNT = 3;
+
+/**
+ * Capped stacking cell state: each cell holds 0..3 layers of B, P, and Y.
  */
 export interface CellState {
-  B: boolean;
-  P: boolean;
-  Y: boolean;
+  B: number;
+  P: number;
+  Y: number;
 }
 
 export interface BoardState {
@@ -215,6 +221,7 @@ export type GameAction = DotAction | RunAction;
 
 export interface PigmentMotion {
   pigment: Pigment;
+  count: number;
   fromX: number;
   fromY: number;
   toX: number;
@@ -223,6 +230,11 @@ export interface PigmentMotion {
   actualSteps: number;
   hitWax: boolean;
   hitEdge: boolean;
+  /** True when >=2 separate sources of this pigment combined on the destination cell */
+  hitStack: boolean;
+  /** True when total arriving layers exceeded MAX_PIGMENT_COUNT (3) and capped to 3 */
+  hitCap: boolean;
+  /** True when either stacked or capped (used for subtle chime/ripple feedback) */
   hitMerge: boolean;
   path: Array<{ x: number; y: number }>;
 }
@@ -233,15 +245,17 @@ export interface WashResult {
   movedAny: boolean;
   hitAnyWax: boolean;
   hitAnyEdge: boolean;
+  hitAnyStack: boolean;
+  hitAnyCap: boolean;
   hitAnyMerge: boolean;
 }
 
 export interface CellPigmentSpec {
   x: number;
   y: number;
-  B?: boolean;
-  P?: boolean;
-  Y?: boolean;
+  B?: number;
+  P?: number;
+  Y?: number;
 }
 
 export type TargetCellSpec = CellPigmentSpec;

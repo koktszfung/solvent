@@ -9,9 +9,9 @@ export interface GuideMechanism {
   bodyHtml: string;
 }
 
-export const TOTAL_CHAPTERS = 6;
+export const TOTAL_CHAPTERS = 7;
 
-const ROMAN_CHAPTERS = ['', 'I', 'II', 'III', 'IV', 'V', 'VI'];
+const ROMAN_CHAPTERS = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII'];
 
 export function getChapterLevels(chapter: number): LevelDef[] {
   return CAMPAIGN_LEVELS.filter((l) => l.chapter === chapter);
@@ -19,7 +19,7 @@ export function getChapterLevels(chapter: number): LevelDef[] {
 
 /**
  * Number of levels required in `chapter` to unlock `chapter + 1`.
- * Uses a two-thirds substantial-mastery threshold (3/4, 4/5, 2/3)
+ * Uses a two-thirds substantial-mastery threshold (3/4, 4/5, 4/6)
  * so players master each mechanic without being permanently wall-blocked by one sheet.
  */
 export function requiredClearsForChapter(chapter: number): number {
@@ -96,17 +96,13 @@ export function getTotalSolvedCount(save: SaveState): number {
 }
 
 /**
- * Progress-gated Field Guide entries (Chapters 1–6) for merged-duplicate chromatography.
- * - Ch.1 teaches fixed triangle vertices and that dropping onto existing pigment is legal
- *   (without explaining duplicate destruction).
- * - Ch.5 (Tidepool) teaches merging duplicates.
- * - Ch.6 (Final Proof) introduces printed pigment where it first appears.
+ * Progress-gated Field Guide entries (Chapters 1–7) for cap-at-3 stacking chromatography.
  */
 export const GUIDE_MECHANISMS: readonly GuideMechanism[] = [
   {
     id: 'first-wash',
     unlockChapter: 1,
-    title: 'First Wash — Inks, Triangle Vertices & Wash',
+    title: 'First Wash — Inks, Color Tiles & Pips',
     bodyHtml: `
       <p>
         <strong>1. Dot Ink</strong> — tap a bottle to arm it (one-shot), then tap a cell — or
@@ -120,13 +116,12 @@ export const GUIDE_MECHANISMS: readonly GuideMechanism[] = [
         <li><strong>Orange</strong> = Pink ◆ + Yellow ▲</li>
       </ul>
       <p>
-        Every cell arranges pigments on three fixed triangle vertices: <strong>Blue ●</strong> at
-        top centre, <strong>Pink ◆</strong> at bottom left, and <strong>Yellow ▲</strong> at bottom
-        right (or <code>B</code>, <code>P</code>, <code>Y</code> at the same three vertices in
-        Letters mode). A fresh drop this turn appears as a single ink disc with cream glyphs;
-        washed pigments rest directly on the paper at their vertices. Dropping onto existing pigment
-        is legal, and different bottles may share a cell on the same turn — only repeating the
-        exact same bottle in the same cell on the same turn is disallowed.
+        Every stained cell fills completely with the exact mixture colour of its pigments, with
+        shaped pips inside (<strong>Blue ●</strong>, <strong>Pink ◆</strong>,
+        <strong>Yellow ▲</strong> — or <code>B</code>, <code>P</code>, <code>Y</code> in Letters
+        mode). Dashed outlines show missing target pips; a thin cream <code>×</code> marks an
+        extra or wrong pigment on a target. Fixed corner markers identify each bottle's origin
+        (Green TL, Purple TR, Orange BL, Black BR).
       </p>
       <p>
         <strong>2. Wash</strong> — tap an unlocked direction (<code>← ↑ ↓ →</code>) to sweep Water
@@ -136,33 +131,49 @@ export const GUIDE_MECHANISMS: readonly GuideMechanism[] = [
       </p>
       <p>
         <strong>3. Inspect &amp; Rewind</strong> — with no bottle armed, tap any pigment or drop to
-        select its timeline row, or long-press a cell to inspect its contents. Use
+        select its timeline row, or long-press a cell to inspect its composition. Use
         <code>⏪</code> Prev, <code>⏯</code> Play/Pause, <code>⏩</code> Next, or tap any turn
         header to step forward or rewind in exact reverse.
       </p>
     `,
   },
   {
-    id: 'crosswind',
+    id: 'confluence',
     unlockChapter: 2,
-    title: 'Crosswind — Two Axes & Timing',
+    title: 'Confluence — Stacking & Two Axes',
     bodyHtml: `
+      <p>
+        Dropping onto existing pigment or stacking different bottles on the same cell is legal
+        (only repeating the exact same bottle in the same cell on the same turn is disallowed).
+        When matching pigments share a cell, their pips stack side-by-side and the cell colour
+        shifts proportionally toward their weighted mixture.
+      </p>
       <p>
         Perpendicular washes separate pigments along both axes independently — read horizontal and
         vertical travel one wash at a time.
       </p>
+    `,
+  },
+  {
+    id: 'timing',
+    unlockChapter: 3,
+    title: 'Timing — Late Drops & Programme Timeline',
+    bodyHtml: `
       <p>
-        A drop placed <em>after</em> a wash misses that separation completely, and a programme may
-        even end with a trailing drop after the final wash. In the timeline, drag any drop pill
-        across a wash bar to retime it, drag a wash bar across an adjacent turn to regroup drops,
-        or drag a wash bar past a neighbour to swap wash order.
+        A drop placed <em>after</em> a wash misses that separation completely, letting early and
+        late pigments rendezvous on the same cell — and a sheet may even end with a trailing drop
+        after the final wash.
+      </p>
+      <p>
+        In the timeline, drag any drop pill across a wash bar to retime it, drag a wash bar across
+        an adjacent turn to regroup drops, or drag a wash bar past a neighbour to swap wash order.
       </p>
     `,
   },
   {
-    id: 'tincture',
-    unlockChapter: 3,
-    title: 'Tincture — Ethanol',
+    id: 'second-solvent',
+    unlockChapter: 4,
+    title: 'Second Solvent — Ethanol',
     bodyHtml: `
       <p>
         <strong>Ethanol</strong> rotates pigment travel speeds relative to Water:
@@ -180,47 +191,42 @@ export const GUIDE_MECHANISMS: readonly GuideMechanism[] = [
     `,
   },
   {
-    id: 'breakwater',
-    unlockChapter: 4,
-    title: 'Breakwater — Wax Barriers',
+    id: 'wax',
+    unlockChapter: 5,
+    title: 'Wax — Hydrophobic Barriers',
     bodyHtml: `
       <p>
         Matte gold wax tiles are sealed barriers on the paper — ink cannot be dropped on wax, and
         moving pigments cannot enter or cross it. Any pigment that meets wax or the paper edge
-        stops on the last open cell immediately before it.
+        stops dead on the last open cell immediately before it.
       </p>
     `,
   },
   {
-    id: 'tidepool',
-    unlockChapter: 5,
-    title: 'Tidepool — Merging Duplicates',
-    bodyHtml: `
-      <p>
-        Each cell holds a set of at most one Blue, one Pink, and one Yellow — never counts or
-        stacks. During a wash, pigments pass cleanly through occupied cells and through one another.
-      </p>
-      <p>
-        Whenever two pigments of the <strong>same colour</strong> coincide — landing on the same
-        cell against wax, at the paper edge, or in open paper, or when a bottle is dropped onto
-        colour already there — they <strong>merge into one</strong>. Use deliberate merges to
-        eliminate surplus duplicates.
-      </p>
-    `,
-  },
-  {
-    id: 'final-proof',
+    id: 'overflow',
     unlockChapter: 6,
-    title: 'Final Proof — Printed Pigment & Synthesis',
+    title: 'Overflow — Three-Layer Limit',
     bodyHtml: `
       <p>
-        Some sheets open with <strong>printed pigments</strong> already resting on the paper. They
-        wash just like any other pigment — you can even run a wash before placing your first drop,
-        or drop a bottle straight onto printed colour so matching pigments merge.
+        Paper holds at most <strong>three layers</strong> of each primary pigment per cell
+        (<code>0–3</code> Blue, <code>0–3</code> Pink, <code>0–3</code> Yellow).
       </p>
       <p>
-        The closing sheets bring everything together: compound inks, multi-axis timing, Water and
-        Ethanol, wax barriers, duplicate merging, and printed traces.
+        Whenever a fourth layer of the <strong>same colour</strong> arrives on a cell — piled up
+        against wax, stacked by a late drop, or caught at the edge — the excess merges cleanly into
+        <strong>three</strong>. Use deliberate overflow to shed a surplus fourth pigment while
+        keeping its companion pigment elsewhere.
+      </p>
+    `,
+  },
+  {
+    id: 'synthesis',
+    unlockChapter: 7,
+    title: 'Synthesis — Full Mastery',
+    bodyHtml: `
+      <p>
+        The closing sheets combine every technique in SOLVENT: compound inks, two-axis geometry,
+        stacking, late timing, Water and Ethanol, wax barriers, and the three-layer overflow limit.
       </p>
     `,
   },
@@ -233,7 +239,7 @@ export function buildUnlockedShortcutsHtml(highestChapter: number): string {
   parts.push('<kbd>Arrows</kbd> Wash immediately');
   parts.push('<kbd>Space</kbd> Play / Pause');
   parts.push('<kbd>[</kbd>/<kbd>]</kbd> Prev / Next moment');
-  if (highestChapter >= 3) {
+  if (highestChapter >= 4) {
     parts.push('<kbd>W</kbd>/<kbd>E</kbd> Solvent');
   }
   parts.push('<kbd>Del</kbd> Remove selected drop');

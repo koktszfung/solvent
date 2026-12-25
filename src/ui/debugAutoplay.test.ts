@@ -5,8 +5,8 @@ import { getProgramMoveCount, isProgramSolved } from '../engine/timeline';
 import { buildProgramFromActions, formatCanonicalProgramme } from './debugAutoplay';
 
 describe('Debug autoplay canonical programme builder & fixed corner geometry', () => {
-  test('builds and solves every canonical programme for all 25 levels at exact par', () => {
-    expect(CAMPAIGN_LEVELS.length).toBe(25);
+  test('builds and solves every canonical programme for all 33 levels at exact par', () => {
+    expect(CAMPAIGN_LEVELS.length).toBe(33);
     for (const lvl of CAMPAIGN_LEVELS) {
       const built = buildProgramFromActions(lvl, lvl.canonicalSolution);
       expect(built.ok).toBe(true);

@@ -4,6 +4,7 @@ import {
   INK_CORNER,
   INK_META,
   InkId,
+  MAX_PIGMENT_COUNT,
   PIGMENTS,
   PIGMENT_META,
   Pigment,
@@ -216,18 +217,117 @@ export function getRestingCornerOffset(
   };
 }
 
+const PAPER_FILL = '#F7F3EA';
+
+const ANCHOR_RGB: Record<'B' | 'P' | 'Y' | 'G' | 'V' | 'O' | 'K', readonly [number, number, number]> = {
+  B: [0x1d, 0x56, 0xa8], // #1D56A8
+  P: [0xc8, 0x28, 0x6b], // #C8286B
+  Y: [0xdc, 0x90, 0x00], // #DC9000
+  G: [0x1e, 0x7a, 0x50], // #1E7A50
+  V: [0x6b, 0x36, 0x91], // #6B3691
+  O: [0xd6, 0x5c, 0x14], // #D65C14
+  K: [0x27, 0x23, 0x2a], // #27232A
+};
+
+function srgbToLinear(c: number): number {
+  const s = c / 255;
+  return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+}
+
+function linearToSrgb(c: number): number {
+  const v = Math.max(0, Math.min(1, c));
+  const s = v <= 0.0031308 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - 0.055;
+  return Math.round(s * 255);
+}
+
 /**
- * Map a cell's merged pigment set to the exact 1f2db2f union ink disc colour:
- * Black #27232A (B+P+Y), Green #1E7A50 (B+Y), Purple #6B3691 (B+P), Orange #D65C14 (P+Y).
+ * 64-color weighted barycentric pigment mixer (counts 0..3 per primary, NO darkening).
+ * Symmetrically decomposes (B, P, Y) into exact weights over the 7 anchor inks (K, G, V, O, B, P, Y)
+ * and averages in linear RGB so all 7 base states preserve their exact hex codes.
  */
+export function getWeightedCellColor(cell: CellState): string {
+  const b = Math.max(0, Math.min(MAX_PIGMENT_COUNT, cell.B));
+  const p = Math.max(0, Math.min(MAX_PIGMENT_COUNT, cell.P));
+  const y = Math.max(0, Math.min(MAX_PIGMENT_COUNT, cell.Y));
+  if (b === 0 && p === 0 && y === 0) return PAPER_FILL;
+
+  const k = Math.min(b, p, y);
+  const rb = b - k;
+  const rp = p - k;
+  const ry = y - k;
+  const g = Math.min(rb, ry);
+  const v = Math.min(rb, rp);
+  const o = Math.min(rp, ry);
+  const weights: Record<keyof typeof ANCHOR_RGB, number> = {
+    K: k,
+    G: g,
+    V: v,
+    O: o,
+    B: rb - g - v,
+    P: rp - v - o,
+    Y: ry - g - o,
+  };
+
+  let lr = 0;
+  let lg = 0;
+  let lb = 0;
+  let sum = 0;
+  for (const key of ['K', 'G', 'V', 'O', 'B', 'P', 'Y'] as const) {
+    const w = weights[key];
+    if (w <= 0) continue;
+    const [r, gr, bl] = ANCHOR_RGB[key];
+    lr += w * srgbToLinear(r);
+    lg += w * srgbToLinear(gr);
+    lb += w * srgbToLinear(bl);
+    sum += w;
+  }
+  if (sum <= 0) return PAPER_FILL;
+  const r = linearToSrgb(lr / sum);
+  const gr = linearToSrgb(lg / sum);
+  const bl = linearToSrgb(lb / sum);
+  return (
+    '#' +
+    r.toString(16).padStart(2, '0') +
+    gr.toString(16).padStart(2, '0') +
+    bl.toString(16).padStart(2, '0')
+  ).toUpperCase();
+}
+
+/** Alias kept for compatibility with callers referencing union color. */
 export function getUnionDiscColor(cell: CellState): string {
-  if (cell.B && cell.P && cell.Y) return UNION_DISC_COLORS.K;
-  if (cell.B && cell.Y) return UNION_DISC_COLORS.G;
-  if (cell.B && cell.P) return UNION_DISC_COLORS.V;
-  if (cell.P && cell.Y) return UNION_DISC_COLORS.O;
-  if (cell.B) return PIGMENT_META.B.color;
-  if (cell.P) return PIGMENT_META.P.color;
-  return PIGMENT_META.Y.color;
+  return getWeightedCellColor(cell);
+}
+
+/**
+ * Exact pip geometry matching our locked 37px visual specimen:
+ * - Circle (B): radius r
+ * - Diamond (P): d = r * 1.15
+ * - Triangle (Y): h = r * 1.04, half-base = h * 1.12, base-y = +h * 0.86
+ */
+function tracePipPath(
+  ctx: CanvasRenderingContext2D,
+  shape: 'circle' | 'diamond' | 'triangle',
+  cx: number,
+  cy: number,
+  r: number
+) {
+  ctx.beginPath();
+  if (shape === 'circle') {
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  } else if (shape === 'diamond') {
+    const d = r * 1.15;
+    ctx.moveTo(cx, cy - d);
+    ctx.lineTo(cx + d, cy);
+    ctx.lineTo(cx, cy + d);
+    ctx.lineTo(cx - d, cy);
+    ctx.closePath();
+  } else {
+    const h = r * 1.04;
+    ctx.moveTo(cx, cy - h);
+    ctx.lineTo(cx + h * 1.12, cy + h * 0.86);
+    ctx.lineTo(cx - h * 1.12, cy + h * 0.86);
+    ctx.closePath();
+  }
 }
 
 function drawShape(
@@ -238,25 +338,128 @@ function drawShape(
   r: number,
   mode: 'fill' | 'stroke'
 ) {
-  ctx.beginPath();
-  if (shape === 'circle') {
-    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-  } else if (shape === 'diamond') {
-    const d = r * 1.18;
-    ctx.moveTo(cx, cy - d);
-    ctx.lineTo(cx + d, cy);
-    ctx.lineTo(cx, cy + d);
-    ctx.lineTo(cx - d, cy);
-    ctx.closePath();
-  } else {
-    const h = r * 1.15;
-    ctx.moveTo(cx, cy - h);
-    ctx.lineTo(cx + h * 1.05, cy + h * 0.85);
-    ctx.lineTo(cx - h * 1.05, cy + h * 0.85);
-    ctx.closePath();
-  }
+  tracePipPath(ctx, shape, cx, cy, r);
   if (mode === 'fill') ctx.fill();
   else ctx.stroke();
+}
+
+/**
+ * Exact analytical ray-segment intersection returning hit distance `t` and outward unit normal `(nx, ny)`.
+ */
+function raySegmentHit(
+  ox: number,
+  oy: number,
+  ux: number,
+  uy: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number
+): { t: number; nx: number; ny: number } | null {
+  const sx = bx - ax;
+  const sy = by - ay;
+  const denom = ux * sy - uy * sx;
+  if (Math.abs(denom) < 1e-9) return null;
+  const t = ((ax - ox) * sy - (ay - oy) * sx) / denom;
+  const u = ((ax - ox) * uy - (ay - oy) * ux) / denom;
+  if (t <= 0 || u < -1e-6 || u > 1 + 1e-6) return null;
+  const len = Math.hypot(sx, sy);
+  let nx = sy / len;
+  let ny = -sx / len;
+  if (nx * ux + ny * uy < 0) {
+    nx = -nx;
+    ny = -ny;
+  }
+  return { t, nx, ny };
+}
+
+/**
+ * Compute exact ray tip for pigment `p` (solid pip radius `R = 0.95 * r`) so the perpendicular
+ * distance from the cut shape edge to the tip equals `perpDist` (locked at `0.44 * r`).
+ */
+function computeEqualPerpRayTip(
+  p: Pigment,
+  cx: number,
+  cy: number,
+  xcy: number,
+  r: number,
+  ux: number,
+  uy: number,
+  perpDist: number
+): { x: number; y: number } {
+  const R = r * 0.95;
+  if (p === 'B') {
+    const tTip = R + perpDist;
+    return { x: cx + ux * tTip, y: xcy + uy * tTip };
+  }
+  let verts: Array<[number, number]>;
+  if (p === 'P') {
+    const d = R * 1.15;
+    verts = [
+      [cx, cy - d],
+      [cx + d, cy],
+      [cx, cy + d],
+      [cx - d, cy],
+    ];
+  } else {
+    const h = R * 1.04;
+    verts = [
+      [cx, cy - h],
+      [cx + h * 1.12, cy + h * 0.86],
+      [cx - h * 1.12, cy + h * 0.86],
+    ];
+  }
+  let best: { t: number; nx: number; ny: number } | null = null;
+  for (let i = 0; i < verts.length; i++) {
+    const [ax, ay] = verts[i];
+    const [bx, by] = verts[(i + 1) % verts.length];
+    const hit = raySegmentHit(cx, xcy, ux, uy, ax, ay, bx, by);
+    if (hit && (!best || hit.t < best.t)) best = hit;
+  }
+  if (!best) return { x: cx + ux * R, y: xcy + uy * R };
+  const uDotN = Math.max(0.25, ux * best.nx + uy * best.ny);
+  const tTip = best.t + perpDist / uDotN;
+  return { x: cx + ux * tTip, y: xcy + uy * tTip };
+}
+
+/**
+ * Locked pure cream × cutout (stroke 1.15/37 * s, equal perpendicular overhang d = 0.44 * r,
+ * lowered centroid +0.28 * r for Yellow triangle).
+ */
+export const EXCESS_CROSS_PERP_FACTOR = 0.44;
+export const EXCESS_CROSS_TRIANGLE_Y_OFFSET = 0.28;
+
+function drawEqualPerpCross(
+  ctx: CanvasRenderingContext2D,
+  p: Pigment,
+  cx: number,
+  cy: number,
+  r: number,
+  cellSize: number
+) {
+  const xcy = p === 'Y' ? cy + r * EXCESS_CROSS_TRIANGLE_Y_OFFSET : cy;
+  const perpDist = r * EXCESS_CROSS_PERP_FACTOR;
+  const inv = Math.SQRT1_2;
+  const dirs: Array<[number, number]> = [
+    [-inv, -inv],
+    [inv, inv],
+    [inv, -inv],
+    [-inv, inv],
+  ];
+  const tips = dirs.map(([ux, uy]) => computeEqualPerpRayTip(p, cx, cy, xcy, r, ux, uy, perpDist));
+
+  ctx.save();
+  ctx.strokeStyle = CREAM_GLYPH_COLOR;
+  ctx.lineWidth = (1.15 / 37) * cellSize;
+  ctx.lineCap = 'round';
+  ctx.setLineDash([]);
+  ctx.beginPath();
+  ctx.moveTo(tips[0].x, tips[0].y);
+  ctx.lineTo(tips[1].x, tips[1].y);
+  ctx.moveTo(tips[2].x, tips[2].y);
+  ctx.lineTo(tips[3].x, tips[3].y);
+  ctx.stroke();
+  ctx.restore();
 }
 
 function roundRectPath(
@@ -346,11 +549,11 @@ function drawBannedCellHatch(ctx: CanvasRenderingContext2D, x: number, y: number
   ctx.rect(rx, ry, rw, rh);
   ctx.clip();
 
-  ctx.fillStyle = 'rgba(136, 78, 58, 0.06)';
+  ctx.fillStyle = 'rgba(136, 78, 58, 0.08)';
   ctx.fillRect(rx, ry, rw, rh);
 
-  ctx.strokeStyle = 'rgba(136, 70, 52, 0.34)';
-  ctx.lineWidth = 1.15;
+  ctx.strokeStyle = 'rgba(136, 70, 52, 0.42)';
+  ctx.lineWidth = 1.2;
   const step = Math.max(5.5, s * 0.175);
   for (let d = -rh; d < rw + rh; d += step) {
     ctx.beginPath();
@@ -361,29 +564,218 @@ function drawBannedCellHatch(ctx: CanvasRenderingContext2D, x: number, y: number
   ctx.restore();
 }
 
+type PipStatus = 'filled' | 'missing' | 'excess';
+
 /**
- * Exact 1f2db2f pigment spot / blended union disc — used identically for BOTH fresh drops
- * AND washed-in / printed cells (fixed corner markers identify fresh drops):
- * - 1 pigment: full-size centred radial-gradient bloom (r = 0.305 * s) with stroke ring & cream glyph/letter.
- * - 2–3 pigments: full-size blended union disc (r = 0.31 * s) in exact old colours
- *   (#27232A / #1E7A50 / #6B3691 / #D65C14), top-left highlight, cream-halo pips
- *   (2 pips side-by-side, 3 pips in a triangle), or compact letter code in Letters mode.
+ * Draw one color pip using the locked outside-to-inside layer stack:
+ * - missing (target empty): cell color -> cream outline -> target color dashed outline -> cream fill
+ * - filled (target filled / live): cell color -> cream outline -> target color fill
+ * - excess (wrong / unwanted extra): filled layers + pure cream × cutout (0.44r perp overhang)
  */
-function drawLiveCellSpot(
+function drawColorPip(
   ctx: CanvasRenderingContext2D,
+  p: Pigment,
+  status: PipStatus,
   cx: number,
   cy: number,
-  s: number,
-  cell: CellState,
-  showLetterLabels: boolean,
-  alpha = 1,
-  scale = 1,
-  dryAmount = 0
+  r: number,
+  cellSize: number,
+  onColor: boolean,
+  showLetterLabels: boolean
 ) {
-  const present = PIGMENTS.filter((p) => cell[p]);
-  if (present.length === 0) return;
+  const meta = PIGMENT_META[p];
+  const col = meta.color;
+  const scaleUnit = cellSize / 37;
 
+  ctx.save();
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+
+  if (showLetterLabels && cellSize >= 20) {
+    const fontSize = Math.max(7.8, Math.round(r * 2.15));
+    ctx.font = `800 ${fontSize}px "JetBrains Mono", monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    if (status === 'missing') {
+      const boxR = r * 1.02;
+      const bg = onColor ? CREAM_GLYPH_COLOR : PAPER_FILL;
+      roundRectPath(ctx, cx - boxR, cy - boxR, boxR * 2, boxR * 2, Math.max(2, boxR * 0.35));
+      ctx.fillStyle = bg;
+      ctx.fill();
+      ctx.strokeStyle = bg;
+      ctx.lineWidth = 1.8 * scaleUnit;
+      ctx.stroke();
+
+      roundRectPath(ctx, cx - boxR * 0.94, cy - boxR * 0.94, boxR * 1.88, boxR * 1.88, Math.max(1.8, boxR * 0.32));
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 1.1 * scaleUnit;
+      ctx.setLineDash([1.8 * scaleUnit, 1.25 * scaleUnit]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.fillStyle = p === 'Y' ? '#9A5B00' : col;
+      ctx.fillText(p, cx, cy + 0.5);
+    } else {
+      if (onColor) {
+        ctx.lineWidth = Math.max(2.4, 2.5 * scaleUnit);
+        ctx.strokeStyle = CREAM_GLYPH_COLOR;
+        ctx.strokeText(p, cx, cy + 0.5);
+      }
+      ctx.fillStyle = p === 'Y' ? '#B37000' : col;
+      ctx.fillText(p, cx, cy + 0.5);
+
+      if (status === 'excess') {
+        const s = r * 1.12;
+        ctx.strokeStyle = CREAM_GLYPH_COLOR;
+        ctx.lineWidth = 1.15 * scaleUnit;
+        ctx.beginPath();
+        ctx.moveTo(cx - s, cy - s);
+        ctx.lineTo(cx + s, cy + s);
+        ctx.moveTo(cx + s, cy - s);
+        ctx.lineTo(cx - s, cy + s);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+    return;
+  }
+
+  if (status === 'missing') {
+    const bg = onColor ? CREAM_GLYPH_COLOR : PAPER_FILL;
+    // 1. Cream outline halo + cream fill
+    tracePipPath(ctx, meta.shape, cx, cy, r * 0.92);
+    ctx.fillStyle = bg;
+    ctx.fill();
+    if (onColor) {
+      ctx.strokeStyle = bg;
+      ctx.lineWidth = 2.1 * scaleUnit;
+      ctx.stroke();
+    }
+    // 2. Target color dashed outline over cream fill
+    tracePipPath(ctx, meta.shape, cx, cy, r * 0.9);
+    ctx.fillStyle = bg;
+    ctx.fill();
+    ctx.strokeStyle = col;
+    ctx.lineWidth = 1.15 * scaleUnit;
+    ctx.setLineDash([1.8 * scaleUnit, 1.25 * scaleUnit]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+    return;
+  }
+
+  // filled or excess: cell color -> cream outline -> target color fill
+  if (onColor) {
+    tracePipPath(ctx, meta.shape, cx, cy, r * 0.95);
+    ctx.fillStyle = CREAM_GLYPH_COLOR;
+    ctx.fill();
+    ctx.strokeStyle = CREAM_GLYPH_COLOR;
+    ctx.lineWidth = 2.0 * scaleUnit;
+    ctx.stroke();
+  }
+  tracePipPath(ctx, meta.shape, cx, cy, r * 0.95);
+  ctx.fillStyle = col;
+  ctx.fill();
+
+  if (status === 'excess') {
+    drawEqualPerpCross(ctx, p, cx, cy, r, cellSize);
+  }
+  ctx.restore();
+}
+
+/**
+ * Draw the 3-lane horizontal shaped pips for a cell (comparing `live` against optional `target`).
+ */
+function drawCellPips(
+  ctx: CanvasRenderingContext2D,
+  cellX: number,
+  cellY: number,
+  s: number,
+  live: CellState,
+  target: CellState | null,
+  showLetterLabels: boolean,
+  onColor: boolean,
+  alpha = 1
+) {
+  const hasTarget = target !== null && cellHasAny(target);
+  const activeRows = PIGMENTS.filter((k) => live[k] > 0 || (hasTarget && target![k] > 0));
+  if (activeRows.length === 0 || alpha <= 0.01) return;
+
+  const rowCount = activeRows.length;
+  const rowYs =
+    rowCount === 1
+      ? [cellY + (18.5 / 37) * s]
+      : rowCount === 2
+        ? [cellY + (12.4 / 37) * s, cellY + (24.6 / 37) * s]
+        : [cellY + (8.6 / 37) * s, cellY + (18.5 / 37) * s, cellY + (28.4 / 37) * s];
+
+  const baseR =
+    rowCount === 1 ? (4.0 / 37) * s : rowCount === 2 ? (3.55 / 37) * s : (3.2 / 37) * s;
+  const stepX =
+    rowCount === 1 ? (10.2 / 37) * s : rowCount === 2 ? (9.5 / 37) * s : (9.0 / 37) * s;
+
+  ctx.save();
+  ctx.globalAlpha *= alpha;
+
+  activeRows.forEach((k, rowIdx) => {
+    const cy = rowYs[rowIdx];
+    const lv = live[k];
+    const tv = hasTarget ? target![k] : lv;
+    const totalSlots = Math.max(lv, tv);
+    const hasExcessInRow = hasTarget && lv > tv;
+    // Slightly fuller iconic pip when a single non-excess pigment sits alone in the cell
+    const r = rowCount === 1 && totalSlots === 1 && !hasExcessInRow ? (5.2 / 37) * s : baseR;
+
+    for (let i = 0; i < totalSlots; i++) {
+      const cx = cellX + s * 0.5 + (i - (totalSlots - 1) / 2) * stepX;
+      let status: PipStatus = 'filled';
+      if (hasTarget) {
+        if (i < Math.min(lv, tv)) status = 'filled';
+        else if (i < tv) status = 'missing';
+        else status = 'excess';
+      }
+      drawColorPip(ctx, k, status, cx, cy, r, s, onColor, showLetterLabels);
+    }
+  });
+
+  ctx.restore();
+}
+
+/**
+ * Draw a full-cell weighted color swatch + 3-lane shaped pips (replaces old circle/disc rendering).
+ * Used for static cells, drop beats, bottle drag previews, and animated wash tiles.
+ */
+function drawFullCellTile(
+  ctx: CanvasRenderingContext2D,
+  cellX: number,
+  cellY: number,
+  s: number,
+  live: CellState,
+  target: CellState | null,
+  showLetterLabels: boolean,
+  opts: {
+    alpha?: number;
+    scale?: number;
+    dryAmount?: number;
+    roundedTile?: boolean;
+    drawPips?: boolean;
+  } = {}
+) {
+  const {
+    alpha = 1,
+    scale = 1,
+    dryAmount = 0,
+    roundedTile = false,
+    drawPips = true,
+  } = opts;
+  const hasLive = cellHasAny(live);
+  if (!hasLive && !(target && cellHasAny(target))) return;
+
+  const cx = cellX + s * 0.5;
+  const cy = cellY + s * 0.5;
   const dry = Math.max(0, Math.min(1, dryAmount));
+
   ctx.save();
   ctx.globalAlpha = alpha;
   if (scale !== 1) {
@@ -392,256 +784,36 @@ function drawLiveCellSpot(
     ctx.translate(-cx, -cy);
   }
 
-  if (present.length === 1) {
-    const p = present[0];
-    const meta = PIGMENT_META[p];
-
-    // Exact 1f2db2f centred radial-gradient bloom
-    const bloomR = s * (0.305 - dry * 0.012);
-    const grad = ctx.createRadialGradient(cx, cy, bloomR * 0.15, cx, cy, bloomR);
-    grad.addColorStop(0, meta.color);
-    grad.addColorStop(0.74 + dry * 0.16, meta.color);
-    grad.addColorStop(1, dry > 0.5 ? meta.strokeColor : meta.lightFill);
-
-    ctx.beginPath();
-    ctx.arc(cx, cy, bloomR, 0, Math.PI * 2);
-    ctx.fillStyle = grad;
-    ctx.fill();
-
-    // Crisp edge stroke ring
-    ctx.beginPath();
-    ctx.arc(cx, cy, s * (0.285 - dry * 0.004), 0, Math.PI * 2);
-    ctx.strokeStyle = dry > 0.45 ? meta.deepColor : meta.strokeColor;
-    ctx.lineWidth = Math.max(0.9, s * 0.032) + dry * 0.7;
-    ctx.stroke();
-
-    if (showLetterLabels && s >= 20) {
-      const fontSize = Math.max(12, Math.round(s * 0.36));
-      ctx.font = `700 ${fontSize}px "JetBrains Mono", monospace`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.lineWidth = 2.6;
-      ctx.strokeStyle = meta.deepColor;
-      ctx.strokeText(p, cx, cy + 0.5);
-      ctx.fillStyle = CREAM_GLYPH_COLOR;
-      ctx.fillText(p, cx, cy + 0.5);
-    } else {
-      ctx.fillStyle = CREAM_GLYPH_COLOR;
-      drawShape(ctx, meta.shape, cx, cy, s * 0.108, 'fill');
-    }
-  } else {
-    const blend = getUnionDiscColor(cell);
-    const baseR = s * (0.31 - dry * 0.008);
-
-    const grad = ctx.createRadialGradient(
-      cx - baseR * 0.15,
-      cy - baseR * 0.15,
-      2,
-      cx,
-      cy,
-      baseR
-    );
-    grad.addColorStop(0, blend);
-    grad.addColorStop(0.84 + dry * 0.12, blend);
-    grad.addColorStop(1, dry > 0.5 ? blend : 'rgba(35, 31, 38, 0.16)');
-
-    ctx.beginPath();
-    ctx.arc(cx, cy, baseR, 0, Math.PI * 2);
-    ctx.fillStyle = grad;
-    ctx.fill();
-
-    if (dry > 0.05) {
-      ctx.beginPath();
-      ctx.arc(cx, cy, baseR, 0, Math.PI * 2);
-      ctx.strokeStyle = 'rgba(26, 20, 18, 0.55)';
-      ctx.globalAlpha = alpha * dry * 0.75;
-      ctx.lineWidth = 1.25;
+  if (hasLive) {
+    const fillHex = getWeightedCellColor(live);
+    if (roundedTile) {
+      // Soft rounded swatch tile during wash glide transit
+      const inset = s * 0.1;
+      const rw = s - inset * 2;
+      const rad = Math.max(4, s * 0.18);
+      roundRectPath(ctx, cellX + inset, cellY + inset, rw, rw, rad);
+      ctx.fillStyle = fillHex;
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.16)';
+      ctx.lineWidth = 1;
       ctx.stroke();
-      ctx.globalAlpha = alpha;
-    }
-
-    // Exact 1f2db2f top-left specular highlight
-    ctx.beginPath();
-    ctx.arc(cx - baseR * 0.28, cy - baseR * 0.28, baseR * 0.16, 0, Math.PI * 2);
-    ctx.fillStyle = `rgba(255, 255, 255, ${0.22 * (1 - dry * 0.55)})`;
-    ctx.fill();
-
-    if (showLetterLabels && s >= 20) {
-      const code = present.join('');
-      const fontSize = Math.max(9.5, Math.round(s * (code.length >= 3 ? 0.22 : 0.27)));
-      ctx.font = `700 ${fontSize}px "JetBrains Mono", monospace`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.lineWidth = 2.6;
-      ctx.strokeStyle = 'rgba(24, 20, 26, 0.85)';
-      ctx.strokeText(code, cx, cy + 0.5);
-      ctx.fillStyle = CREAM_GLYPH_COLOR;
-      ctx.fillText(code, cx, cy + 0.5);
     } else {
-      // Exact 1f2db2f pip layout: 2 pips side-by-side, 3 pips in a triangle
-      const orbit = present.length === 2 ? s * 0.125 : s * 0.145;
-      const pipR = present.length === 2 ? s * 0.102 : s * 0.088;
-      present.forEach((p, idx) => {
-        const meta = PIGMENT_META[p];
-        const angle =
-          present.length === 2
-            ? idx === 0
-              ? Math.PI
-              : 0
-            : -Math.PI / 2 + idx * ((Math.PI * 2) / 3);
-        const px = cx + Math.cos(angle) * orbit;
-        const py = cy + Math.sin(angle) * orbit;
+      // Full-cell square swatch fill (exact weighted 64-color mixture, zero darkening)
+      ctx.fillStyle = fillHex;
+      ctx.fillRect(cellX + 0.5, cellY + 0.5, s - 1, s - 1);
 
-        ctx.beginPath();
-        ctx.arc(px, py, pipR + 1.4, 0, Math.PI * 2);
-        ctx.fillStyle = CREAM_GLYPH_COLOR;
-        ctx.fill();
-
-        ctx.fillStyle = meta.color;
-        drawShape(ctx, meta.shape, px, py, pipR * 0.92, 'fill');
-      });
+      // Subtle crisp grid edge seam (gently sharpens on Finish Replay dry)
+      ctx.strokeStyle =
+        dry > 0.2 ? `rgba(28, 22, 18, ${0.14 + dry * 0.16})` : 'rgba(0, 0, 0, 0.14)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(cellX + 0.5, cellY + 0.5, s - 1, s - 1);
     }
   }
 
-  ctx.restore();
-}
-
-/**
- * Draw hollow wanted target glyphs inside an EMPTY target cell (exact 1f2db2f layout:
- * 1 centred, 2 side-by-side, 3 in a triangle).
- */
-function drawEmptyTargetGlyphs(
-  ctx: CanvasRenderingContext2D,
-  cx: number,
-  cy: number,
-  s: number,
-  target: CellState,
-  showLetterLabels: boolean,
-  alpha = 1
-) {
-  const wanted = PIGMENTS.filter((p) => target[p]);
-  if (wanted.length === 0 || alpha <= 0.01) return;
-
-  ctx.save();
-  if (wanted.length === 1) {
-    const p = wanted[0];
-    const meta = PIGMENT_META[p];
-    const strokeCol = p === 'Y' ? '#B57000' : meta.color;
-    if (showLetterLabels && s >= 20) {
-      const fontSize = Math.max(12, Math.round(s * 0.36));
-      ctx.globalAlpha = 0.95 * alpha;
-      ctx.font = `700 ${fontSize}px "JetBrains Mono", monospace`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.lineWidth = 2.6;
-      ctx.strokeStyle = 'rgba(250, 247, 240, 0.95)';
-      ctx.strokeText(p, cx, cy + 0.5);
-      ctx.fillStyle = p === 'Y' ? '#9A5B00' : meta.deepColor;
-      ctx.fillText(p, cx, cy + 0.5);
-    } else {
-      const r = Math.max(3.6, s * 0.135);
-      ctx.fillStyle = meta.color;
-      ctx.globalAlpha = 0.18 * alpha;
-      drawShape(ctx, meta.shape, cx, cy, r, 'fill');
-      ctx.globalAlpha = 0.9 * alpha;
-      ctx.strokeStyle = strokeCol;
-      ctx.lineWidth = Math.max(1.55, s * 0.045);
-      drawShape(ctx, meta.shape, cx, cy, r, 'stroke');
-    }
-  } else {
-    const orbit = wanted.length === 2 ? s * 0.16 : s * 0.175;
-    const shapeR = wanted.length === 2 ? s * 0.105 : s * 0.092;
-    const letterSize = Math.max(9.5, Math.round(s * (wanted.length === 2 ? 0.27 : 0.23)));
-    wanted.forEach((p, idx) => {
-      const meta = PIGMENT_META[p];
-      const strokeCol = p === 'Y' ? '#B57000' : meta.color;
-      const angle =
-        wanted.length === 2
-          ? idx === 0
-            ? Math.PI
-            : 0
-          : -Math.PI / 2 + idx * ((Math.PI * 2) / 3);
-      const gx = cx + Math.cos(angle) * orbit;
-      const gy = cy + Math.sin(angle) * orbit;
-      if (showLetterLabels && s >= 20) {
-        ctx.globalAlpha = 0.95 * alpha;
-        ctx.font = `700 ${letterSize}px "JetBrains Mono", monospace`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.lineWidth = 2.4;
-        ctx.strokeStyle = 'rgba(250, 247, 240, 0.95)';
-        ctx.strokeText(p, gx, gy + 0.5);
-        ctx.fillStyle = p === 'Y' ? '#9A5B00' : meta.deepColor;
-        ctx.fillText(p, gx, gy + 0.5);
-      } else {
-        ctx.fillStyle = meta.color;
-        ctx.globalAlpha = 0.18 * alpha;
-        drawShape(ctx, meta.shape, gx, gy, shapeR, 'fill');
-        ctx.globalAlpha = 0.9 * alpha;
-        ctx.strokeStyle = strokeCol;
-        ctx.lineWidth = Math.max(1.45, s * 0.042);
-        drawShape(ctx, meta.shape, gx, gy, shapeR, 'stroke');
-      }
-    });
+  if (drawPips) {
+    drawCellPips(ctx, cellX, cellY, s, live, target, showLetterLabels, hasLive, 1);
   }
-  ctx.restore();
-}
 
-/**
- * Draw compact cream-haloed hollow missing-pigment badges along the bottom edge of a partial
- * target cell when a full-size live spot is already drawn inside, so partial targets remain
- * readable at a glance without shrinking the live disc.
- */
-function drawTargetMissingBadges(
-  ctx: CanvasRenderingContext2D,
-  cx: number,
-  cy: number,
-  s: number,
-  missing: readonly Pigment[],
-  showLetterLabels: boolean,
-  alpha = 1
-) {
-  if (missing.length === 0 || alpha <= 0.01) return;
-  const r = Math.max(3.6, s * 0.105);
-  const gap = r * 2.15;
-  const startX = cx - ((missing.length - 1) * gap) / 2;
-  const by = cy + s * 0.305;
-
-  ctx.save();
-  missing.forEach((p, idx) => {
-    const meta = PIGMENT_META[p];
-    const strokeCol = p === 'Y' ? '#B57000' : meta.color;
-    const bx = startX + idx * gap;
-
-    ctx.globalAlpha = 0.98 * alpha;
-    ctx.beginPath();
-    ctx.arc(bx, by, r + 1.5, 0, Math.PI * 2);
-    ctx.fillStyle = CREAM_GLYPH_COLOR;
-    ctx.fill();
-
-    if (showLetterLabels) {
-      ctx.strokeStyle = strokeCol;
-      ctx.lineWidth = 1.15;
-      ctx.setLineDash([1.8, 1.4]);
-      ctx.stroke();
-      ctx.setLineDash([]);
-
-      ctx.font = `700 ${Math.max(7.2, Math.round(r * 1.6))}px "JetBrains Mono", monospace`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillStyle = p === 'Y' ? '#9A5B00' : meta.deepColor;
-      ctx.fillText(p, bx, by + 0.5);
-    } else {
-      ctx.fillStyle = meta.color;
-      ctx.globalAlpha = 0.16 * alpha;
-      drawShape(ctx, meta.shape, bx, by, r * 0.85, 'fill');
-
-      ctx.globalAlpha = 0.96 * alpha;
-      ctx.strokeStyle = strokeCol;
-      ctx.lineWidth = 1.35;
-      drawShape(ctx, meta.shape, bx, by, r * 0.85, 'stroke');
-    }
-  });
   ctx.restore();
 }
 
@@ -806,9 +978,10 @@ function drawCornerBrackets(
 }
 
 /**
- * Draw target cell frame (always outermost among board elements and full opacity):
- * - Unmatched: 1f2db2f dashed inner frame + crisp #685D4E L-corner brackets
- * - Matched: solid #25794E rounded frame + soft emerald wash
+ * Draw target cell frame (drawn over any full-cell color fill and under pips/corner markers):
+ * - Unmatched on colored tile: crisp cream corner brackets
+ * - Unmatched on blank paper: subtle dashed guide + warm charcoal-umber #685D4E corner brackets
+ * - Matched: crisp emerald #25794E outer border (+ cream inner keyline on colored tile)
  */
 function drawTargetFrame(
   ctx: CanvasRenderingContext2D,
@@ -816,54 +989,84 @@ function drawTargetFrame(
   y: number,
   s: number,
   matched: boolean,
-  opacityScale: number
+  opacityScale: number,
+  onColor = false
 ) {
   if (opacityScale <= 0.01) return;
 
-  const pad = Math.max(2.6, s * 0.088);
-  const rx = x + pad;
-  const ry = y + pad;
-  const box = s - pad * 2;
-  const rad = Math.max(3.5, s * 0.115);
+  const scaleUnit = s / 37;
   const cx = x + s * 0.5;
   const cy = y + s * 0.5;
 
   ctx.save();
   if (matched) {
-    roundRectPath(ctx, rx, ry, box, box, rad);
-    ctx.fillStyle = `rgba(37, 121, 78, ${0.095 * opacityScale})`;
-    ctx.fill();
+    if (onColor) {
+      const innerPad = 2.1 * scaleUnit;
+      roundRectPath(ctx, x + innerPad, y + innerPad, s - innerPad * 2, s - innerPad * 2, 4 * scaleUnit);
+      ctx.strokeStyle = CREAM_GLYPH_COLOR;
+      ctx.globalAlpha = opacityScale;
+      ctx.lineWidth = Math.max(1.6, 2.0 * scaleUnit);
+      ctx.setLineDash([]);
+      ctx.stroke();
 
-    ctx.strokeStyle = TARGET_MATCHED_FRAME_COLOR;
-    ctx.globalAlpha = opacityScale;
-    ctx.lineWidth = Math.max(1.85, s * 0.054);
-    ctx.setLineDash([]);
-    ctx.stroke();
+      const outerPad = 1.2 * scaleUnit;
+      roundRectPath(ctx, x + outerPad, y + outerPad, s - outerPad * 2, s - outerPad * 2, 4.5 * scaleUnit);
+      ctx.strokeStyle = TARGET_MATCHED_FRAME_COLOR;
+      ctx.globalAlpha = opacityScale;
+      ctx.lineWidth = Math.max(1.25, 1.35 * scaleUnit);
+      ctx.stroke();
+    } else {
+      const pad = Math.max(2.4, s * 0.08);
+      roundRectPath(ctx, x + pad, y + pad, s - pad * 2, s - pad * 2, Math.max(3.5, s * 0.115));
+      ctx.fillStyle = `rgba(37, 121, 78, ${0.095 * opacityScale})`;
+      ctx.fill();
+      ctx.strokeStyle = TARGET_MATCHED_FRAME_COLOR;
+      ctx.globalAlpha = opacityScale;
+      ctx.lineWidth = Math.max(1.85, s * 0.054);
+      ctx.stroke();
+    }
     ctx.restore();
     return;
   }
 
-  // Unmatched: subtle dashed inner guide + crisp 1f2db2f corner brackets (#685D4E)
-  roundRectPath(ctx, rx, ry, box, box, rad);
-  ctx.fillStyle = `rgba(104, 93, 78, ${0.028 * opacityScale})`;
-  ctx.fill();
+  if (onColor) {
+    drawCornerBrackets(
+      ctx,
+      cx,
+      cy,
+      s,
+      'rgba(255, 255, 255, 0.88)',
+      Math.max(1.25, 1.3 * scaleUnit),
+      opacityScale
+    );
+  } else {
+    const pad = Math.max(2.6, s * 0.088);
+    const rx = x + pad;
+    const ry = y + pad;
+    const box = s - pad * 2;
+    const rad = Math.max(3.5, s * 0.115);
 
-  ctx.strokeStyle = 'rgba(104, 93, 78, 0.32)';
-  ctx.globalAlpha = opacityScale;
-  ctx.lineWidth = 1.05;
-  ctx.setLineDash([3, 3]);
-  ctx.stroke();
-  ctx.setLineDash([]);
+    roundRectPath(ctx, rx, ry, box, box, rad);
+    ctx.fillStyle = `rgba(104, 93, 78, ${0.028 * opacityScale})`;
+    ctx.fill();
 
-  drawCornerBrackets(
-    ctx,
-    cx,
-    cy,
-    s,
-    TARGET_MISMATCH_FRAME_COLOR,
-    Math.max(1.8, s * 0.05),
-    0.92 * opacityScale
-  );
+    ctx.strokeStyle = 'rgba(104, 93, 78, 0.28)';
+    ctx.globalAlpha = opacityScale;
+    ctx.lineWidth = 1.0;
+    ctx.setLineDash([3, 3]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    drawCornerBrackets(
+      ctx,
+      cx,
+      cy,
+      s,
+      TARGET_MISMATCH_FRAME_COLOR,
+      Math.max(1.4, 1.45 * scaleUnit),
+      0.92 * opacityScale
+    );
+  }
 
   ctx.restore();
 }
@@ -1153,8 +1356,11 @@ function drawBottleDragBoardHighlight(
 
     const existing = board.cells[y * board.width + x];
     const merged: CellState = { B: existing.B, P: existing.P, Y: existing.Y };
-    for (const p of meta.pigments) merged[p] = true;
-    drawLiveCellSpot(ctx, cx, cy, cellSize, merged, showLetterLabels, 0.55, 0.95, 0);
+    for (const p of meta.pigments) merged[p] = Math.min(MAX_PIGMENT_COUNT, merged[p] + 1);
+    drawFullCellTile(ctx, tx, ty, cellSize, merged, null, showLetterLabels, {
+      alpha: 0.62,
+      scale: 0.94,
+    });
   } else {
     roundRectPath(ctx, tx + 2, ty + 2, cellSize - 4, cellSize - 4, 6);
     ctx.fillStyle = 'rgba(176, 48, 48, 0.16)';
@@ -1415,15 +1621,16 @@ function drawAnimatedWash(
     ctx.restore();
   }
 
-  // 3. Full-size 1f2db2f spots throughout the entire wash (zero small-to-full-size pop!):
-  //    - Stationary pigments stay grouped as full-size combined drops at cell centres.
-  //    - Moving pigments glide at full size (scale = 1) along cell centres.
-  //    - During the final 16% of the sweep, multi-pigment landing cells crossfade smoothly
-  //      into their combined union disc so the handoff to settled postWashBoard is seamless.
+  // 3. Full-cell weighted swatch tiles throughout the wash:
+  //    - Stationary pigments stay rendered as full-cell weighted tiles at their grid cell.
+  //    - Moving pigments glide as rounded swatch tiles showing their count (1..3 pips).
+  //    - During the final 16% of the sweep, landing cells crossfade smoothly into their
+  //      combined full-cell weighted tile so handoff to settled postWashBoard is seamless.
   if (!frame.inSettledPhase) {
     const stationaryByCell = new Map<string, { x: number; y: number; cell: CellState }>();
     const inTransit: Array<{
       pigment: Pigment;
+      count: number;
       px: number;
       py: number;
       toX: number;
@@ -1442,11 +1649,15 @@ function drawAnimatedWash(
           y: m.fromY,
           cell: emptyCell(),
         };
-        existing.cell[m.pigment] = true;
+        existing.cell[m.pigment] = Math.min(
+          MAX_PIGMENT_COUNT,
+          existing.cell[m.pigment] + m.count
+        );
         stationaryByCell.set(key, existing);
       } else {
         inTransit.push({
           pigment: m.pigment,
+          count: m.count,
           px: gridX + (sample.gridX + 0.5) * cellSize,
           py: gridY + (sample.gridY + 0.5) * cellSize,
           toX: m.toX,
@@ -1462,21 +1673,30 @@ function drawAnimatedWash(
       frame.sweepT > 0.84 ? easeOutCubic((frame.sweepT - 0.84) / 0.16) : 0;
 
     for (const entry of stationaryByCell.values()) {
-      const cx = gridX + (entry.x + 0.5) * cellSize;
-      const cy = gridY + (entry.y + 0.5) * cellSize;
-      drawLiveCellSpot(ctx, cx, cy, cellSize, entry.cell, showLetterLabels, 1, 1, 0);
+      const cellX = gridX + entry.x * cellSize;
+      const cellY = gridY + entry.y * cellSize;
+      drawFullCellTile(ctx, cellX, cellY, cellSize, entry.cell, null, showLetterLabels);
     }
 
     for (const ms of inTransit) {
       const destCell = step.postWashBoard.cells[ms.toY * cols + ms.toX];
-      const destCount = (destCell.B ? 1 : 0) + (destCell.P ? 1 : 0) + (destCell.Y ? 1 : 0);
-      const fadeOut = destCount >= 2 ? 1 - settleBlend * 0.85 : 1;
+      const destTotal = destCell.B + destCell.P + destCell.Y;
+      const fadeOut = destTotal > ms.count ? 1 - settleBlend * 0.85 : 1;
       const singleCell: CellState = {
-        B: ms.pigment === 'B',
-        P: ms.pigment === 'P',
-        Y: ms.pigment === 'Y',
+        B: ms.pigment === 'B' ? ms.count : 0,
+        P: ms.pigment === 'P' ? ms.count : 0,
+        Y: ms.pigment === 'Y' ? ms.count : 0,
       };
-      drawLiveCellSpot(ctx, ms.px, ms.py, cellSize, singleCell, showLetterLabels, 0.96 * fadeOut, 1, 0);
+      drawFullCellTile(
+        ctx,
+        ms.px - cellSize * 0.5,
+        ms.py - cellSize * 0.5,
+        cellSize,
+        singleCell,
+        null,
+        showLetterLabels,
+        { alpha: 0.96 * fadeOut, roundedTile: true }
+      );
 
       if ((ms.hitWax || ms.hitMerge) && ms.progress > 0.85) {
         const pulse = (ms.progress - 0.85) / 0.15;
@@ -1491,16 +1711,18 @@ function drawAnimatedWash(
       }
     }
 
-    // Smoothly fade in combined union discs on multi-pigment landing cells as pigments converge
+    // Smoothly fade in settled full-cell tiles as pigments arrive
     if (settleBlend > 0.01) {
       for (let y = 0; y < rows; y++) {
         for (let x = 0; x < cols; x++) {
           const c = step.postWashBoard.cells[y * cols + x];
-          const count = (c.B ? 1 : 0) + (c.P ? 1 : 0) + (c.Y ? 1 : 0);
-          if (count < 2) continue;
-          const cx = gridX + (x + 0.5) * cellSize;
-          const cy = gridY + (y + 0.5) * cellSize;
-          drawLiveCellSpot(ctx, cx, cy, cellSize, c, showLetterLabels, settleBlend, 0.96 + 0.04 * settleBlend, 0);
+          if (!cellHasAny(c)) continue;
+          const cellX = gridX + x * cellSize;
+          const cellY = gridY + y * cellSize;
+          drawFullCellTile(ctx, cellX, cellY, cellSize, c, null, showLetterLabels, {
+            alpha: settleBlend,
+            scale: 0.96 + 0.04 * settleBlend,
+          });
         }
       }
     }
@@ -1509,9 +1731,9 @@ function drawAnimatedWash(
       for (let x = 0; x < cols; x++) {
         const c = step.postWashBoard.cells[y * cols + x];
         if (!cellHasAny(c)) continue;
-        const cx = gridX + (x + 0.5) * cellSize;
-        const cy = gridY + (y + 0.5) * cellSize;
-        drawLiveCellSpot(ctx, cx, cy, cellSize, c, showLetterLabels, 1, 1, 0);
+        const cellX = gridX + x * cellSize;
+        const cellY = gridY + y * cellSize;
+        drawFullCellTile(ctx, cellX, cellY, cellSize, c, null, showLetterLabels);
       }
     }
   }
@@ -1523,8 +1745,8 @@ function drawAnimatedDropBeat(
   step: RecordedDropBeatStep,
   canonicalU: number,
   showLetterLabels: boolean,
-  _targetBoard: BoardState,
-  _targetBracketAlpha: number
+  targetBoard: BoardState,
+  targetBracketAlpha: number
 ) {
   const { gridX, gridY, cellSize } = geom;
   const frame = evaluateDropBeatFrame(canonicalU);
@@ -1543,35 +1765,41 @@ function drawAnimatedDropBeat(
     for (let x = 0; x < cols; x++) {
       const idx = y * cols + x;
       const key = `${x},${y}`;
-      const cx = gridX + (x + 0.5) * cellSize;
-      const cy = gridY + (y + 0.5) * cellSize;
+      const cellX = gridX + x * cellSize;
+      const cellY = gridY + y * cellSize;
+      const cx = cellX + cellSize * 0.5;
+      const cy = cellY + cellSize * 0.5;
       const cellDrops = dropsByCell.get(key);
+      const tCell = targetBracketAlpha > 0.01 ? targetBoard.cells[idx] : null;
+      const hasT = tCell !== null && cellHasAny(tCell);
 
       if (cellDrops && canonicalU >= 0.96) {
-        drawLiveCellSpot(ctx, cx, cy, cellSize, step.afterBoard.cells[idx], showLetterLabels, 1, 1, 0);
+        const afterCell = step.afterBoard.cells[idx];
+        drawFullCellTile(ctx, cellX, cellY, cellSize, afterCell, null, showLetterLabels, {
+          drawPips: false,
+        });
+        if (hasT) drawTargetFrame(ctx, cellX, cellY, cellSize, false, targetBracketAlpha, true);
+        drawCellPips(ctx, cellX, cellY, cellSize, afterCell, hasT ? tCell : null, showLetterLabels, true, 1);
         continue;
       }
 
-      // Resting base cell spot underneath
+      // Resting base cell tile underneath
       const baseCell = step.baseBoard.cells[idx];
       if (cellHasAny(baseCell)) {
-        drawLiveCellSpot(ctx, cx, cy, cellSize, baseCell, showLetterLabels, 1, 1, 0);
+        drawFullCellTile(ctx, cellX, cellY, cellSize, baseCell, null, showLetterLabels, {
+          drawPips: false,
+        });
+        if (hasT) drawTargetFrame(ctx, cellX, cellY, cellSize, false, targetBracketAlpha, true);
+        drawCellPips(ctx, cellX, cellY, cellSize, baseCell, hasT ? tCell : null, showLetterLabels, true, 1);
       }
 
-      // Entering/retracting fresh drop union disc
+      // Entering/retracting fresh drop tile
       if (cellDrops) {
         const afterCell = step.afterBoard.cells[idx];
-        drawLiveCellSpot(
-          ctx,
-          cx,
-          cy,
-          cellSize,
-          afterCell,
-          showLetterLabels,
-          frame.alpha,
-          frame.scale,
-          0
-        );
+        drawFullCellTile(ctx, cellX, cellY, cellSize, afterCell, hasT ? tCell : null, showLetterLabels, {
+          alpha: frame.alpha,
+          scale: frame.scale,
+        });
 
         if (frame.rippleProgress > 0.02 && frame.rippleProgress < 0.98) {
           ctx.save();
@@ -1583,7 +1811,7 @@ function drawAnimatedDropBeat(
             0,
             Math.PI * 2
           );
-          ctx.strokeStyle = getUnionDiscColor(afterCell);
+          ctx.strokeStyle = getWeightedCellColor(afterCell);
           ctx.globalAlpha = (1 - frame.rippleProgress) * 0.55;
           ctx.lineWidth = 1.8;
           ctx.stroke();
@@ -1767,9 +1995,9 @@ export function renderPaperCanvas(
     !opts.suppressMatchTicks &&
     targetBracketAlpha > 0.5;
 
-  // 7. Target frames (outermost inside cell, full opacity) & cell contents
+  // 7. Full-cell weighted color tiles, target frames, and 3-lane shaped color pips
   if (opts.animation) {
-    // Draw target frames + hollow missing glyphs underneath animations
+    // Draw target frames + hollow dashed missing pips underneath animations
     if (targetBracketAlpha > 0.01) {
       for (let y = 0; y < rows; y++) {
         for (let x = 0; x < cols; x++) {
@@ -1777,10 +2005,20 @@ export function renderPaperCanvas(
           if (opts.board.wax[idx]) continue;
           const tCell = opts.targetBoard.cells[idx];
           if (!cellHasAny(tCell)) continue;
-          drawTargetFrame(ctx, gridX + x * cellSize, gridY + y * cellSize, cellSize, false, targetBracketAlpha);
-          const cx = gridX + (x + 0.5) * cellSize;
-          const cy = gridY + (y + 0.5) * cellSize;
-          drawEmptyTargetGlyphs(ctx, cx, cy, cellSize, tCell, opts.showLetterLabels, targetBracketAlpha);
+          const cellX = gridX + x * cellSize;
+          const cellY = gridY + y * cellSize;
+          drawTargetFrame(ctx, cellX, cellY, cellSize, false, targetBracketAlpha, false);
+          drawCellPips(
+            ctx,
+            cellX,
+            cellY,
+            cellSize,
+            emptyCell(),
+            tCell,
+            opts.showLetterLabels,
+            false,
+            targetBracketAlpha
+          );
         }
       }
     }
@@ -1828,74 +2066,65 @@ export function renderPaperCanvas(
         const isFreshDropCell = presentTurnDropCells.has(idx) && hasLive;
         const isGhostHere = idx === ghostIdx && ghostDrop !== null;
 
-        // 7a. Target frame is outermost (inside selection frame) and full opacity
-        if (hasTarget) {
-          drawTargetFrame(ctx, cellX, cellY, cellSize, matched, targetBracketAlpha);
-        }
-
-        // 7b. Selected ghost drop when NO present-turn drop occupies this cell
-        if (isGhostHere && !isFreshDropCell) {
-          const fullOpacityMask: CellState = {
-            B: live.B || (hasTarget && target.B),
-            P: live.P || (hasTarget && target.P),
-            Y: live.Y || (hasTarget && target.Y),
-          };
-          drawGhostDropDisc(
-            ctx,
-            cx,
-            cy,
-            cellSize,
-            ghostDrop.ink,
-            hasLive ? null : fullOpacityMask,
-            opts.showLetterLabels
-          );
-        }
-
-        // 7c. Exact 1f2db2f live cell spot: IDENTICAL full-size bloom (1 pigment) or
-        // blended union disc (2-3 pigments) for BOTH fresh drops and washed/printed cells.
         if (hasLive) {
-          drawLiveCellSpot(
-            ctx,
-            cx,
-            cy,
-            cellSize,
-            live,
-            opts.showLetterLabels,
-            1,
-            1,
-            dryAmount
-          );
+          // 7a. Full-cell weighted color swatch underneath everything in the cell
+          drawFullCellTile(ctx, cellX, cellY, cellSize, live, null, opts.showLetterLabels, {
+            dryAmount,
+            drawPips: false,
+          });
 
-          // Partial target: show crisp hollow missing badges along the bottom rim
-          if (hasTarget && !matched) {
-            const missing = PIGMENTS.filter((p) => target[p] && !live[p]);
-            if (missing.length > 0) {
-              drawTargetMissingBadges(
-                ctx,
-                cx,
-                cy,
-                cellSize,
-                missing,
-                opts.showLetterLabels,
-                targetBracketAlpha
-              );
-            }
+          // 7b. Target frame over cell color (cream brackets or emerald+cream matched border)
+          if (hasTarget) {
+            drawTargetFrame(ctx, cellX, cellY, cellSize, matched, targetBracketAlpha, true);
           }
 
-          // Combined state: selected ghost over a present drop in the same cell (e.g. 2-4 B5)
+          // 7c. 3-lane shaped color pips (filled, missing dashed, or excess 0.44r cream ×)
+          drawCellPips(
+            ctx,
+            cellX,
+            cellY,
+            cellSize,
+            live,
+            hasTarget ? target : null,
+            opts.showLetterLabels,
+            true,
+            1
+          );
+
+          // 7d. Selected other-turn ghost ring over a present drop in the same cell
           if (isFreshDropCell && isGhostHere) {
             drawGhostRingOverPresentDisc(ctx, cx, cy, cellSize, ghostDrop.ink);
           }
-        } else if (hasTarget) {
-          drawEmptyTargetGlyphs(
-            ctx,
-            cx,
-            cy,
-            cellSize,
-            target,
-            opts.showLetterLabels,
-            targetBracketAlpha
-          );
+        } else {
+          if (hasTarget) {
+            drawTargetFrame(ctx, cellX, cellY, cellSize, false, targetBracketAlpha, false);
+          }
+
+          if (isGhostHere) {
+            drawGhostDropDisc(
+              ctx,
+              cx,
+              cy,
+              cellSize,
+              ghostDrop.ink,
+              hasTarget ? target : null,
+              opts.showLetterLabels
+            );
+          }
+
+          if (hasTarget) {
+            drawCellPips(
+              ctx,
+              cellX,
+              cellY,
+              cellSize,
+              emptyCell(),
+              target,
+              opts.showLetterLabels,
+              false,
+              targetBracketAlpha
+            );
+          }
         }
       }
     }

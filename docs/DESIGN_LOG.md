@@ -255,4 +255,27 @@ Following live playtesting of `3ed5c51`, this pass removes the remaining visual 
 7. **Drag-to-Swap Wash Bars (`reorderWash` in `src/engine/timeline.ts`, `src/ui/timelineView.ts`):**
    - Dragging a wash bar past an adjacent neighbour's centre smoothly slides the neighbour aside and swaps the two washes' order while every drop keeps its exact turn (`|a| W→ |b| E↓ |c|` → `|a| E↓ |b| W→ |c|`). Live re-simulation updates the board immediately, `playheadTurn` stays unchanged, and Undo restores the prior order cleanly.
 
+---
+
+## 11. Cap-at-3 Stacking (`≤ 3`), Full-Cell 64-Color Swatches & 3-Lane Shaped Pips
+
+To unite the puzzle quality of stacking (exact target-count hints, sharp compound bottle choices, fluid timeline editing) with clutter-free legibility at `37×37px` phone scale:
+
+1. **Same-Colour `≤ 3` Limit (`MAX_PIGMENT_COUNT = 3` in `src/engine/types.ts`, `src/engine/simulator.ts`, `src/engine/solver.ts`):**
+   - Every cell holds `0–3` layers of each primary pigment (`B`, `P`, `Y`), giving $4^3 = 64$ possible cell states.
+   - Pigments travel independently through occupied cells and through one another, stopping only at wax or the paper edge. Any same-colour count past `3` merges cleanly into `3` (`min(sum, 3)`).
+   - Because `min(3, min(3, a) + b) === min(3, a + b)` and same-colour pigments in the same cell never split apart on later washes, the solver retains an exact semiring homomorphism over wash sequences — auditing all 33 levels exhaustively in ~450ms with zero approximations and keeping timeline editing 100% fluid (no cap-triggered illegal states).
+2. **Locked Visual Grammar (`src/ui/renderer.ts`):**
+   - **Full-cell 64-color weighted swatches (no circle underneath, no darkening):** every stained cell fills completely with the linear-RGB barycentric mixture symmetrically decomposed over the 7 exact anchor colours (`B #1D56A8`, `P #C8286B`, `Y #DC9000`, `G #1E7A50`, `V #6B3691`, `O #D65C14`, `K #27232A`), preserving every anchor hex digit-for-digit.
+   - **3-lane horizontal shaped color pips (`●` Blue, `◆` Pink, `▲` Yellow):**
+     - **Target empty (missing):** `cell color` → cream outline (`#FAF7F0`) → target-colour dashed outline → cream fill.
+     - **Target filled / live:** `cell color` → cream outline (`#FAF7F0`) → solid target-colour fill.
+     - **Wrong pigment / unwanted extra:** filled pip layers + pure cream `×` cutout (`1.15/37 × s` stroke, lowered `+0.28r` centroid on Yellow triangles) with exact analytical ray-edge intersection so every arm protrudes the **exact same perpendicular distance `d = 0.44r`** past the cut edge.
+   - **Target frames:** crisp cream corner brackets on coloured tiles (charcoal-umber on blank paper), switching to a cream + emerald inset border when matched.
+3. **33-Level, 7-Chapter Campaign (`src/levels/campaign.ts`, `docs/AUDIT.md`):**
+   - Restored all **28 classic stacking puzzles** (`Ch. 1–5` and `7-1..7-4`), all verified at exact par with zero shortcuts.
+   - Added **Chapter 6: Overflow** (`6-1 The Funnel`, `6-2 Tidewall`, `6-3 Spillway`, `6-4 Counterweight`) — 4 unique-solution (`sols = 1`) puzzles strictly requiring `4 → 3` overflow across Water, Ethanol, and late-drop timing.
+   - Added **Grand Finale `7-5 Chromatograph`** (`par 7`, `4 drops, 3 runs`, `sols = 1`), strictly requiring every mechanic in the game (`×2` stacking, `≤ 3` overflow cap, late drop, Water + Ethanol, and twin wax barriers).
+
+
 
