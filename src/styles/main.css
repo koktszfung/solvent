@@ -377,6 +377,66 @@ button:focus-visible {
   color: var(--ink-muted);
 }
 
+.menu-item-danger {
+  color: #8f2a2a;
+}
+
+.menu-item-danger:hover {
+  background: rgba(168, 38, 38, 0.09);
+}
+
+.menu-item-danger .menu-arrow {
+  color: #a13737;
+}
+
+.menu-confirm {
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: rgba(168, 38, 38, 0.06);
+  border: 1px solid rgba(168, 38, 38, 0.22);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.menu-confirm-copy {
+  margin: 0;
+  font-size: 0.74rem;
+  line-height: 1.38;
+  color: var(--ink-secondary);
+}
+
+.menu-confirm-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.menu-confirm-btn {
+  padding: 5px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(96, 84, 66, 0.26);
+  background: var(--paper-bg);
+  color: var(--ink-primary);
+  font-size: 0.74rem;
+  font-weight: 600;
+}
+
+.menu-confirm-btn:hover {
+  background: #ffffff;
+}
+
+.menu-confirm-btn.is-danger {
+  background: #a82626;
+  border-color: #8f1f1f;
+  color: #faf7f0;
+}
+
+.menu-confirm-btn.is-danger:hover {
+  background: #921f1f;
+}
+
 /* =========================================================================
    MAIN WORKBENCH (2-COL DESKTOP, FIXED-VIEWPORT FLEX COLUMN ON MOBILE)
    ========================================================================= */

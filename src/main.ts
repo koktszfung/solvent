@@ -105,6 +105,7 @@ import {
   loadSave,
   markSignatureCelebrated,
   recordCompletion,
+  resetCampaignProgress,
   saveLevelProgram,
   writeSave,
 } from './ui/storage';
@@ -147,6 +148,10 @@ const labelsMenuBadgeEl = $('labels-menu-badge');
 const btnSoundToggle = $<HTMLButtonElement>('btn-sound-toggle');
 const soundMenuBadgeEl = $('sound-menu-badge');
 const btnGuide = $<HTMLButtonElement>('btn-guide');
+const btnResetProgress = $<HTMLButtonElement>('btn-reset-progress');
+const resetProgressConfirmEl = $('reset-progress-confirm');
+const btnResetProgressCancel = $<HTMLButtonElement>('btn-reset-progress-cancel');
+const btnResetProgressConfirm = $<HTMLButtonElement>('btn-reset-progress-confirm');
 const btnLevels = $<HTMLButtonElement>('btn-levels');
 const btnPrevLevel = $<HTMLButtonElement>('btn-prev-level');
 const btnNextLevelTop = $<HTMLButtonElement>('btn-next-level-top');
@@ -2458,6 +2463,8 @@ function syncToolsPopoverState(): void {
 
 function closeToolsPopover(): void {
   toolsPopoverEl.classList.add('hidden');
+  resetProgressConfirmEl.classList.add('hidden');
+  btnResetProgress.classList.remove('hidden');
   btnToolsMenu.setAttribute('aria-expanded', 'false');
 }
 
@@ -3123,6 +3130,39 @@ btnSoundToggle.addEventListener('click', () => {
   saveState.soundEnabled = sound.enabled;
   writeSave(saveState);
   syncToolsPopoverState();
+});
+
+btnResetProgress.addEventListener('click', (ev) => {
+  ev.stopPropagation();
+  btnResetProgress.classList.add('hidden');
+  resetProgressConfirmEl.classList.remove('hidden');
+});
+
+btnResetProgressCancel.addEventListener('click', (ev) => {
+  ev.stopPropagation();
+  resetProgressConfirmEl.classList.add('hidden');
+  btnResetProgress.classList.remove('hidden');
+});
+
+btnResetProgressConfirm.addEventListener('click', (ev) => {
+  ev.stopPropagation();
+  if (isFinishPlaybackActive()) skipFinishPlayback();
+  cancelAndSettleAnimation();
+  closeLevelsModal();
+  closeGuideModal();
+  closeToolsPopover();
+  resetCampaignProgress(saveState);
+  sound.playUndo();
+  hasBooted = false;
+  loadLevel(0, false, { freshProgram: true });
+  if (typeof history !== 'undefined') {
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('level')) {
+      url.searchParams.set('level', '1-1');
+      history.replaceState(null, '', url.toString());
+    }
+  }
+  flashStatus('Campaign progress reset', 2200);
 });
 
 btnPrevLevel.addEventListener('click', () => {

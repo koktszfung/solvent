@@ -99,6 +99,23 @@
                   <span>Field Guide</span>
                   <span class="menu-arrow" aria-hidden="true">→</span>
                 </button>
+                <div class="menu-divider"></div>
+                <button
+                  id="btn-reset-progress"
+                  class="menu-item-btn menu-item-danger"
+                  type="button"
+                  role="menuitem"
+                >
+                  <span>Reset progress</span>
+                  <span class="menu-arrow" aria-hidden="true">↺</span>
+                </button>
+                <div id="reset-progress-confirm" class="menu-confirm hidden" role="group" aria-label="Confirm reset progress">
+                  <p class="menu-confirm-copy">Clear all completions, saved sheets, and unlocks?</p>
+                  <div class="menu-confirm-actions">
+                    <button id="btn-reset-progress-cancel" class="menu-confirm-btn" type="button">Cancel</button>
+                    <button id="btn-reset-progress-confirm" class="menu-confirm-btn is-danger" type="button">Reset all</button>
+                  </div>
+                </div>
               </div>
             </div>
           </div>

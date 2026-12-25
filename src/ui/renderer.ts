@@ -13,6 +13,7 @@ import {
 import {
   cellHasAny,
   cellsEqual,
+  emptyCell,
 } from '../engine/simulator';
 import { ProgramDrop } from '../engine/timeline';
 import {
@@ -645,22 +646,6 @@ function drawTargetMissingBadges(
 }
 
 /**
- * Draw a single pigment gliding smoothly during a wash animation (same bloom feel as settled 1-pigment cells).
- */
-function drawGlidingPigment(
-  ctx: CanvasRenderingContext2D,
-  pigment: Pigment,
-  gx: number,
-  gy: number,
-  cellSize: number,
-  showLetterLabels: boolean,
-  alpha = 1
-) {
-  const cell: CellState = { B: pigment === 'B', P: pigment === 'P', Y: pigment === 'Y' };
-  drawLiveCellSpot(ctx, gx, gy, cellSize, cell, showLetterLabels, alpha, 0.72, 0);
-}
-
-/**
  * Draw a faded ghost drop (ONLY for the selected drop when it belongs to another turn
  * and no present-turn drop occupies the same cell).
  */
@@ -1253,11 +1238,10 @@ function drawReplayRibbons(
 
   for (const rb of ribbons) {
     if (rb.fromX === rb.toX && rb.fromY === rb.toY) continue;
-    const v = getPigmentVertexOffset(rb.pigment, cellSize);
-    const x0 = gridX + (rb.fromX + 0.5) * cellSize + v.dx;
-    const y0 = gridY + (rb.fromY + 0.5) * cellSize + v.dy;
-    const x1 = gridX + (rb.toX + 0.5) * cellSize + v.dx;
-    const y1 = gridY + (rb.toY + 0.5) * cellSize + v.dy;
+    const x0 = gridX + (rb.fromX + 0.5) * cellSize;
+    const y0 = gridY + (rb.fromY + 0.5) * cellSize;
+    const x1 = gridX + (rb.toX + 0.5) * cellSize;
+    const y1 = gridY + (rb.toY + 0.5) * cellSize;
     const meta = PIGMENT_META[rb.pigment];
 
     ctx.save();
@@ -1268,16 +1252,16 @@ function drawReplayRibbons(
 
     ctx.globalAlpha = 0.34 * ribbonAlpha;
     ctx.strokeStyle = grad;
-    ctx.lineWidth = cellSize * 0.22;
+    ctx.lineWidth = cellSize * 0.27;
     ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(x0, y0);
     ctx.lineTo(x1, y1);
     ctx.stroke();
 
-    ctx.globalAlpha = 0.24 * ribbonAlpha;
+    ctx.globalAlpha = 0.26 * ribbonAlpha;
     ctx.strokeStyle = meta.color;
-    ctx.lineWidth = Math.max(1.35, cellSize * 0.044);
+    ctx.lineWidth = Math.max(1.5, cellSize * 0.055);
     ctx.beginPath();
     ctx.moveTo(x0, y0);
     ctx.lineTo(x1, y1);
@@ -1298,11 +1282,10 @@ function drawLandingPreview(
 
   for (const m of preview.motions) {
     if (m.actualSteps === 0) continue;
-    const v = getPigmentVertexOffset(m.pigment, cellSize);
-    const x0 = gridX + (m.fromX + 0.5) * cellSize + v.dx;
-    const y0 = gridY + (m.fromY + 0.5) * cellSize + v.dy;
-    const x1 = gridX + (m.toX + 0.5) * cellSize + v.dx;
-    const y1 = gridY + (m.toY + 0.5) * cellSize + v.dy;
+    const x0 = gridX + (m.fromX + 0.5) * cellSize;
+    const y0 = gridY + (m.fromY + 0.5) * cellSize;
+    const x1 = gridX + (m.toX + 0.5) * cellSize;
+    const y1 = gridY + (m.toY + 0.5) * cellSize;
     const meta = PIGMENT_META[m.pigment];
 
     ctx.save();
@@ -1311,9 +1294,9 @@ function drawLandingPreview(
     grad.addColorStop(0, 'rgba(250, 247, 240, 0)');
     grad.addColorStop(0.25, meta.lightFill);
     grad.addColorStop(1, meta.lightFill);
-    ctx.globalAlpha = 0.72;
+    ctx.globalAlpha = 0.68;
     ctx.strokeStyle = grad;
-    ctx.lineWidth = Math.max(4.5, cellSize * 0.16);
+    ctx.lineWidth = Math.max(5.5, cellSize * 0.21);
     ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(x0, y0);
@@ -1326,21 +1309,21 @@ function drawLandingPreview(
     ctx.lineTo(x1, y1);
     ctx.strokeStyle = meta.color;
     ctx.globalAlpha = 0.36;
-    ctx.lineWidth = Math.max(1.2, cellSize * 0.036);
-    ctx.setLineDash([3, 3]);
+    ctx.lineWidth = Math.max(1.3, cellSize * 0.04);
+    ctx.setLineDash([3.5, 3]);
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // Soft landing halo behind destination vertex (never covers vertex glyph)
+    // Soft landing halo behind destination cell centre (matches bloom radius)
     ctx.beginPath();
-    ctx.arc(x1, y1, Math.max(5.0, cellSize * 0.175), 0, Math.PI * 2);
+    ctx.arc(x1, y1, cellSize * 0.295, 0, Math.PI * 2);
     ctx.fillStyle = meta.color;
-    ctx.globalAlpha = 0.12;
+    ctx.globalAlpha = 0.1;
     ctx.fill();
     ctx.strokeStyle = meta.color;
     ctx.globalAlpha = 0.52;
-    ctx.lineWidth = 1.25;
-    ctx.setLineDash([2.4, 2]);
+    ctx.lineWidth = 1.45;
+    ctx.setLineDash([3.2, 2.4]);
     ctx.stroke();
     ctx.setLineDash([]);
     ctx.restore();
@@ -1394,17 +1377,16 @@ function drawAnimatedWash(
     }
   }
 
-  // 2. Capillary watercolour trails from origin vertex -> current interpolated vertex
-  const effectiveTrailAlpha = lingerTrails ? Math.max(0.34, frame.trailAlpha) : frame.trailAlpha;
+  // 2. Capillary watercolour trails from origin centre -> current interpolated centre
+  const effectiveTrailAlpha = lingerTrails ? Math.max(0.36, frame.trailAlpha) : frame.trailAlpha;
   for (const sample of frame.motionSamples) {
     const m = sample.motion;
     if (m.actualSteps === 0 || effectiveTrailAlpha <= 0.01 || sample.localP <= 0.01) continue;
 
-    const v = getPigmentVertexOffset(m.pigment, cellSize);
-    const x0 = gridX + (m.fromX + 0.5) * cellSize + v.dx;
-    const y0 = gridY + (m.fromY + 0.5) * cellSize + v.dy;
-    const curX = gridX + (sample.gridX + 0.5) * cellSize + v.dx;
-    const curY = gridY + (sample.gridY + 0.5) * cellSize + v.dy;
+    const x0 = gridX + (m.fromX + 0.5) * cellSize;
+    const y0 = gridY + (m.fromY + 0.5) * cellSize;
+    const curX = gridX + (sample.gridX + 0.5) * cellSize;
+    const curY = gridY + (sample.gridY + 0.5) * cellSize;
     const meta = PIGMENT_META[m.pigment];
 
     ctx.save();
@@ -1414,7 +1396,7 @@ function drawAnimatedWash(
     grad.addColorStop(1, meta.color);
     ctx.globalAlpha = effectiveTrailAlpha;
     ctx.strokeStyle = grad;
-    ctx.lineWidth = cellSize * 0.22;
+    ctx.lineWidth = cellSize * 0.3;
     ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(x0, y0);
@@ -1422,9 +1404,9 @@ function drawAnimatedWash(
     ctx.stroke();
 
     if (lingerTrails) {
-      ctx.globalAlpha = 0.24;
+      ctx.globalAlpha = 0.26;
       ctx.strokeStyle = meta.color;
-      ctx.lineWidth = Math.max(1.35, cellSize * 0.044);
+      ctx.lineWidth = Math.max(1.5, cellSize * 0.055);
       ctx.beginPath();
       ctx.moveTo(x0, y0);
       ctx.lineTo(curX, curY);
@@ -1433,25 +1415,93 @@ function drawAnimatedWash(
     ctx.restore();
   }
 
-  // 3. Radial-gradient pigment blooms gliding smoothly; settled cells draw full-size drawLiveCellSpot
+  // 3. Full-size 1f2db2f spots throughout the entire wash (zero small-to-full-size pop!):
+  //    - Stationary pigments stay grouped as full-size combined drops at cell centres.
+  //    - Moving pigments glide at full size (scale = 1) along cell centres.
+  //    - During the final 16% of the sweep, multi-pigment landing cells crossfade smoothly
+  //      into their combined union disc so the handoff to settled postWashBoard is seamless.
   if (!frame.inSettledPhase) {
+    const stationaryByCell = new Map<string, { x: number; y: number; cell: CellState }>();
+    const inTransit: Array<{
+      pigment: Pigment;
+      px: number;
+      py: number;
+      toX: number;
+      toY: number;
+      progress: number;
+      hitWax: boolean;
+      hitMerge: boolean;
+    }> = [];
+
     for (const sample of frame.motionSamples) {
       const m = sample.motion;
-      const v = getPigmentVertexOffset(m.pigment, cellSize);
-      const gx = gridX + (sample.gridX + 0.5) * cellSize + v.dx;
-      const gy = gridY + (sample.gridY + 0.5) * cellSize + v.dy;
-      drawGlidingPigment(ctx, m.pigment, gx, gy, cellSize, showLetterLabels, 0.98);
+      if (sample.localP <= 0.02 || m.actualSteps === 0) {
+        const key = `${m.fromX},${m.fromY}`;
+        const existing = stationaryByCell.get(key) ?? {
+          x: m.fromX,
+          y: m.fromY,
+          cell: emptyCell(),
+        };
+        existing.cell[m.pigment] = true;
+        stationaryByCell.set(key, existing);
+      } else {
+        inTransit.push({
+          pigment: m.pigment,
+          px: gridX + (sample.gridX + 0.5) * cellSize,
+          py: gridY + (sample.gridY + 0.5) * cellSize,
+          toX: m.toX,
+          toY: m.toY,
+          progress: sample.localP,
+          hitWax: m.hitWax,
+          hitMerge: m.hitMerge,
+        });
+      }
+    }
 
-      if ((m.hitWax || m.hitMerge) && sample.localP > 0.85) {
-        const pulse = (sample.localP - 0.85) / 0.15;
+    const settleBlend =
+      frame.sweepT > 0.84 ? easeOutCubic((frame.sweepT - 0.84) / 0.16) : 0;
+
+    for (const entry of stationaryByCell.values()) {
+      const cx = gridX + (entry.x + 0.5) * cellSize;
+      const cy = gridY + (entry.y + 0.5) * cellSize;
+      drawLiveCellSpot(ctx, cx, cy, cellSize, entry.cell, showLetterLabels, 1, 1, 0);
+    }
+
+    for (const ms of inTransit) {
+      const destCell = step.postWashBoard.cells[ms.toY * cols + ms.toX];
+      const destCount = (destCell.B ? 1 : 0) + (destCell.P ? 1 : 0) + (destCell.Y ? 1 : 0);
+      const fadeOut = destCount >= 2 ? 1 - settleBlend * 0.85 : 1;
+      const singleCell: CellState = {
+        B: ms.pigment === 'B',
+        P: ms.pigment === 'P',
+        Y: ms.pigment === 'Y',
+      };
+      drawLiveCellSpot(ctx, ms.px, ms.py, cellSize, singleCell, showLetterLabels, 0.96 * fadeOut, 1, 0);
+
+      if ((ms.hitWax || ms.hitMerge) && ms.progress > 0.85) {
+        const pulse = (ms.progress - 0.85) / 0.15;
         ctx.save();
         ctx.beginPath();
-        ctx.arc(gx, gy, cellSize * (0.16 + pulse * 0.12), 0, Math.PI * 2);
-        ctx.strokeStyle = m.hitWax ? '#B59449' : PIGMENT_META[m.pigment].color;
+        ctx.arc(ms.px, ms.py, cellSize * (0.3 + pulse * 0.14), 0, Math.PI * 2);
+        ctx.strokeStyle = ms.hitWax ? '#B59449' : PIGMENT_META[ms.pigment].color;
         ctx.globalAlpha = (1 - pulse) * 0.65;
-        ctx.lineWidth = 1.6;
+        ctx.lineWidth = 1.8;
         ctx.stroke();
         ctx.restore();
+      }
+    }
+
+    // Smoothly fade in combined union discs on multi-pigment landing cells as pigments converge
+    if (settleBlend > 0.01) {
+      for (let y = 0; y < rows; y++) {
+        for (let x = 0; x < cols; x++) {
+          const c = step.postWashBoard.cells[y * cols + x];
+          const count = (c.B ? 1 : 0) + (c.P ? 1 : 0) + (c.Y ? 1 : 0);
+          if (count < 2) continue;
+          const cx = gridX + (x + 0.5) * cellSize;
+          const cy = gridY + (y + 0.5) * cellSize;
+          drawLiveCellSpot(ctx, cx, cy, cellSize, c, showLetterLabels, settleBlend, 0.96 + 0.04 * settleBlend, 0);
+        }
       }
     }
   } else {

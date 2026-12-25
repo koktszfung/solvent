@@ -232,6 +232,22 @@ export function writeSave(state: SaveState): void {
   }
 }
 
+/**
+ * Reset all campaign progress (completions, best moves, saved sheets, chapter/Free Play
+ * unlocks, celebrated signatures, and last level -> 1-1) while keeping user preferences
+ * (soundEnabled and showLetterLabels).
+ */
+export function resetCampaignProgress(state: SaveState): void {
+  state.levels = {};
+  state.lastLevelId = '1-1';
+  state.freePlayUnlocked = false;
+  state.freePlaySpoilersUnlocked = false;
+  state.seenTimelineHint = false;
+  state.savedPrograms = {};
+  state.celebratedSignatures = {};
+  writeSave(state);
+}
+
 export function recordCompletion(
   state: SaveState,
   levelId: string,
