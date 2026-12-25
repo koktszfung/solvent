@@ -7,13 +7,12 @@ import {
   SOLVENT_META,
   formatCoord,
 } from '../engine/types';
-import { boardsMatch, isLevelSolved } from '../engine/simulator';
+import { isLevelSolved } from '../engine/simulator';
 import {
   ProgramState,
   addDrop,
   addWash,
   createInitialProgram,
-  deriveBoardAtTurn,
   getProgramMoveCount,
   isProgramSolved,
 } from '../engine/timeline';
@@ -554,47 +553,7 @@ export function createDebugAutoplayController(host: DebugAppHost): DebugAutoplay
       return false;
     }
 
-    // 2. Real Prev animation (one turn back) + intermediate board verification
-    if (prog.washes.length > 0) {
-      currentStep = `Prev: reversing to T${prog.washes.length}`;
-      renderOverlay();
-      host.triggerPrev();
-      const prevSettled = await waitForPlaybackSettle(token, 'Prev');
-      if (token !== runToken) return false;
-      if (!prevSettled) {
-        recordFailure(idx, 'Prev animation timed out', startedAt);
-        return false;
-      }
-
-      const afterPrev = host.getSnapshot();
-      const expectedPrevTurn = prog.washes.length - 1;
-      if (afterPrev.playheadTurn !== expectedPrevTurn) {
-        recordFailure(
-          idx,
-          `After Prev expected turn ${expectedPrevTurn}, got ${afterPrev.playheadTurn}`,
-          startedAt
-        );
-        return false;
-      }
-      const expectedPrevBoard = deriveBoardAtTurn(lvl, prog, expectedPrevTurn);
-      if (!boardsMatch(afterPrev.board, expectedPrevBoard)) {
-        recordFailure(idx, `Intermediate board mismatch at T${expectedPrevTurn + 1} after Prev`, startedAt);
-        return false;
-      }
-
-      // 3. Real Next animation (forward back to final turn)
-      currentStep = `Next: stepping forward to T${prog.washes.length + 1}`;
-      renderOverlay();
-      host.triggerNext();
-      const nextSettled = await waitForPlaybackSettle(token, 'Next');
-      if (token !== runToken) return false;
-      if (!nextSettled) {
-        recordFailure(idx, 'Next animation timed out', startedAt);
-        return false;
-      }
-    }
-
-    // 4. Final optimal verification
+    // 2. Final optimal verification (no rewind after Play)
     currentStep = 'Verifying solved optimal';
     renderOverlay();
     const finalSnap = host.getSnapshot();

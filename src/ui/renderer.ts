@@ -361,225 +361,28 @@ function drawBannedCellHatch(ctx: CanvasRenderingContext2D, x: number, y: number
 }
 
 /**
- * Exact 1f2db2f radial-gradient pigment bloom circle at a fixed triangle vertex:
- * - Pigment colour centre -> light capillary edge (`meta.lightFill`)
- * - Crisp pigment stroke ring (`meta.strokeColor` / `meta.deepColor` when drying)
- * - Cream glyph (`●` / `◆` / `▲`) OR cream letter (`B` / `P` / `Y`) inside
- * Used for ALL washed-in, printed, gliding, met-target, and excess-target pigments —
- * never a naked glyph on paper.
+ * Exact 1f2db2f pigment spot / blended union disc — used identically for BOTH fresh drops
+ * AND washed-in / printed cells (fixed corner markers identify fresh drops):
+ * - 1 pigment: full-size centred radial-gradient bloom (r = 0.305 * s) with stroke ring & cream glyph/letter.
+ * - 2–3 pigments: full-size blended union disc (r = 0.31 * s) in exact old colours
+ *   (#27232A / #1E7A50 / #6B3691 / #D65C14), top-left highlight, cream-halo pips
+ *   (2 pips side-by-side, 3 pips in a triangle), or compact letter code in Letters mode.
  */
-function drawPigmentBloomCircle(
-  ctx: CanvasRenderingContext2D,
-  pigment: Pigment,
-  gx: number,
-  gy: number,
-  cellSize: number,
-  showLetterLabels: boolean,
-  alpha = 1,
-  scale = 1,
-  dryAmount = 0
-) {
-  const meta = PIGMENT_META[pigment];
-  const dry = Math.max(0, Math.min(1, dryAmount));
-  const bloomR = Math.max(4.4, cellSize * (0.162 - dry * 0.006));
-
-  ctx.save();
-  ctx.globalAlpha = alpha;
-  if (scale !== 1) {
-    ctx.translate(gx, gy);
-    ctx.scale(scale, scale);
-    ctx.translate(-gx, -gy);
-  }
-
-  // Subtle paper backing keeps blooms crisp over translucent preview trails
-  ctx.beginPath();
-  ctx.arc(gx, gy, bloomR + 0.9, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(250, 247, 240, 0.82)';
-  ctx.fill();
-
-  // Exact 1f2db2f drawLiveCellSpot radial-gradient pigment bloom
-  const grad = ctx.createRadialGradient(gx, gy, bloomR * 0.15, gx, gy, bloomR);
-  grad.addColorStop(0, meta.color);
-  grad.addColorStop(0.74 + dry * 0.16, meta.color);
-  grad.addColorStop(1, dry > 0.5 ? meta.strokeColor : meta.lightFill);
-
-  ctx.beginPath();
-  ctx.arc(gx, gy, bloomR, 0, Math.PI * 2);
-  ctx.fillStyle = grad;
-  ctx.fill();
-
-  // Crisp 1f2db2f pigment edge stroke ring
-  ctx.beginPath();
-  ctx.arc(gx, gy, bloomR * 0.935, 0, Math.PI * 2);
-  ctx.strokeStyle = dry > 0.45 ? meta.deepColor : meta.strokeColor;
-  ctx.lineWidth = Math.max(0.95, cellSize * 0.028) + dry * 0.45;
-  ctx.stroke();
-
-  // Cream glyph OR cream letter inside the bloom circle
-  if (showLetterLabels) {
-    const fontSize = Math.max(7.5, Math.round(bloomR * 1.32));
-    ctx.font = `700 ${fontSize}px "JetBrains Mono", monospace`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.lineWidth = 1.9;
-    ctx.strokeStyle = meta.deepColor;
-    ctx.strokeText(pigment, gx, gy + 0.5);
-    ctx.fillStyle = CREAM_GLYPH_COLOR;
-    ctx.fillText(pigment, gx, gy + 0.5);
-  } else {
-    ctx.fillStyle = CREAM_GLYPH_COLOR;
-    drawShape(ctx, meta.shape, gx, gy, bloomR * 0.51, 'fill');
-  }
-
-  ctx.restore();
-}
-
-/**
- * Draw a hollow wanted-but-missing target marker at its fixed triangle vertex on open paper.
- * Clearly distinct from solid pigment bloom circles so partial targets read instantaneously.
- */
-function drawTargetMissingGlyph(
-  ctx: CanvasRenderingContext2D,
-  pigment: Pigment,
-  gx: number,
-  gy: number,
-  cellSize: number,
-  showLetterLabels: boolean,
-  alpha = 1
-) {
-  const meta = PIGMENT_META[pigment];
-  const strokeCol = pigment === 'Y' ? '#B57000' : meta.color;
-
-  ctx.save();
-  if (showLetterLabels) {
-    const ringR = Math.max(4.1, cellSize * 0.145);
-    // Faint hollow ring matching bloom footprint so missing-vs-met is unmistakable
-    ctx.beginPath();
-    ctx.arc(gx, gy, ringR, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(250, 247, 240, 0.85)';
-    ctx.globalAlpha = alpha;
-    ctx.fill();
-    ctx.strokeStyle = strokeCol;
-    ctx.globalAlpha = alpha * 0.62;
-    ctx.lineWidth = Math.max(1.0, cellSize * 0.028);
-    ctx.setLineDash([2.1, 1.7]);
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    const fontSize = Math.max(7.5, Math.round(cellSize * 0.22));
-    ctx.font = `700 ${fontSize}px "JetBrains Mono", monospace`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.globalAlpha = alpha * 0.88;
-    ctx.fillStyle = pigment === 'Y' ? '#9A5B00' : meta.deepColor;
-    ctx.fillText(pigment, gx, gy + 0.5);
-  } else {
-    const r = Math.max(3.3, cellSize * 0.115);
-    // Soft translucent tint + crisp full-opacity hollow stroked glyph (exact 1f2db2f target glyph style)
-    ctx.fillStyle = meta.color;
-    ctx.globalAlpha = alpha * 0.18;
-    drawShape(ctx, meta.shape, gx, gy, r, 'fill');
-
-    ctx.globalAlpha = alpha * 0.94;
-    ctx.strokeStyle = strokeCol;
-    ctx.lineWidth = Math.max(1.5, cellSize * 0.044);
-    drawShape(ctx, meta.shape, gx, gy, r, 'stroke');
-  }
-  ctx.restore();
-}
-
-/**
- * Draw a 1f2db2f cream-halo pigment pip INSIDE a blended union ink disc at its fixed triangle vertex.
- * - Present vertex: cream circular halo (`#FAF7F0`) + pigment-coloured shape or letter inside.
- * - Wanted-but-missing vertex (fresh drop on partial target): crisp hollow cream shape or hollow-ringed cream letter.
- */
-function drawDiscVertexPip(
-  ctx: CanvasRenderingContext2D,
-  pigment: Pigment,
-  gx: number,
-  gy: number,
-  cellSize: number,
-  mode: 'solid' | 'hollow',
-  showLetterLabels: boolean,
-  alpha = 1
-) {
-  const meta = PIGMENT_META[pigment];
-  ctx.save();
-
-  if (mode === 'solid') {
-    const haloR = Math.max(3.6, cellSize * 0.118);
-    ctx.globalAlpha = alpha;
-    // Exact 1f2db2f cream halo around pigment pip
-    ctx.beginPath();
-    ctx.arc(gx, gy, haloR, 0, Math.PI * 2);
-    ctx.fillStyle = CREAM_GLYPH_COLOR;
-    ctx.fill();
-
-    if (showLetterLabels) {
-      const fontSize = Math.max(7.2, Math.round(haloR * 1.55));
-      ctx.font = `800 ${fontSize}px "JetBrains Mono", monospace`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillStyle = pigment === 'Y' ? '#9A5B00' : meta.color;
-      ctx.fillText(pigment, gx, gy + 0.5);
-    } else {
-      ctx.fillStyle = meta.color;
-      drawShape(ctx, meta.shape, gx, gy, haloR * 0.72, 'fill');
-    }
-  } else {
-    // Wanted-but-missing vertex inside a fresh drop union disc on a partial target
-    if (showLetterLabels) {
-      const fontSize = Math.max(7.2, Math.round(cellSize * 0.21));
-      ctx.beginPath();
-      ctx.arc(gx, gy, Math.max(3.5, cellSize * 0.112), 0, Math.PI * 2);
-      ctx.strokeStyle = CREAM_GLYPH_COLOR;
-      ctx.globalAlpha = alpha * 0.62;
-      ctx.lineWidth = 0.95;
-      ctx.setLineDash([1.7, 1.4]);
-      ctx.stroke();
-      ctx.setLineDash([]);
-
-      ctx.globalAlpha = alpha * 0.82;
-      ctx.font = `600 ${fontSize}px "JetBrains Mono", monospace`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillStyle = CREAM_GLYPH_COLOR;
-      ctx.fillText(pigment, gx, gy + 0.5);
-    } else {
-      const r = Math.max(2.8, cellSize * 0.09);
-      ctx.globalAlpha = alpha * 0.94;
-      ctx.strokeStyle = CREAM_GLYPH_COLOR;
-      ctx.lineWidth = Math.max(1.3, cellSize * 0.038);
-      drawShape(ctx, meta.shape, gx, gy, r, 'stroke');
-    }
-  }
-
-  ctx.restore();
-}
-
-/**
- * Draw a single 1f2db2f blended union ink disc for a fresh drop this turn (including drops merged
- * onto existing pigment or two bottles dropped into the same cell on the same turn):
- * - Radial gradient in exact old colour (#27232A / #1E7A50 / #6B3691 / #D65C14)
- * - Soft top-left specular highlight
- * - Cream-halo pigment pips at the fixed triangle vertices
- */
-function drawFreshDropDisc(
+function drawLiveCellSpot(
   ctx: CanvasRenderingContext2D,
   cx: number,
   cy: number,
-  cellSize: number,
-  live: CellState,
-  target: CellState | null,
+  s: number,
+  cell: CellState,
   showLetterLabels: boolean,
   alpha = 1,
   scale = 1,
   dryAmount = 0
 ) {
-  const dry = Math.max(0, Math.min(1, dryAmount));
-  const blend = getUnionDiscColor(live);
-  const baseR = cellSize * (0.37 - dry * 0.008);
+  const present = PIGMENTS.filter((p) => cell[p]);
+  if (present.length === 0) return;
 
+  const dry = Math.max(0, Math.min(1, dryAmount));
   ctx.save();
   ctx.globalAlpha = alpha;
   if (scale !== 1) {
@@ -588,70 +391,273 @@ function drawFreshDropDisc(
     ctx.translate(-cx, -cy);
   }
 
-  // Soft paper contact shadow
-  ctx.beginPath();
-  ctx.arc(cx, cy + 0.9, baseR, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(32, 24, 14, 0.14)';
-  ctx.fill();
+  if (present.length === 1) {
+    const p = present[0];
+    const meta = PIGMENT_META[p];
 
-  // Exact 1f2db2f radial-gradient union disc
-  const grad = ctx.createRadialGradient(
-    cx - baseR * 0.15,
-    cy - baseR * 0.15,
-    2,
-    cx,
-    cy,
-    baseR
-  );
-  grad.addColorStop(0, blend);
-  grad.addColorStop(0.84 + dry * 0.12, blend);
-  grad.addColorStop(1, dry > 0.5 ? blend : 'rgba(35, 31, 38, 0.18)');
+    // Exact 1f2db2f centred radial-gradient bloom
+    const bloomR = s * (0.305 - dry * 0.012);
+    const grad = ctx.createRadialGradient(cx, cy, bloomR * 0.15, cx, cy, bloomR);
+    grad.addColorStop(0, meta.color);
+    grad.addColorStop(0.74 + dry * 0.16, meta.color);
+    grad.addColorStop(1, dry > 0.5 ? meta.strokeColor : meta.lightFill);
 
-  ctx.beginPath();
-  ctx.arc(cx, cy, baseR, 0, Math.PI * 2);
-  ctx.fillStyle = grad;
-  ctx.fill();
+    ctx.beginPath();
+    ctx.arc(cx, cy, bloomR, 0, Math.PI * 2);
+    ctx.fillStyle = grad;
+    ctx.fill();
 
-  // Subtle rim / dried chromatogram crisp edge
-  ctx.beginPath();
-  ctx.arc(cx, cy, baseR, 0, Math.PI * 2);
-  if (dry > 0.05) {
-    ctx.strokeStyle = 'rgba(26, 20, 18, 0.55)';
-    ctx.globalAlpha = alpha * dry * 0.75;
-    ctx.lineWidth = 1.25;
+    // Crisp edge stroke ring
+    ctx.beginPath();
+    ctx.arc(cx, cy, s * (0.285 - dry * 0.004), 0, Math.PI * 2);
+    ctx.strokeStyle = dry > 0.45 ? meta.deepColor : meta.strokeColor;
+    ctx.lineWidth = Math.max(0.9, s * 0.032) + dry * 0.7;
     ctx.stroke();
-    ctx.globalAlpha = alpha;
+
+    if (showLetterLabels && s >= 20) {
+      const fontSize = Math.max(12, Math.round(s * 0.36));
+      ctx.font = `700 ${fontSize}px "JetBrains Mono", monospace`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineWidth = 2.6;
+      ctx.strokeStyle = meta.deepColor;
+      ctx.strokeText(p, cx, cy + 0.5);
+      ctx.fillStyle = CREAM_GLYPH_COLOR;
+      ctx.fillText(p, cx, cy + 0.5);
+    } else {
+      ctx.fillStyle = CREAM_GLYPH_COLOR;
+      drawShape(ctx, meta.shape, cx, cy, s * 0.108, 'fill');
+    }
   } else {
-    ctx.strokeStyle = 'rgba(250, 247, 240, 0.22)';
-    ctx.lineWidth = 0.95;
-    ctx.stroke();
-  }
+    const blend = getUnionDiscColor(cell);
+    const baseR = s * (0.31 - dry * 0.008);
 
-  // Exact 1f2db2f top-left glossy ink droplet highlight
-  ctx.beginPath();
-  ctx.arc(cx - baseR * 0.28, cy - baseR * 0.28, baseR * 0.16, 0, Math.PI * 2);
-  ctx.fillStyle = `rgba(255, 255, 255, ${0.22 * (1 - dry * 0.55)})`;
-  ctx.fill();
-
-  // Cream-halo pigment pips at the EXACT fixed triangle vertices
-  for (const p of PIGMENTS) {
-    const present = live[p];
-    const wanted = Boolean(target && target[p]);
-    if (!present && !wanted) continue;
-    const { dx, dy } = getPigmentVertexOffset(p, cellSize);
-    drawDiscVertexPip(
-      ctx,
-      p,
-      cx + dx,
-      cy + dy,
-      cellSize,
-      present ? 'solid' : 'hollow',
-      showLetterLabels,
-      1
+    const grad = ctx.createRadialGradient(
+      cx - baseR * 0.15,
+      cy - baseR * 0.15,
+      2,
+      cx,
+      cy,
+      baseR
     );
+    grad.addColorStop(0, blend);
+    grad.addColorStop(0.84 + dry * 0.12, blend);
+    grad.addColorStop(1, dry > 0.5 ? blend : 'rgba(35, 31, 38, 0.16)');
+
+    ctx.beginPath();
+    ctx.arc(cx, cy, baseR, 0, Math.PI * 2);
+    ctx.fillStyle = grad;
+    ctx.fill();
+
+    if (dry > 0.05) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, baseR, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(26, 20, 18, 0.55)';
+      ctx.globalAlpha = alpha * dry * 0.75;
+      ctx.lineWidth = 1.25;
+      ctx.stroke();
+      ctx.globalAlpha = alpha;
+    }
+
+    // Exact 1f2db2f top-left specular highlight
+    ctx.beginPath();
+    ctx.arc(cx - baseR * 0.28, cy - baseR * 0.28, baseR * 0.16, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(255, 255, 255, ${0.22 * (1 - dry * 0.55)})`;
+    ctx.fill();
+
+    if (showLetterLabels && s >= 20) {
+      const code = present.join('');
+      const fontSize = Math.max(9.5, Math.round(s * (code.length >= 3 ? 0.22 : 0.27)));
+      ctx.font = `700 ${fontSize}px "JetBrains Mono", monospace`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineWidth = 2.6;
+      ctx.strokeStyle = 'rgba(24, 20, 26, 0.85)';
+      ctx.strokeText(code, cx, cy + 0.5);
+      ctx.fillStyle = CREAM_GLYPH_COLOR;
+      ctx.fillText(code, cx, cy + 0.5);
+    } else {
+      // Exact 1f2db2f pip layout: 2 pips side-by-side, 3 pips in a triangle
+      const orbit = present.length === 2 ? s * 0.125 : s * 0.145;
+      const pipR = present.length === 2 ? s * 0.102 : s * 0.088;
+      present.forEach((p, idx) => {
+        const meta = PIGMENT_META[p];
+        const angle =
+          present.length === 2
+            ? idx === 0
+              ? Math.PI
+              : 0
+            : -Math.PI / 2 + idx * ((Math.PI * 2) / 3);
+        const px = cx + Math.cos(angle) * orbit;
+        const py = cy + Math.sin(angle) * orbit;
+
+        ctx.beginPath();
+        ctx.arc(px, py, pipR + 1.4, 0, Math.PI * 2);
+        ctx.fillStyle = CREAM_GLYPH_COLOR;
+        ctx.fill();
+
+        ctx.fillStyle = meta.color;
+        drawShape(ctx, meta.shape, px, py, pipR * 0.92, 'fill');
+      });
+    }
   }
 
   ctx.restore();
+}
+
+/**
+ * Draw hollow wanted target glyphs inside an EMPTY target cell (exact 1f2db2f layout:
+ * 1 centred, 2 side-by-side, 3 in a triangle).
+ */
+function drawEmptyTargetGlyphs(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  s: number,
+  target: CellState,
+  showLetterLabels: boolean,
+  alpha = 1
+) {
+  const wanted = PIGMENTS.filter((p) => target[p]);
+  if (wanted.length === 0 || alpha <= 0.01) return;
+
+  ctx.save();
+  if (wanted.length === 1) {
+    const p = wanted[0];
+    const meta = PIGMENT_META[p];
+    const strokeCol = p === 'Y' ? '#B57000' : meta.color;
+    if (showLetterLabels && s >= 20) {
+      const fontSize = Math.max(12, Math.round(s * 0.36));
+      ctx.globalAlpha = 0.95 * alpha;
+      ctx.font = `700 ${fontSize}px "JetBrains Mono", monospace`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineWidth = 2.6;
+      ctx.strokeStyle = 'rgba(250, 247, 240, 0.95)';
+      ctx.strokeText(p, cx, cy + 0.5);
+      ctx.fillStyle = p === 'Y' ? '#9A5B00' : meta.deepColor;
+      ctx.fillText(p, cx, cy + 0.5);
+    } else {
+      const r = Math.max(3.6, s * 0.135);
+      ctx.fillStyle = meta.color;
+      ctx.globalAlpha = 0.18 * alpha;
+      drawShape(ctx, meta.shape, cx, cy, r, 'fill');
+      ctx.globalAlpha = 0.9 * alpha;
+      ctx.strokeStyle = strokeCol;
+      ctx.lineWidth = Math.max(1.55, s * 0.045);
+      drawShape(ctx, meta.shape, cx, cy, r, 'stroke');
+    }
+  } else {
+    const orbit = wanted.length === 2 ? s * 0.16 : s * 0.175;
+    const shapeR = wanted.length === 2 ? s * 0.105 : s * 0.092;
+    const letterSize = Math.max(9.5, Math.round(s * (wanted.length === 2 ? 0.27 : 0.23)));
+    wanted.forEach((p, idx) => {
+      const meta = PIGMENT_META[p];
+      const strokeCol = p === 'Y' ? '#B57000' : meta.color;
+      const angle =
+        wanted.length === 2
+          ? idx === 0
+            ? Math.PI
+            : 0
+          : -Math.PI / 2 + idx * ((Math.PI * 2) / 3);
+      const gx = cx + Math.cos(angle) * orbit;
+      const gy = cy + Math.sin(angle) * orbit;
+      if (showLetterLabels && s >= 20) {
+        ctx.globalAlpha = 0.95 * alpha;
+        ctx.font = `700 ${letterSize}px "JetBrains Mono", monospace`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.lineWidth = 2.4;
+        ctx.strokeStyle = 'rgba(250, 247, 240, 0.95)';
+        ctx.strokeText(p, gx, gy + 0.5);
+        ctx.fillStyle = p === 'Y' ? '#9A5B00' : meta.deepColor;
+        ctx.fillText(p, gx, gy + 0.5);
+      } else {
+        ctx.fillStyle = meta.color;
+        ctx.globalAlpha = 0.18 * alpha;
+        drawShape(ctx, meta.shape, gx, gy, shapeR, 'fill');
+        ctx.globalAlpha = 0.9 * alpha;
+        ctx.strokeStyle = strokeCol;
+        ctx.lineWidth = Math.max(1.45, s * 0.042);
+        drawShape(ctx, meta.shape, gx, gy, shapeR, 'stroke');
+      }
+    });
+  }
+  ctx.restore();
+}
+
+/**
+ * Draw compact cream-haloed hollow missing-pigment badges along the bottom edge of a partial
+ * target cell when a full-size live spot is already drawn inside, so partial targets remain
+ * readable at a glance without shrinking the live disc.
+ */
+function drawTargetMissingBadges(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  s: number,
+  missing: readonly Pigment[],
+  showLetterLabels: boolean,
+  alpha = 1
+) {
+  if (missing.length === 0 || alpha <= 0.01) return;
+  const r = Math.max(3.6, s * 0.105);
+  const gap = r * 2.15;
+  const startX = cx - ((missing.length - 1) * gap) / 2;
+  const by = cy + s * 0.305;
+
+  ctx.save();
+  missing.forEach((p, idx) => {
+    const meta = PIGMENT_META[p];
+    const strokeCol = p === 'Y' ? '#B57000' : meta.color;
+    const bx = startX + idx * gap;
+
+    ctx.globalAlpha = 0.98 * alpha;
+    ctx.beginPath();
+    ctx.arc(bx, by, r + 1.5, 0, Math.PI * 2);
+    ctx.fillStyle = CREAM_GLYPH_COLOR;
+    ctx.fill();
+
+    if (showLetterLabels) {
+      ctx.strokeStyle = strokeCol;
+      ctx.lineWidth = 1.15;
+      ctx.setLineDash([1.8, 1.4]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.font = `700 ${Math.max(7.2, Math.round(r * 1.6))}px "JetBrains Mono", monospace`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = p === 'Y' ? '#9A5B00' : meta.deepColor;
+      ctx.fillText(p, bx, by + 0.5);
+    } else {
+      ctx.fillStyle = meta.color;
+      ctx.globalAlpha = 0.16 * alpha;
+      drawShape(ctx, meta.shape, bx, by, r * 0.85, 'fill');
+
+      ctx.globalAlpha = 0.96 * alpha;
+      ctx.strokeStyle = strokeCol;
+      ctx.lineWidth = 1.35;
+      drawShape(ctx, meta.shape, bx, by, r * 0.85, 'stroke');
+    }
+  });
+  ctx.restore();
+}
+
+/**
+ * Draw a single pigment gliding smoothly during a wash animation (same bloom feel as settled 1-pigment cells).
+ */
+function drawGlidingPigment(
+  ctx: CanvasRenderingContext2D,
+  pigment: Pigment,
+  gx: number,
+  gy: number,
+  cellSize: number,
+  showLetterLabels: boolean,
+  alpha = 1
+) {
+  const cell: CellState = { B: pigment === 'B', P: pigment === 'P', Y: pigment === 'Y' };
+  drawLiveCellSpot(ctx, gx, gy, cellSize, cell, showLetterLabels, alpha, 0.72, 0);
 }
 
 /**
@@ -696,11 +702,38 @@ function drawGhostDropDisc(
   ctx.stroke();
   ctx.setLineDash([]);
 
-  // Faded pips inside ghost disc (skip any vertex occupied by full-opacity live/target glyphs)
-  for (const p of meta.pigments) {
-    if (skipVertices && skipVertices[p]) continue;
-    const { dx, dy } = getPigmentVertexOffset(p, cellSize);
-    drawDiscVertexPip(ctx, p, cx + dx, cy + dy, cellSize, 'solid', showLetterLabels, 0.5);
+  // Faded 1f2db2f pips inside ghost disc (skip when full-opacity target/live glyphs already occupy the cell)
+  if (!skipVertices) {
+    const gPigs = meta.pigments;
+    const orbit = gPigs.length === 2 ? cellSize * 0.125 : cellSize * 0.145;
+    const pipR = gPigs.length === 2 ? cellSize * 0.102 : cellSize * 0.088;
+    ctx.globalAlpha = 0.52;
+    gPigs.forEach((p, idx) => {
+      const pMeta = PIGMENT_META[p];
+      const angle =
+        gPigs.length === 2
+          ? idx === 0
+            ? Math.PI
+            : 0
+          : -Math.PI / 2 + idx * ((Math.PI * 2) / 3);
+      const px = cx + Math.cos(angle) * orbit;
+      const py = cy + Math.sin(angle) * orbit;
+      if (showLetterLabels && cellSize >= 20) {
+        const fontSize = Math.max(8, Math.round(cellSize * 0.2));
+        ctx.font = `700 ${fontSize}px "JetBrains Mono", monospace`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = meta.bottleColor;
+        ctx.fillText(p, px, py + 0.5);
+      } else {
+        ctx.beginPath();
+        ctx.arc(px, py, pipR + 1.1, 0, Math.PI * 2);
+        ctx.fillStyle = CREAM_GLYPH_COLOR;
+        ctx.fill();
+        ctx.fillStyle = pMeta.color;
+        drawShape(ctx, pMeta.shape, px, py, pipR * 0.88, 'fill');
+      }
+    });
   }
 
   ctx.restore();
@@ -1136,7 +1169,7 @@ function drawBottleDragBoardHighlight(
     const existing = board.cells[y * board.width + x];
     const merged: CellState = { B: existing.B, P: existing.P, Y: existing.Y };
     for (const p of meta.pigments) merged[p] = true;
-    drawFreshDropDisc(ctx, cx, cy, cellSize, merged, null, showLetterLabels, 0.55, 0.95);
+    drawLiveCellSpot(ctx, cx, cy, cellSize, merged, showLetterLabels, 0.55, 0.95, 0);
   } else {
     roundRectPath(ctx, tx + 2, ty + 2, cellSize - 4, cellSize - 4, 6);
     ctx.fillStyle = 'rgba(176, 48, 48, 0.16)';
@@ -1400,14 +1433,14 @@ function drawAnimatedWash(
     ctx.restore();
   }
 
-  // 3. Radial-gradient pigment bloom circles gliding smoothly along their vertex lanes
+  // 3. Radial-gradient pigment blooms gliding smoothly; settled cells draw full-size drawLiveCellSpot
   if (!frame.inSettledPhase) {
     for (const sample of frame.motionSamples) {
       const m = sample.motion;
       const v = getPigmentVertexOffset(m.pigment, cellSize);
       const gx = gridX + (sample.gridX + 0.5) * cellSize + v.dx;
       const gy = gridY + (sample.gridY + 0.5) * cellSize + v.dy;
-      drawPigmentBloomCircle(ctx, m.pigment, gx, gy, cellSize, showLetterLabels, 0.98, 1, 0);
+      drawGlidingPigment(ctx, m.pigment, gx, gy, cellSize, showLetterLabels, 0.98);
 
       if ((m.hitWax || m.hitMerge) && sample.localP > 0.85) {
         const pulse = (sample.localP - 0.85) / 0.15;
@@ -1428,11 +1461,7 @@ function drawAnimatedWash(
         if (!cellHasAny(c)) continue;
         const cx = gridX + (x + 0.5) * cellSize;
         const cy = gridY + (y + 0.5) * cellSize;
-        for (const p of PIGMENTS) {
-          if (!c[p]) continue;
-          const v = getPigmentVertexOffset(p, cellSize);
-          drawPigmentBloomCircle(ctx, p, cx + v.dx, cy + v.dy, cellSize, showLetterLabels, 1);
-        }
+        drawLiveCellSpot(ctx, cx, cy, cellSize, c, showLetterLabels, 1, 1, 0);
       }
     }
   }
@@ -1444,8 +1473,8 @@ function drawAnimatedDropBeat(
   step: RecordedDropBeatStep,
   canonicalU: number,
   showLetterLabels: boolean,
-  targetBoard: BoardState,
-  targetBracketAlpha: number
+  _targetBoard: BoardState,
+  _targetBracketAlpha: number
 ) {
   const { gridX, gridY, cellSize } = geom;
   const frame = evaluateDropBeatFrame(canonicalU);
@@ -1466,48 +1495,32 @@ function drawAnimatedDropBeat(
       const key = `${x},${y}`;
       const cx = gridX + (x + 0.5) * cellSize;
       const cy = gridY + (y + 0.5) * cellSize;
-      const tCell = targetBracketAlpha > 0.01 ? targetBoard.cells[idx] : null;
       const cellDrops = dropsByCell.get(key);
 
       if (cellDrops && canonicalU >= 0.96) {
-        const afterCell = step.afterBoard.cells[idx];
-        drawFreshDropDisc(
-          ctx,
-          cx,
-          cy,
-          cellSize,
-          afterCell,
-          tCell && cellHasAny(tCell) ? tCell : null,
-          showLetterLabels,
-          1,
-          1
-        );
+        drawLiveCellSpot(ctx, cx, cy, cellSize, step.afterBoard.cells[idx], showLetterLabels, 1, 1, 0);
         continue;
       }
 
-      // Resting base pigments rendered as radial-gradient blooms underneath
+      // Resting base cell spot underneath
       const baseCell = step.baseBoard.cells[idx];
       if (cellHasAny(baseCell)) {
-        for (const p of PIGMENTS) {
-          if (!baseCell[p]) continue;
-          const v = getPigmentVertexOffset(p, cellSize);
-          drawPigmentBloomCircle(ctx, p, cx + v.dx, cy + v.dy, cellSize, showLetterLabels, 1);
-        }
+        drawLiveCellSpot(ctx, cx, cy, cellSize, baseCell, showLetterLabels, 1, 1, 0);
       }
 
       // Entering/retracting fresh drop union disc
       if (cellDrops) {
         const afterCell = step.afterBoard.cells[idx];
-        drawFreshDropDisc(
+        drawLiveCellSpot(
           ctx,
           cx,
           cy,
           cellSize,
           afterCell,
-          tCell && cellHasAny(tCell) ? tCell : null,
           showLetterLabels,
           frame.alpha,
-          frame.scale
+          frame.scale,
+          0
         );
 
         if (frame.rippleProgress > 0.02 && frame.rippleProgress < 0.98) {
@@ -1717,19 +1730,7 @@ export function renderPaperCanvas(
           drawTargetFrame(ctx, gridX + x * cellSize, gridY + y * cellSize, cellSize, false, targetBracketAlpha);
           const cx = gridX + (x + 0.5) * cellSize;
           const cy = gridY + (y + 0.5) * cellSize;
-          for (const p of PIGMENTS) {
-            if (!tCell[p]) continue;
-            const v = getPigmentVertexOffset(p, cellSize);
-            drawTargetMissingGlyph(
-              ctx,
-              p,
-              cx + v.dx,
-              cy + v.dy,
-              cellSize,
-              opts.showLetterLabels,
-              targetBracketAlpha
-            );
-          }
+          drawEmptyTargetGlyphs(ctx, cx, cy, cellSize, tCell, opts.showLetterLabels, targetBracketAlpha);
         }
       }
     }
@@ -1771,18 +1772,18 @@ export function renderPaperCanvas(
 
         const live = opts.board.cells[idx];
         const target = opts.targetBoard.cells[idx];
+        const hasLive = cellHasAny(live);
         const hasTarget = targetBracketAlpha > 0.01 && cellHasAny(target);
         const matched = hasTarget && allowMatchTicks && cellsEqual(live, target);
-        const isFreshDropCell = presentTurnDropCells.has(idx) && cellHasAny(live);
+        const isFreshDropCell = presentTurnDropCells.has(idx) && hasLive;
         const isGhostHere = idx === ghostIdx && ghostDrop !== null;
 
-        // 7a. Target frame is ALWAYS outermost (inside selection frame) and full opacity
+        // 7a. Target frame is outermost (inside selection frame) and full opacity
         if (hasTarget) {
           drawTargetFrame(ctx, cellX, cellY, cellSize, matched, targetBracketAlpha);
         }
 
-        // 7b. Selected ghost drop when NO present-turn drop occupies this cell:
-        // Draw faded ghost disc underneath so target frame & live/hollow glyphs stay full opacity
+        // 7b. Selected ghost drop when NO present-turn drop occupies this cell
         if (isGhostHere && !isFreshDropCell) {
           const fullOpacityMask: CellState = {
             B: live.B || (hasTarget && target.B),
@@ -1795,63 +1796,56 @@ export function renderPaperCanvas(
             cy,
             cellSize,
             ghostDrop.ink,
-            fullOpacityMask,
+            hasLive ? null : fullOpacityMask,
             opts.showLetterLabels
           );
         }
 
-        // 7c. Fresh drop this turn (1f2db2f blended union disc + cream-halo pips at fixed triangle vertices)
-        // OR washed/printed/target pigments (1f2db2f radial-gradient bloom circles at fixed triangle vertices)
-        if (isFreshDropCell) {
-          drawFreshDropDisc(
+        // 7c. Exact 1f2db2f live cell spot: IDENTICAL full-size bloom (1 pigment) or
+        // blended union disc (2-3 pigments) for BOTH fresh drops and washed/printed cells.
+        if (hasLive) {
+          drawLiveCellSpot(
             ctx,
             cx,
             cy,
             cellSize,
             live,
-            hasTarget ? target : null,
             opts.showLetterLabels,
             1,
             1,
             dryAmount
           );
 
-          // Combined state: selected ghost over a present drop in the same cell (e.g. 2-4 B5)
-          // Present disc stays solid underneath; ghost ring draws above it (never visually merged!)
-          if (isGhostHere) {
-            drawGhostRingOverPresentDisc(ctx, cx, cy, cellSize, ghostDrop.ink);
-          }
-        } else {
-          // Washed-in, printed, or target-only cell: per-vertex rule at fixed triangle vertices
-          for (const p of PIGMENTS) {
-            const present = live[p];
-            const wanted = hasTarget && target[p];
-            if (!present && !wanted) continue;
-            const v = getPigmentVertexOffset(p, cellSize);
-            if (present) {
-              drawPigmentBloomCircle(
+          // Partial target: show crisp hollow missing badges along the bottom rim
+          if (hasTarget && !matched) {
+            const missing = PIGMENTS.filter((p) => target[p] && !live[p]);
+            if (missing.length > 0) {
+              drawTargetMissingBadges(
                 ctx,
-                p,
-                cx + v.dx,
-                cy + v.dy,
+                cx,
+                cy,
                 cellSize,
-                opts.showLetterLabels,
-                1,
-                1,
-                dryAmount
-              );
-            } else {
-              drawTargetMissingGlyph(
-                ctx,
-                p,
-                cx + v.dx,
-                cy + v.dy,
-                cellSize,
+                missing,
                 opts.showLetterLabels,
                 targetBracketAlpha
               );
             }
           }
+
+          // Combined state: selected ghost over a present drop in the same cell (e.g. 2-4 B5)
+          if (isFreshDropCell && isGhostHere) {
+            drawGhostRingOverPresentDisc(ctx, cx, cy, cellSize, ghostDrop.ink);
+          }
+        } else if (hasTarget) {
+          drawEmptyTargetGlyphs(
+            ctx,
+            cx,
+            cy,
+            cellSize,
+            target,
+            opts.showLetterLabels,
+            targetBracketAlpha
+          );
         }
       }
     }
