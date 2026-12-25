@@ -110,15 +110,18 @@ export function getCell(board: BoardState, x: number, y: number): CellState {
 }
 
 /**
- * Saturation drop legality:
- * A drop is legal iff (x, y) is in bounds, not wax, and every pigment in `ink`
- * is disjoint from the cell's current contents (printed pigments count).
+ * Merged-duplicate drop legality:
+ * A drop is forbidden ONLY when (x, y) is out of bounds, is wax, or is an exact duplicate
+ * (same bottle, same cell, same turn).
+ * Dropping onto existing pigment (washed or printed) or dropping a different bottle into
+ * the same cell in the same turn is always legal.
  */
 export function checkDropLegality(
   board: BoardState,
   ink: InkId,
   x: number,
-  y: number
+  y: number,
+  sameTurnInksAtCell?: readonly InkId[]
 ): DropLegalityResult {
   if (x < 0 || x >= board.width || y < 0 || y >= board.height) {
     return { legal: false, reason: 'out-of-bounds' };
@@ -127,13 +130,8 @@ export function checkDropLegality(
   if (board.wax[idx]) {
     return { legal: false, reason: 'wax' };
   }
-  const cell = board.cells[idx];
-  const conflicting: Pigment[] = [];
-  for (const p of INK_META[ink].pigments) {
-    if (cell[p]) conflicting.push(p);
-  }
-  if (conflicting.length > 0) {
-    return { legal: false, reason: 'overlap', conflictingPigments: conflicting };
+  if (sameTurnInksAtCell && sameTurnInksAtCell.includes(ink)) {
+    return { legal: false, reason: 'duplicate', duplicateInk: ink };
   }
   return { legal: true };
 }
@@ -147,11 +145,8 @@ export function formatIllegalDropReason(
   if (check.reason === 'wax') {
     return `${coord} is wax`;
   }
-  if (check.reason === 'overlap' && check.conflictingPigments?.length) {
-    const names = check.conflictingPigments.map((p) =>
-      p === 'B' ? 'Blue' : p === 'P' ? 'Pink' : 'Yellow'
-    );
-    return `${coord} already has ${names.join(' + ')}`;
+  if (check.reason === 'duplicate' && check.duplicateInk) {
+    return `${INK_META[check.duplicateInk].name} is already on ${coord} this turn`;
   }
   return `Cannot place on ${coord}`;
 }
@@ -171,38 +166,33 @@ export function applyDot(board: BoardState, ink: InkId, x: number, y: number): B
 }
 
 /**
- * Deterministic saturation chromatography wash:
- * - Processed downstream-first per colour lane (B, P, Y are completely independent).
- * - Each pigment advances up to its solvent speed (Water B1 P2 Y3, Ethanol B2 P3 Y1).
- * - Stops immediately before the paper edge, a wax barrier, or a cell already holding the SAME colour
- *   (queuing one cell short). Different colours never block each other.
- * - Queues are non-sticky: a later wash moves every pigment full speed again if its path clears.
- * - Strict pigment conservation: every pigment lands in a unique cell for its colour.
+ * Deterministic merged-duplicate chromatography wash:
+ * - Every pigment moves independently by its solvent speed (Water B1 P2 Y3, Ethanol B2 P3 Y1).
+ * - Pigments pass through occupied cells and through each other, stopping ONLY at wax or the paper edge.
+ * - Never blocks, queues, or bounces a pigment.
+ * - Duplicate pigments merge into a single pigment whenever they land on the same cell.
  */
 export function simulateWash(board: BoardState, run: RunAction): WashResult {
   const { width, height, wax } = board;
   const { dx, dy } = DIR_META[run.dir];
   const nextCells: CellState[] = Array.from({ length: width * height }, () => emptyCell());
+  const destCounts = [
+    new Uint8Array(width * height),
+    new Uint8Array(width * height),
+    new Uint8Array(width * height),
+  ];
   const motions: PigmentMotion[] = [];
   let movedAny = false;
   let hitAnyWax = false;
   let hitAnyEdge = false;
-  let hitAnyQueue = false;
+  let hitAnyMerge = false;
 
-  // Determine downstream-first traversal order along the wash axis
-  const yStart = dy > 0 ? height - 1 : 0;
-  const yEnd = dy > 0 ? -1 : height;
-  const yStep = dy > 0 ? -1 : 1;
-
-  const xStart = dx > 0 ? width - 1 : 0;
-  const xEnd = dx > 0 ? -1 : width;
-  const xStep = dx > 0 ? -1 : 1;
-
-  for (const p of PIGMENTS) {
+  for (let pIdx = 0; pIdx < PIGMENTS.length; pIdx++) {
+    const p = PIGMENTS[pIdx];
     const intendedSteps = pigmentSpeed(run.solvent, p);
 
-    for (let y = yStart; y !== yEnd; y += yStep) {
-      for (let x = xStart; x !== xEnd; x += xStep) {
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
         const idx = y * width + x;
         if (wax[idx]) continue;
         if (!board.cells[idx][p]) continue;
@@ -212,7 +202,6 @@ export function simulateWash(board: BoardState, run: RunAction): WashResult {
         let actualSteps = 0;
         let hitWax = false;
         let hitEdge = false;
-        let hitQueue = false;
         const path: Array<{ x: number; y: number }> = [{ x, y }];
 
         for (let s = 0; s < intendedSteps; s++) {
@@ -229,11 +218,6 @@ export function simulateWash(board: BoardState, run: RunAction): WashResult {
             hitAnyWax = true;
             break;
           }
-          if (nextCells[nIdx][p]) {
-            hitQueue = true;
-            hitAnyQueue = true;
-            break;
-          }
           cx = nx;
           cy = ny;
           actualSteps++;
@@ -241,7 +225,9 @@ export function simulateWash(board: BoardState, run: RunAction): WashResult {
         }
 
         if (actualSteps > 0) movedAny = true;
-        nextCells[cy * width + cx][p] = true;
+        const destIdx = cy * width + cx;
+        destCounts[pIdx][destIdx]++;
+        nextCells[destIdx][p] = true;
         motions.push({
           pigment: p,
           fromX: x,
@@ -252,10 +238,19 @@ export function simulateWash(board: BoardState, run: RunAction): WashResult {
           actualSteps,
           hitWax,
           hitEdge,
-          hitQueue,
+          hitMerge: false,
           path,
         });
       }
+    }
+  }
+
+  for (const m of motions) {
+    const pIdx = m.pigment === 'B' ? 0 : m.pigment === 'P' ? 1 : 2;
+    const destIdx = m.toY * width + m.toX;
+    if (destCounts[pIdx][destIdx] > 1) {
+      m.hitMerge = true;
+      hitAnyMerge = true;
     }
   }
 
@@ -270,7 +265,7 @@ export function simulateWash(board: BoardState, run: RunAction): WashResult {
     movedAny,
     hitAnyWax,
     hitAnyEdge,
-    hitAnyQueue,
+    hitAnyMerge,
   };
 }
 
@@ -293,8 +288,8 @@ export function replayActions(
 }
 
 /**
- * Validate whether an action sequence is completely legal under saturation physics
- * (no drop on wax, every drop's ink colours disjoint from cell contents at drop time).
+ * Validate whether an action sequence is completely legal under merged-duplicate physics:
+ * only forbidden drops are out-of-bounds, onto wax, or an exact duplicate (same bottle, same cell, same turn).
  */
 export function tryReplayActions(
   level: Pick<LevelDef, 'width' | 'height' | 'wax' | 'printed'>,
@@ -306,10 +301,14 @@ export function tryReplayActions(
   failedReason?: DropLegalityResult;
 } {
   let board = createBoardFromLevel(level);
+  const turnDropsByCell = new Map<string, InkId[]>();
+
   for (let i = 0; i < actions.length; i++) {
     const act = actions[i];
     if (act.type === 'dot') {
-      const check = checkDropLegality(board, act.ink, act.x, act.y);
+      const cellKey = `${act.x},${act.y}`;
+      const existingInks = turnDropsByCell.get(cellKey);
+      const check = checkDropLegality(board, act.ink, act.x, act.y, existingInks);
       if (!check.legal) {
         return {
           valid: false,
@@ -318,8 +317,14 @@ export function tryReplayActions(
           failedReason: check,
         };
       }
+      if (existingInks) {
+        existingInks.push(act.ink);
+      } else {
+        turnDropsByCell.set(cellKey, [act.ink]);
+      }
       board = applyDot(board, act.ink, act.x, act.y);
     } else {
+      turnDropsByCell.clear();
       board = simulateWash(board, act).nextBoard;
     }
   }
@@ -329,6 +334,7 @@ export function tryReplayActions(
 export function boardsMatch(a: BoardState, b: BoardState): boolean {
   if (a.width !== b.width || a.height !== b.height) return false;
   for (let i = 0; i < a.cells.length; i++) {
+    if (a.wax[i] || b.wax[i]) continue;
     if (!cellsEqual(a.cells[i], b.cells[i])) return false;
   }
   return true;

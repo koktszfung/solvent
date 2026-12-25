@@ -43,7 +43,7 @@ class SoundEngine {
     osc.stop(now + 0.12);
   }
 
-  public playWash(isEthanol: boolean, hitWax: boolean, hitQueue: boolean, speedScale = 1): void {
+  public playWash(isEthanol: boolean, hitWax: boolean, hitMerge: boolean, speedScale = 1): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
@@ -110,20 +110,20 @@ class SoundEngine {
       osc.stop(t + 0.12);
     }
 
-    if (hitQueue) {
-      const t = now + dur * 0.74;
+    if (hitMerge) {
+      const t = now + dur * 0.72;
       const osc = ctx.createOscillator();
       const g = ctx.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(360, t);
-      osc.frequency.exponentialRampToValueAtTime(280, t + 0.07);
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(440, t);
+      osc.frequency.exponentialRampToValueAtTime(523.25, t + 0.08);
       g.gain.setValueAtTime(0.001, t);
-      g.gain.linearRampToValueAtTime(0.045, t + 0.012);
-      g.gain.exponentialRampToValueAtTime(0.001, t + 0.09);
+      g.gain.linearRampToValueAtTime(0.042, t + 0.014);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.1);
       osc.connect(g);
       g.connect(ctx.destination);
       osc.start(t);
-      osc.stop(t + 0.1);
+      osc.stop(t + 0.11);
     }
   }
 

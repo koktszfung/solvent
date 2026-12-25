@@ -7,7 +7,8 @@ import {
   validateProgram,
 } from '../engine/timeline';
 
-const STORAGE_KEY = 'solvent_save_v2';
+export const STORAGE_KEY = 'solvent_save_v3';
+export const LEGACY_STORAGE_KEYS = ['solvent_save_v2', 'solvent_save_v1'] as const;
 
 export interface LevelProgress {
   completed: boolean;
@@ -166,9 +167,58 @@ export function parseSaveJson(raw: string | null): SaveState {
   }
 }
 
+/**
+ * Migrate ONLY sound and letter-label preferences from a previous campaign save.
+ * Completions, best moves, saved programmes, chapter/free-play unlocks, celebrated signatures,
+ * and last level NEVER carry over across campaign versions.
+ */
+export function migrateLegacySaveSettings(legacyRaw: string | null): SaveState {
+  const fresh = createDefaultSave();
+  if (!legacyRaw) return fresh;
+  try {
+    const parsed = JSON.parse(legacyRaw) as Partial<SaveState>;
+    if (!parsed || typeof parsed !== 'object') return fresh;
+    if (typeof parsed.soundEnabled === 'boolean') {
+      fresh.soundEnabled = parsed.soundEnabled;
+    }
+    if (typeof parsed.showLetterLabels === 'boolean') {
+      fresh.showLetterLabels = parsed.showLetterLabels;
+    }
+  } catch {
+    // Ignore malformed legacy save
+  }
+  return fresh;
+}
+
+export function loadSaveFromStorage(storage: Pick<Storage, 'getItem' | 'setItem'>): SaveState {
+  try {
+    const currentRaw = storage.getItem(STORAGE_KEY);
+    if (currentRaw !== null) {
+      return parseSaveJson(currentRaw);
+    }
+
+    for (const legacyKey of LEGACY_STORAGE_KEYS) {
+      const legacyRaw = storage.getItem(legacyKey);
+      if (legacyRaw !== null) {
+        const migrated = migrateLegacySaveSettings(legacyRaw);
+        try {
+          storage.setItem(STORAGE_KEY, JSON.stringify(migrated));
+        } catch {
+          // Ignore write failures
+        }
+        return migrated;
+      }
+    }
+
+    return createDefaultSave();
+  } catch {
+    return createDefaultSave();
+  }
+}
+
 export function loadSave(): SaveState {
   try {
-    return parseSaveJson(localStorage.getItem(STORAGE_KEY));
+    return loadSaveFromStorage(localStorage);
   } catch {
     return createDefaultSave();
   }
@@ -225,7 +275,7 @@ export function saveLevelProgram(
 
 /**
  * Restore a previously persisted programme for `level`, validating bounds, unlocked tools,
- * and full saturation legality (no wax, disjoint pigments).
+ * and merged-duplicate legality (no wax, no exact duplicate in the same turn).
  */
 export function loadLevelProgram(state: SaveState, level: LevelDef): SavedLevelProgram {
   const raw = state.savedPrograms[level.id];

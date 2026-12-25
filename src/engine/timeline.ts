@@ -21,7 +21,6 @@ import {
   isLevelSolved,
   replayActions,
   simulateWash,
-  tryReplayActions,
 } from './simulator';
 
 export type LevelBoardSpec = Pick<LevelDef, 'width' | 'height' | 'wax' | 'printed'>;
@@ -58,7 +57,7 @@ export interface DropTraceSegment {
   toY: number;
   hitWax: boolean;
   hitEdge: boolean;
-  hitQueue: boolean;
+  hitMerge: boolean;
   actualSteps: number;
 }
 
@@ -110,6 +109,42 @@ export function getDropsAtCell(state: ProgramState, x: number, y: number): Progr
 }
 
 /**
+ * All drops originating at cell (x, y) in a specific timing turn.
+ */
+export function getDropsAtCellInTurn(
+  state: ProgramState,
+  x: number,
+  y: number,
+  turn: number
+): ProgramDrop[] {
+  const found = state.drops.filter((d) => d.x === x && d.y === y && d.turn === turn);
+  found.sort((a, b) => a.id - b.id);
+  return found;
+}
+
+/**
+ * True iff `state` already contains an exact duplicate drop (same ink, same cell, same turn),
+ * optionally excluding a specific drop ID (for in-place edits).
+ */
+export function hasExactDuplicateDrop(
+  state: ProgramState,
+  ink: InkId,
+  x: number,
+  y: number,
+  turn: number,
+  excludeDropId?: number
+): boolean {
+  return state.drops.some(
+    (d) =>
+      d.id !== excludeDropId &&
+      d.ink === ink &&
+      d.x === x &&
+      d.y === y &&
+      d.turn === turn
+  );
+}
+
+/**
  * Convert the programme into canonical turn-by-turn GameActions up to `upToTurn` (inclusive).
  */
 export function programToActions(state: ProgramState, upToTurn?: number): GameAction[] {
@@ -135,31 +170,51 @@ export function programToActions(state: ProgramState, upToTurn?: number): GameAc
 }
 
 /**
- * Validate that every drop in the full programme obeys saturation drop legality
- * (not on wax, ink pigments disjoint from cell contents at drop time, printed pigments included).
+ * Validate a programme under merged-duplicate physics:
+ * only forbidden drops are out-of-bounds, onto wax, or an exact duplicate
+ * (same bottle, same cell, same turn).
  */
 export function validateProgram(
   level: LevelBoardSpec,
   state: ProgramState
 ): ProgramValidationResult {
-  const actions = programToActions(state);
-  const res = tryReplayActions(level, actions);
-  if (res.valid) return { valid: true };
-  const failedAct =
-    res.failedActionIndex !== undefined ? actions[res.failedActionIndex] : undefined;
-  if (failedAct && failedAct.type === 'dot' && res.failedReason) {
-    return {
-      valid: false,
-      reason: formatIllegalDropReason(failedAct.x, failedAct.y, res.failedReason),
-      failedDrop: {
-        ink: failedAct.ink,
-        x: failedAct.x,
-        y: failedAct.y,
-        legality: res.failedReason,
-      },
-    };
+  const waxSet = new Set(level.wax.map(([wx, wy]) => `${wx},${wy}`));
+  const seenExact = new Set<string>();
+
+  for (const d of state.drops) {
+    if (d.x < 0 || d.x >= level.width || d.y < 0 || d.y >= level.height) {
+      const legality: DropLegalityResult = { legal: false, reason: 'out-of-bounds' };
+      return {
+        valid: false,
+        reason: formatIllegalDropReason(d.x, d.y, legality),
+        failedDrop: { ink: d.ink, x: d.x, y: d.y, legality },
+      };
+    }
+    if (waxSet.has(`${d.x},${d.y}`)) {
+      const legality: DropLegalityResult = { legal: false, reason: 'wax' };
+      return {
+        valid: false,
+        reason: formatIllegalDropReason(d.x, d.y, legality),
+        failedDrop: { ink: d.ink, x: d.x, y: d.y, legality },
+      };
+    }
+    const key = `${d.turn}:${d.x},${d.y}:${d.ink}`;
+    if (seenExact.has(key)) {
+      const legality: DropLegalityResult = {
+        legal: false,
+        reason: 'duplicate',
+        duplicateInk: d.ink,
+      };
+      return {
+        valid: false,
+        reason: formatIllegalDropReason(d.x, d.y, legality),
+        failedDrop: { ink: d.ink, x: d.x, y: d.y, legality },
+      };
+    }
+    seenExact.add(key);
   }
-  return { valid: false, reason: 'Illegal pigment overlap' };
+
+  return { valid: true };
 }
 
 /**
@@ -221,8 +276,7 @@ export function isProgramSolved(
 
 /**
  * Add a new ink drop to the programme at (x, y) in `turn` (defaults to the latest turn).
- * When `level` is provided, enforces saturation drop legality (no wax, disjoint pigments,
- * including printed pigments and downstream turn consistency).
+ * Forbidden ONLY on out-of-bounds, wax, or exact duplicate (same bottle, same cell, same turn).
  */
 export function addDrop(
   state: ProgramState,
@@ -243,8 +297,9 @@ export function addDrop(
       : Math.max(0, Math.min(state.washes.length, Math.round(turn)));
 
   if (level) {
-    const boardAtTurn = deriveBoardAtTurn(level, state, targetTurn);
-    const check = checkDropLegality(boardAtTurn, ink, x, y);
+    const boardAtTurn = createBoardFromLevel(level);
+    const sameTurnInks = getDropsAtCellInTurn(state, x, y, targetTurn).map((d) => d.ink);
+    const check = checkDropLegality(boardAtTurn, ink, x, y, sameTurnInks);
     if (!check.legal) {
       return {
         next: state,
@@ -253,6 +308,14 @@ export function addDrop(
         legality: check,
       };
     }
+  } else if (hasExactDuplicateDrop(state, ink, x, y, targetTurn)) {
+    const check: DropLegalityResult = { legal: false, reason: 'duplicate', duplicateInk: ink };
+    return {
+      next: state,
+      drop: null,
+      rejectedReason: formatIllegalDropReason(x, y, check),
+      legality: check,
+    };
   }
 
   const drop: ProgramDrop = {
@@ -268,23 +331,12 @@ export function addDrop(
     nextId: state.nextId + 1,
   };
 
-  if (level) {
-    const fullCheck = validateProgram(level, candidate);
-    if (!fullCheck.valid) {
-      return {
-        next: state,
-        drop: null,
-        rejectedReason: fullCheck.reason ?? 'Conflicts with a later drop',
-        legality: fullCheck.failedDrop?.legality,
-      };
-    }
-  }
-
   return { next: candidate, drop };
 }
 
 /**
  * Move an existing drop to a new cell (x, y) on the board (preserves its turn & ink).
+ * Forbidden only on out-of-bounds, wax, or exact duplicate in the same turn.
  */
 export function moveDropCell(
   state: ProgramState,
@@ -310,6 +362,16 @@ export function moveDropCell(
     if (!check.valid) {
       return { next: state, changed: false, rejectedReason: check.reason };
     }
+  } else if (hasExactDuplicateDrop(state, target.ink, x, y, target.turn, dropId)) {
+    return {
+      next: state,
+      changed: false,
+      rejectedReason: formatIllegalDropReason(x, y, {
+        legal: false,
+        reason: 'duplicate',
+        duplicateInk: target.ink,
+      }),
+    };
   }
 
   return { next: candidate, changed: true };
@@ -317,6 +379,7 @@ export function moveDropCell(
 
 /**
  * Shift an existing drop horizontally across wash boundaries to `targetTurn`.
+ * Always legal unless it would create an exact duplicate (same bottle, same cell, same turn).
  */
 export function moveDropTurn(
   state: ProgramState,
@@ -326,8 +389,21 @@ export function moveDropTurn(
 ): { next: ProgramState; changed: boolean; rejectedReason?: string } {
   const idx = state.drops.findIndex((d) => d.id === dropId);
   if (idx < 0) return { next: state, changed: false };
+  const target = state.drops[idx];
   const clamped = Math.max(0, Math.min(state.washes.length, Math.round(targetTurn)));
-  if (state.drops[idx].turn === clamped) return { next: state, changed: false };
+  if (target.turn === clamped) return { next: state, changed: false };
+
+  if (hasExactDuplicateDrop(state, target.ink, target.x, target.y, clamped, dropId)) {
+    return {
+      next: state,
+      changed: false,
+      rejectedReason: formatIllegalDropReason(target.x, target.y, {
+        legal: false,
+        reason: 'duplicate',
+        duplicateInk: target.ink,
+      }),
+    };
+  }
 
   const nextDrops = state.drops.map((d) =>
     d.id === dropId ? { ...d, turn: clamped } : { ...d }
@@ -349,7 +425,8 @@ export function moveDropTurn(
 }
 
 /**
- * Change a drop's ink bottle in-place (validating saturation disjointness when `level` provided).
+ * Change a drop's ink bottle in-place.
+ * Always legal unless it would create an exact duplicate (same bottle, same cell, same turn).
  */
 export function changeDropInk(
   state: ProgramState,
@@ -361,6 +438,18 @@ export function changeDropInk(
   if (idx < 0) return { next: state, changed: false };
   const target = state.drops[idx];
   if (target.ink === newInk) return { next: state, changed: false };
+
+  if (hasExactDuplicateDrop(state, newInk, target.x, target.y, target.turn, dropId)) {
+    return {
+      next: state,
+      changed: false,
+      rejectedReason: formatIllegalDropReason(target.x, target.y, {
+        legal: false,
+        reason: 'duplicate',
+        duplicateInk: newInk,
+      }),
+    };
+  }
 
   const nextDrops = state.drops.map((d) =>
     d.id === dropId ? { ...d, ink: newInk } : { ...d }
@@ -382,7 +471,7 @@ export function changeDropInk(
 }
 
 /**
- * Remove a drop row from the programme.
+ * Remove a drop row from the programme. Always legal.
  */
 export function deleteDrop(
   state: ProgramState,
@@ -403,13 +492,14 @@ export function deleteDrop(
 /**
  * Insert a solvent wash immediately after `afterTurn` (defaults to appending at the end).
  * Drops placed in turns > afterTurn shift right by +1 so they remain after the new wash.
+ * Always legal (splitting turns can never create an exact duplicate drop).
  */
 export function addWash(
   state: ProgramState,
   solvent: SolventId,
   dir: Direction,
   afterTurn?: number,
-  level?: LevelBoardSpec
+  _level?: LevelBoardSpec
 ): { next: ProgramState; wash: ProgramWash | null; insertedIndex: number; rejectedReason?: string } {
   const idx =
     afterTurn === undefined
@@ -435,29 +525,17 @@ export function addWash(
     nextId: state.nextId + 1,
   };
 
-  if (level) {
-    const check = validateProgram(level, candidate);
-    if (!check.valid) {
-      return {
-        next: state,
-        wash: null,
-        insertedIndex: -1,
-        rejectedReason: check.reason,
-      };
-    }
-  }
-
   return { next: candidate, wash, insertedIndex: idx };
 }
 
 /**
- * Update a wash divider's solvent and/or direction in-place.
+ * Update a wash divider's solvent and/or direction in-place. Always legal.
  */
 export function updateWash(
   state: ProgramState,
   washId: number,
   patch: { solvent?: SolventId; dir?: Direction },
-  level?: LevelBoardSpec
+  _level?: LevelBoardSpec
 ): { next: ProgramState; changed: boolean; rejectedReason?: string } {
   const idx = state.washes.findIndex((w) => w.id === washId);
   if (idx < 0) return { next: state, changed: false };
@@ -476,24 +554,17 @@ export function updateWash(
     nextId: state.nextId,
   };
 
-  if (level) {
-    const check = validateProgram(level, candidate);
-    if (!check.valid) {
-      return { next: state, changed: false, rejectedReason: check.reason };
-    }
-  }
-
   return { next: candidate, changed: true };
 }
 
 /**
- * Swap two washes in-place (keeps drops anchored to their turn indices).
+ * Swap two washes in-place (keeps drops anchored to their turn indices). Always legal.
  */
 export function swapWashes(
   state: ProgramState,
   indexA: number,
   indexB: number,
-  level?: LevelBoardSpec
+  _level?: LevelBoardSpec
 ): { next: ProgramState; changed: boolean; rejectedReason?: string } {
   if (
     indexA === indexB ||
@@ -514,25 +585,18 @@ export function swapWashes(
     nextId: state.nextId,
   };
 
-  if (level) {
-    const check = validateProgram(level, candidate);
-    if (!check.valid) {
-      return { next: state, changed: false, rejectedReason: check.reason };
-    }
-  }
-
   return { next: candidate, changed: true };
 }
 
 /**
  * Reorder a wash bar from `fromIndex` to `toIndex` while keeping every drop anchored to its
- * exact turn index.
+ * exact turn index. Always legal.
  */
 export function reorderWash(
   state: ProgramState,
   fromIndex: number,
   toIndex: number,
-  level?: LevelBoardSpec
+  _level?: LevelBoardSpec
 ): { next: ProgramState; changed: boolean; rejectedReason?: string } {
   if (
     fromIndex === toIndex ||
@@ -551,13 +615,6 @@ export function reorderWash(
     washes: nextWashes,
     nextId: state.nextId,
   };
-
-  if (level) {
-    const check = validateProgram(level, candidate);
-    if (!check.valid) {
-      return { next: state, changed: false, rejectedReason: check.reason };
-    }
-  }
 
   return { next: candidate, changed: true };
 }
@@ -589,7 +646,7 @@ export function computeSingleDirectionPreview(
 
 /**
  * Remove a solvent wash divider, merging the turn after it into the turn before it.
- * Validates saturation legality if `level` is passed.
+ * Refused ONLY if merging those turns would create an exact duplicate drop (same bottle, same cell, same turn).
  */
 export function deleteWash(
   state: ProgramState,
@@ -612,6 +669,23 @@ export function deleteWash(
     nextId: state.nextId,
   };
 
+  const seenExact = new Set<string>();
+  for (const d of nextDrops) {
+    const key = `${d.turn}:${d.x},${d.y}:${d.ink}`;
+    if (seenExact.has(key)) {
+      return {
+        next: state,
+        removed: false,
+        rejectedReason: formatIllegalDropReason(d.x, d.y, {
+          legal: false,
+          reason: 'duplicate',
+          duplicateInk: d.ink,
+        }),
+      };
+    }
+    seenExact.add(key);
+  }
+
   if (level) {
     const check = validateProgram(level, candidate);
     if (!check.valid) {
@@ -624,6 +698,7 @@ export function deleteWash(
 
 /**
  * Drag a wash gate horizontally across an adjacent turn column without reordering washes.
+ * Refused ONLY if moving those drops creates an exact duplicate (same bottle, same cell, same turn).
  */
 export function shiftWashGate(
   state: ProgramState,
@@ -656,6 +731,24 @@ export function shiftWashGate(
     nextId: state.nextId,
   };
 
+  const seenExact = new Set<string>();
+  for (const d of nextDrops) {
+    const key = `${d.turn}:${d.x},${d.y}:${d.ink}`;
+    if (seenExact.has(key)) {
+      return {
+        next: state,
+        changed: false,
+        movedDropIds: [],
+        rejectedReason: formatIllegalDropReason(d.x, d.y, {
+          legal: false,
+          reason: 'duplicate',
+          duplicateInk: d.ink,
+        }),
+      };
+    }
+    seenExact.add(key);
+  }
+
   if (level) {
     const check = validateProgram(level, candidate);
     if (!check.valid) {
@@ -671,7 +764,24 @@ export function shiftWashGate(
   return { next: candidate, changed: true, movedDropIds };
 }
 
-type CellOwnerMap = { B: number | null | undefined; P: number | null | undefined; Y: number | null | undefined };
+interface CellContributorSlot {
+  present: boolean;
+  dropIds: Set<number>;
+}
+
+type CellOwnerMap = {
+  B: CellContributorSlot;
+  P: CellContributorSlot;
+  Y: CellContributorSlot;
+};
+
+function makeEmptyOwnerMap(): CellOwnerMap {
+  return {
+    B: { present: false, dropIds: new Set<number>() },
+    P: { present: false, dropIds: new Set<number>() },
+    Y: { present: false, dropIds: new Set<number>() },
+  };
+}
 
 function simulateOwnersUpToTurn(
   level: LevelBoardSpec,
@@ -691,20 +801,16 @@ function simulateOwnersUpToTurn(
     }
   }
 
-  let owners: CellOwnerMap[] = Array.from({ length: len }, () => ({
-    B: undefined,
-    P: undefined,
-    Y: undefined,
-  }));
+  let owners: CellOwnerMap[] = Array.from({ length: len }, makeEmptyOwnerMap);
 
-  // Stamp printed pigments with owner `null`
+  // Stamp printed pigments (present with no player drop ID)
   for (const spec of level.printed ?? []) {
     if (spec.x >= 0 && spec.x < width && spec.y >= 0 && spec.y < height) {
       const idx = spec.y * width + spec.x;
       if (!wax[idx]) {
-        if (spec.B) owners[idx].B = null;
-        if (spec.P) owners[idx].P = null;
-        if (spec.Y) owners[idx].Y = null;
+        if (spec.B) owners[idx].B.present = true;
+        if (spec.P) owners[idx].P.present = true;
+        if (spec.Y) owners[idx].Y.present = true;
       }
     }
   }
@@ -720,43 +826,33 @@ function simulateOwnersUpToTurn(
       const idx = d.y * width + d.x;
       if (wax[idx]) continue;
       for (const p of INK_META[d.ink].pigments) {
-        if (owners[idx][p] === undefined) {
-          owners[idx][p] = d.id;
-        }
+        owners[idx][p].present = true;
+        owners[idx][p].dropIds.add(d.id);
       }
     }
 
     if (t < maxTurn) {
       const w = state.washes[t];
       const { dx, dy } = DIR_META[w.dir];
-      const nextOwners: CellOwnerMap[] = Array.from({ length: len }, () => ({
-        B: undefined,
-        P: undefined,
-        Y: undefined,
-      }));
-
-      const yStart = dy > 0 ? height - 1 : 0;
-      const yEnd = dy > 0 ? -1 : height;
-      const yStep = dy > 0 ? -1 : 1;
-      const xStart = dx > 0 ? width - 1 : 0;
-      const xEnd = dx > 0 ? -1 : width;
-      const xStep = dx > 0 ? -1 : 1;
+      const nextOwners: CellOwnerMap[] = Array.from({ length: len }, makeEmptyOwnerMap);
 
       for (const p of PIGMENTS) {
         const intended = pigmentSpeed(w.solvent, p);
-        for (let y = yStart; y !== yEnd; y += yStep) {
-          for (let x = xStart; x !== xEnd; x += xStep) {
+        const destCount = new Uint8Array(len);
+        const pendingSegs: Array<{ seg: DropTraceSegment; destIdx: number }> = [];
+
+        for (let y = 0; y < height; y++) {
+          for (let x = 0; x < width; x++) {
             const idx = y * width + x;
             if (wax[idx]) continue;
-            const owner = owners[idx][p];
-            if (owner === undefined) continue;
+            const slot = owners[idx][p];
+            if (!slot.present) continue;
 
             let cx = x;
             let cy = y;
             let actualSteps = 0;
             let hitWax = false;
             let hitEdge = false;
-            let hitQueue = false;
 
             for (let s = 0; s < intended; s++) {
               const nx = cx + dx;
@@ -770,33 +866,46 @@ function simulateOwnersUpToTurn(
                 hitWax = true;
                 break;
               }
-              if (nextOwners[nIdx][p] !== undefined) {
-                hitQueue = true;
-                break;
-              }
               cx = nx;
               cy = ny;
               actualSteps++;
             }
 
-            nextOwners[cy * width + cx][p] = owner;
-            if (trackDropId !== undefined && owner === trackDropId) {
-              trackedSegments.push({
-                washIndex: t,
-                solvent: w.solvent,
-                dir: w.dir,
-                pigment: p,
-                fromX: x,
-                fromY: y,
-                toX: cx,
-                toY: cy,
-                hitWax,
-                hitEdge,
-                hitQueue,
-                actualSteps,
+            const destIdx = cy * width + cx;
+            destCount[destIdx]++;
+            const dst = nextOwners[destIdx][p];
+            dst.present = true;
+            for (const id of slot.dropIds) {
+              dst.dropIds.add(id);
+            }
+
+            if (trackDropId !== undefined && slot.dropIds.has(trackDropId)) {
+              pendingSegs.push({
+                destIdx,
+                seg: {
+                  washIndex: t,
+                  solvent: w.solvent,
+                  dir: w.dir,
+                  pigment: p,
+                  fromX: x,
+                  fromY: y,
+                  toX: cx,
+                  toY: cy,
+                  hitWax,
+                  hitEdge,
+                  hitMerge: false,
+                  actualSteps,
+                },
               });
             }
           }
+        }
+
+        for (const item of pendingSegs) {
+          if (destCount[item.destIdx] > 1) {
+            item.seg.hitMerge = true;
+          }
+          trackedSegments.push(item.seg);
         }
       }
 
@@ -809,7 +918,7 @@ function simulateOwnersUpToTurn(
 
 /**
  * Find all player drops in `state` that contribute at least one pigment currently resting on `(x, y)`
- * at `upToTurn` (accounting for saturation queuing and printed pigments).
+ * at `upToTurn` (preserving all contributors across merges).
  */
 export function getDropsContributingToCell(
   level: LevelBoardSpec,
@@ -828,8 +937,9 @@ export function getDropsContributingToCell(
 
   const ids = new Set<number>();
   for (const p of PIGMENTS) {
-    const id = cell[p];
-    if (typeof id === 'number') ids.add(id);
+    for (const id of cell[p].dropIds) {
+      ids.add(id);
+    }
   }
 
   const contributors = state.drops.filter((d) => ids.has(d.id));
@@ -838,8 +948,7 @@ export function getDropsContributingToCell(
 }
 
 /**
- * Trace a single drop's constituent pigments through the full saturation simulation
- * (including queuing against other drops and printed pigments) up to `upToTurn`.
+ * Trace a single drop's constituent pigments through the merged-duplicate simulation up to `upToTurn`.
  */
 export function traceDropThroughProgram(
   level: LevelBoardSpec,
@@ -864,7 +973,7 @@ export function traceDropThroughProgram(
     for (let x = 0; x < level.width; x++) {
       const cell = owners[y * level.width + x];
       for (const p of PIGMENTS) {
-        if (cell[p] === dropId) {
+        if (cell[p].dropIds.has(dropId)) {
           finalPositions.push({ pigment: p, x, y });
         }
       }

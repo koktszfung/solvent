@@ -240,6 +240,29 @@ export class OpusTimelineView {
   }
 
   /**
+   * Play a crisp horizontal no-op shake on a refused exact-duplicate timeline edit.
+   */
+  public triggerShake(target?: { dropId?: number; washIndex?: number }): void {
+    let el: HTMLElement | null = null;
+    if (target?.dropId !== undefined) {
+      el = this.gridEl.querySelector<HTMLElement>(
+        `.om-drop-token[data-drop-token="${target.dropId}"]`
+      );
+    } else if (target?.washIndex !== undefined) {
+      el = this.gridEl.querySelector<HTMLElement>(
+        `.om-wash-pill[data-wash-index="${target.washIndex}"]`
+      );
+    }
+    const shakeEl = el ?? this.host;
+    shakeEl.classList.remove('om-shake');
+    void shakeEl.offsetWidth;
+    shakeEl.classList.add('om-shake');
+    window.setTimeout(() => {
+      shakeEl.classList.remove('om-shake');
+    }, 280);
+  }
+
+  /**
    * Reveal a drop's row vertically and its pill's turn column horizontally in ONE atomic scrollTo.
    * Tracks `pendingScrollTarget` so an in-flight smooth scroll is never reverted by a re-render.
    */
@@ -531,6 +554,8 @@ export class OpusTimelineView {
     const prevTop = usePending ? this.pendingScrollTarget!.top : this.scrollWrapEl.scrollTop;
     const prevLeft = usePending ? this.pendingScrollTarget!.left : this.scrollWrapEl.scrollLeft;
 
+    this.host.classList.toggle('is-empty', drops.length === 0);
+    this.host.classList.toggle('has-washes', washes.length > 0);
     this.gridEl.innerHTML = '';
     this.gridEl.className = 'om-grid';
 

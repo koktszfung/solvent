@@ -672,7 +672,7 @@ button:focus-visible {
 }
 
 /* =========================================================================
-   OPUS MAGNUM PROGRAMME TIMELINE (FIXED HEIGHT — ZERO BOARD SHRINK!)
+   OPUS MAGNUM PROGRAMME TIMELINE (SLIM WHEN EMPTY, CAPPED MAX-HEIGHT SCROLL!)
    Y = drops, X = turns split by swappable solvent wash bars
    ========================================================================= */
 .opus-timeline-shell {
@@ -680,7 +680,8 @@ button:focus-visible {
   position: relative;
   width: 100%;
   max-width: 560px;
-  height: 146px;
+  height: auto;
+  max-height: 146px;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
@@ -693,20 +694,51 @@ button:focus-visible {
   -webkit-touch-callout: none;
 }
 
-/* Fixed-Height Scrollable Viewport with Persistent Affordances */
+.opus-timeline-shell.is-empty .om-corner-head,
+.opus-timeline-shell.is-empty .om-turn-head,
+.opus-timeline-shell.is-empty .om-wash-head {
+  border-bottom-color: transparent;
+}
+
+@keyframes omShake {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  20% {
+    transform: translate3d(-4px, 0, 0);
+  }
+  45% {
+    transform: translate3d(4px, 0, 0);
+  }
+  70% {
+    transform: translate3d(-2.5px, 0, 0);
+  }
+  88% {
+    transform: translate3d(1.5px, 0, 0);
+  }
+}
+
+.om-shake {
+  animation: omShake 250ms ease-in-out;
+}
+
+/* Scrollable Viewport with Persistent Affordances (collapses slim when empty) */
 .om-viewport {
   position: relative;
-  flex: 1 1 0;
+  flex: 0 1 auto;
   min-height: 0;
   width: 100%;
-  height: 100%;
+  max-height: inherit;
   border-radius: var(--radius-sm);
   overflow: hidden;
+  display: flex;
+  flex-direction: column;
 }
 
 .om-scroll-wrap {
   width: 100%;
-  height: 100%;
+  max-height: inherit;
   overflow: auto;
   overscroll-behavior: none;
   scrollbar-width: none;
@@ -1594,18 +1626,18 @@ button:focus-visible {
 }
 
 .ink-chip-swatch {
-  width: 10px;
-  height: 10px;
+  width: 11px;
+  height: 11px;
   border-radius: 50%;
-  background: var(--ink-chip-color, #252126);
+  background: var(--ink-chip-color, #27232a);
   box-shadow:
-    inset 0 1px 1px rgba(255, 255, 255, 0.32),
-    0 0 0 1px rgba(37, 32, 27, 0.24);
-  flex-shrink: 1;
+    inset 0 1px 2px rgba(255, 255, 255, 0.34),
+    0 0 0 1px rgba(37, 32, 27, 0.28);
+  flex-shrink: 0;
 }
 
 .bottle-name {
-  font-size: 0.74rem;
+  font-size: 0.75rem;
   font-weight: 700;
   color: var(--ink-primary);
   white-space: nowrap;
@@ -1624,11 +1656,11 @@ button:focus-visible {
   flex-shrink: 0;
 }
 
-/* Fixed 3-slot pigment chips (empty slot rendered faint) */
+/* Fixed 3-slot pigment chips with rich 1f2db2f saturation & contrast */
 .bottle-recipe {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 2px;
+  gap: 2.5px;
   width: 100%;
   min-width: 0;
 }
@@ -1638,32 +1670,35 @@ button:focus-visible {
   align-items: center;
   justify-content: center;
   font-family: var(--font-mono);
-  font-size: 0.66rem;
+  font-size: 0.67rem;
   font-weight: 700;
-  height: 15px;
+  height: 16px;
   padding: 0 1px;
-  border-radius: 3px;
+  border-radius: 3.5px;
   line-height: 1;
   white-space: nowrap;
   overflow: hidden;
 }
 
 .recipe-pip.pip-B {
-  color: var(--pigment-b-deep);
-  background: rgba(29, 86, 168, 0.13);
+  color: #113878;
+  background: rgba(29, 86, 168, 0.18);
+  border: 1px solid rgba(29, 86, 168, 0.24);
 }
 .recipe-pip.pip-P {
-  color: var(--pigment-p-deep);
-  background: rgba(200, 40, 107, 0.13);
+  color: #8f1147;
+  background: rgba(200, 40, 107, 0.17);
+  border: 1px solid rgba(200, 40, 107, 0.23);
 }
 .recipe-pip.pip-Y {
-  color: var(--pigment-y-deep);
-  background: rgba(220, 144, 0, 0.18);
+  color: #8c5000;
+  background: rgba(220, 144, 0, 0.24);
+  border: 1px solid rgba(188, 120, 0, 0.28);
 }
 
 .recipe-pip.is-empty {
   color: rgba(96, 84, 66, 0.24);
-  background: rgba(96, 84, 66, 0.05);
+  background: rgba(96, 84, 66, 0.045);
   border: 1px dashed rgba(96, 84, 66, 0.15);
 }
 
@@ -1682,13 +1717,13 @@ button:focus-visible {
   padding: 5px 9px;
   border-radius: 10px;
   background: rgba(250, 247, 240, 0.96);
-  border: 2px solid var(--ghost-ink-color, #252126);
+  border: 2px solid var(--ghost-ink-color, #27232a);
   box-shadow: 0 8px 22px rgba(24, 18, 12, 0.26);
   will-change: transform, left, top;
 }
 
 .bottle-drag-ghost.is-valid {
-  border-color: var(--ghost-ink-color, #252126);
+  border-color: var(--ghost-ink-color, #27232a);
   box-shadow:
     0 0 0 2px rgba(250, 247, 240, 0.9),
     0 8px 22px rgba(24, 18, 12, 0.28);
@@ -1725,16 +1760,16 @@ button:focus-visible {
   }
 }
 
-/* Solvent Speed Strip & Switcher (armed solvent ALWAYS shows crisp black border!) */
+/* Solvent Speed Strip & Switcher (distinct solvent-tinted indication — NEVER identical black border!) */
 .water-speed-strip {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   padding: 6px 10px;
-  background: #ffffff;
-  border: 1.5px solid var(--ink-primary);
-  box-shadow: 0 0 0 0.5px var(--ink-primary);
+  background: #eff5f9;
+  border: 1.5px solid rgba(39, 116, 166, 0.45);
+  box-shadow: 0 1px 3px rgba(39, 116, 166, 0.1);
   border-radius: var(--radius-sm);
   font-size: 0.78rem;
 }
@@ -1747,7 +1782,7 @@ button:focus-visible {
 
 .speed-strip-label {
   font-weight: 600;
-  color: var(--ink-primary);
+  color: #164b70;
 }
 
 .speed-pips-inline,
@@ -1791,8 +1826,8 @@ button:focus-visible {
   background: transparent;
   font-size: 0.77rem;
   font-weight: 600;
-  color: var(--ink-secondary);
-  transition: background 90ms ease;
+  color: var(--ink-muted);
+  transition: background 90ms ease, border-color 90ms ease, color 90ms ease;
 }
 
 .seg-btn:hover:not(:disabled):not(.active) {
@@ -1810,12 +1845,24 @@ button:focus-visible {
 .seg-btn.active:hover,
 .seg-btn.active:focus-visible,
 .seg-btn[aria-checked='true'] {
-  background: #ffffff;
-  color: var(--ink-primary);
-  border-color: var(--ink-primary);
-  box-shadow:
-    0 0 0 1px var(--ink-primary),
-    0 1px 5px rgba(37, 32, 27, 0.12);
+  background: #eff5f9;
+  color: #164b70;
+  border-color: rgba(39, 116, 166, 0.56);
+  box-shadow: 0 1px 4px rgba(39, 116, 166, 0.14);
+}
+
+.seg-btn[data-solvent='ethanol'].active,
+.seg-btn[data-solvent='ethanol'].active:hover,
+.seg-btn[data-solvent='ethanol'].active:focus-visible,
+.seg-btn[data-solvent='ethanol'][aria-checked='true'] {
+  background: #faf1df;
+  color: #6b4308;
+  border-color: rgba(166, 109, 28, 0.58);
+  box-shadow: 0 1px 4px rgba(166, 109, 28, 0.16);
+}
+
+.seg-btn.active:disabled {
+  border-color: rgba(96, 84, 66, 0.34);
 }
 
 .seg-dot {
@@ -1853,22 +1900,23 @@ button:focus-visible {
   flex: 0 1 auto;
 }
 
+/* Calm cream-paper wash arrow styling (no saturated dusty-blue slabs; visibly paled when disabled) */
 .dir-btn {
   flex: 1 1 0;
   min-width: 36px;
   height: 44px;
   border-radius: 9px;
-  border: 1.5px solid #1b5c87;
-  background: var(--water-accent);
-  color: #faf7f0;
+  border: 1.5px solid rgba(39, 116, 166, 0.52);
+  background: var(--paper-bg);
+  color: #1b5c87;
   font-size: 1.12rem;
   font-weight: 700;
   line-height: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 2px 6px rgba(27, 92, 135, 0.18);
-  transition: filter 110ms ease, transform 80ms ease, background 120ms ease, opacity 120ms ease;
+  box-shadow: 0 1px 4px rgba(32, 26, 18, 0.08);
+  transition: background 110ms ease, border-color 110ms ease, transform 80ms ease, opacity 120ms ease;
 }
 
 .dir-pad.single-dir .dir-btn {
@@ -1877,21 +1925,37 @@ button:focus-visible {
 }
 
 .wash-card.is-ethanol .dir-btn {
-  background: var(--ethanol-accent);
-  border-color: #825311;
-  box-shadow: 0 2px 6px rgba(130, 83, 17, 0.2);
+  background: var(--paper-bg);
+  border-color: rgba(166, 109, 28, 0.56);
+  color: #825311;
+  box-shadow: 0 1px 4px rgba(32, 26, 18, 0.08);
 }
 
 .dir-btn:hover:not(:disabled) {
-  filter: brightness(1.08);
+  background: #ffffff;
+  border-color: var(--water-accent);
+}
+
+.wash-card.is-ethanol .dir-btn:hover:not(:disabled) {
+  background: #ffffff;
+  border-color: var(--ethanol-accent);
 }
 
 .dir-btn:active:not(:disabled) {
   transform: translateY(1px) scale(0.97);
+  background: rgba(39, 116, 166, 0.12);
 }
 
-.dir-btn:disabled {
-  opacity: 0.36;
+.wash-card.is-ethanol .dir-btn:active:not(:disabled) {
+  background: rgba(166, 109, 28, 0.14);
+}
+
+.dir-btn:disabled,
+.wash-card.is-ethanol .dir-btn:disabled {
+  opacity: 0.3;
+  background: rgba(250, 247, 240, 0.58);
+  border-color: rgba(96, 84, 66, 0.2);
+  color: var(--ink-muted);
   cursor: not-allowed;
   box-shadow: none;
 }
@@ -2708,11 +2772,11 @@ kbd {
     padding: 3px 9px;
   }
 
-  /* Fixed-height Opus Magnum timeline right under board — NEVER shrinks board mid-level */
-  /* 24px header + 3.56 × 27px rows = 120px: crisp 15px peek of row 4, fixed from 0 to N rows */
+  /* Slim when empty (no blank void), caps at 120px (header + 3.56 rows) with full scrolling */
   .opus-timeline-shell {
     max-width: 100%;
-    height: 120px;
+    height: auto;
+    max-height: 120px;
   }
 
   .om-count-badge {
@@ -2823,8 +2887,8 @@ kbd {
   }
 
   .ink-chip-swatch {
-    width: 8px;
-    height: 8px;
+    width: 9px;
+    height: 9px;
   }
 
   .bottle-name {
@@ -2951,7 +3015,7 @@ kbd {
   }
 }
 
-/* Compact phone browser viewports (< 760px tall): keep timeline fixed height so board stays constant */
+/* Compact phone browser viewports (< 760px tall): slim when empty, capped at 84px */
 @media (max-width: 900px) and (max-height: 759px) {
   :root {
     --om-head-h: 22px;
@@ -2960,7 +3024,8 @@ kbd {
 
   /* 22px header + 2.48 × 25px rows = 84px */
   .opus-timeline-shell {
-    height: 84px;
+    height: auto;
+    max-height: 84px;
   }
 
   .paper-stage-frame {
@@ -3000,12 +3065,12 @@ kbd {
   }
 
   .ink-chip-swatch {
-    width: 7px;
-    height: 7px;
+    width: 8px;
+    height: 8px;
   }
 
   .bottle-name {
-    font-size: 0.66rem;
+    font-size: 0.65rem;
   }
 
   .recipe-pip {

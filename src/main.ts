@@ -37,6 +37,7 @@ import {
   deleteWash,
   deriveBoardAtTurn,
   getDropsAtCell,
+  getDropsAtCellInTurn,
   getDropsContributingToCell,
   getProgramMoveCount,
   isProgramSolved,
@@ -412,7 +413,7 @@ function playSoundForStep(step: PlaybackStep): void {
   if (step.kind === 'wash') {
     const speedScale = BASE_WASH_TOTAL_MS / Math.max(1, getStepDurationMs(step));
     if (step.direction === 'forward') {
-      sound.playWash(step.run.solvent === 'ethanol', step.hitAnyWax, step.hitAnyQueue, speedScale);
+      sound.playWash(step.run.solvent === 'ethanol', step.hitAnyWax, step.hitAnyMerge, speedScale);
     } else {
       sound.playReverseWash(step.run.solvent === 'ethanol', speedScale);
     }
@@ -940,6 +941,8 @@ const timelineView = new OpusTimelineView(opusTimelineHostEl, {
     if (!target) return;
     const check = changeDropInk(program, dropId, newInk, currentLevel);
     if (check.rejectedReason) {
+      timelineView.triggerShake({ dropId });
+      sound.playTick(240);
       flashStatus(check.rejectedReason);
       return;
     }
@@ -985,6 +988,7 @@ const timelineView = new OpusTimelineView(opusTimelineHostEl, {
   },
   onDragTurnCommit: (dropId, originalTurn, targetTurn) => {
     dragPreviewProgram = null;
+    let shook = false;
     if (targetTurn !== originalTurn) {
       const res = moveDropTurn(program, dropId, targetTurn, currentLevel);
       if (res.changed) {
@@ -995,6 +999,8 @@ const timelineView = new OpusTimelineView(opusTimelineHostEl, {
           playheadTurn = earliest;
         }
       } else if (res.rejectedReason) {
+        shook = true;
+        sound.playTick(240);
         flashStatus(res.rejectedReason);
       }
     }
@@ -1002,6 +1008,9 @@ const timelineView = new OpusTimelineView(opusTimelineHostEl, {
     persistCurrentProgram();
     syncDerivedBoard();
     evaluateProgramSolve('finish-playback-if-fresh');
+    if (shook) {
+      timelineView.triggerShake({ dropId });
+    }
     timelineView.scrollToDrop(dropId);
     scheduleRender();
   },
@@ -1012,6 +1021,8 @@ const timelineView = new OpusTimelineView(opusTimelineHostEl, {
     if (!target) return;
     const res = moveDropTurn(program, dropId, targetTurn, currentLevel);
     if (res.rejectedReason) {
+      timelineView.triggerShake({ dropId });
+      sound.playTick(240);
       flashStatus(res.rejectedReason);
       return;
     }
@@ -1059,6 +1070,7 @@ const timelineView = new OpusTimelineView(opusTimelineHostEl, {
   onDragWashCommit: (washIndex, delta) => {
     dragPreviewProgram = null;
     washDragOriginProgram = null;
+    let shook = false;
     if (delta !== 0) {
       const res = shiftWashGate(program, washIndex, delta, currentLevel);
       if (res.changed) {
@@ -1068,6 +1080,8 @@ const timelineView = new OpusTimelineView(opusTimelineHostEl, {
           playheadTurn = washIndex;
         }
       } else if (res.rejectedReason) {
+        shook = true;
+        sound.playTick(240);
         flashStatus(res.rejectedReason);
       }
     }
@@ -1075,6 +1089,9 @@ const timelineView = new OpusTimelineView(opusTimelineHostEl, {
     persistCurrentProgram();
     syncDerivedBoard();
     evaluateProgramSolve('finish-playback-if-fresh');
+    if (shook) {
+      timelineView.triggerShake({ washIndex });
+    }
     timelineView.scrollToTurn(playheadTurn);
     scheduleRender();
   },
@@ -1106,6 +1123,7 @@ const timelineView = new OpusTimelineView(opusTimelineHostEl, {
         program = res.next;
         sound.playTick(780);
       } else if (res.rejectedReason) {
+        sound.playTick(240);
         flashStatus(res.rejectedReason);
       }
     }
@@ -1124,6 +1142,7 @@ const timelineView = new OpusTimelineView(opusTimelineHostEl, {
     const wIdx = program.washes.findIndex((w) => w.id === washId);
     const res = updateWash(program, washId, patch, currentLevel);
     if (res.rejectedReason) {
+      sound.playTick(240);
       flashStatus(res.rejectedReason);
       return;
     }
@@ -1144,6 +1163,7 @@ const timelineView = new OpusTimelineView(opusTimelineHostEl, {
     cancelAndSettleAnimation();
     const res = swapWashes(program, indexA, indexB, currentLevel);
     if (res.rejectedReason) {
+      sound.playTick(240);
       flashStatus(res.rejectedReason);
       return;
     }
@@ -1162,6 +1182,8 @@ const timelineView = new OpusTimelineView(opusTimelineHostEl, {
     const wIdx = program.washes.findIndex((w) => w.id === washId);
     const res = deleteWash(program, washId, currentLevel);
     if (res.rejectedReason) {
+      timelineView.triggerShake({ washIndex: wIdx >= 0 ? wIdx : undefined });
+      sound.playTick(240);
       flashStatus(res.rejectedReason);
       return;
     }
@@ -1289,9 +1311,17 @@ function computeScopedLandingPreview(solved: boolean): WashResult | null {
       ? hoverCell
       : null;
 
-  if (previewInk && previewCell && checkDropLegality(board, previewInk, previewCell.x, previewCell.y).legal) {
-    const hypothetical = applyDot(board, previewInk, previewCell.x, previewCell.y);
-    return computeSingleDirectionPreview(currentLevel, hypothetical, selectedSolvent);
+  if (previewInk && previewCell) {
+    const sameTurnInks = getDropsAtCellInTurn(
+      program,
+      previewCell.x,
+      previewCell.y,
+      getActiveTurn()
+    ).map((d) => d.ink);
+    if (checkDropLegality(board, previewInk, previewCell.x, previewCell.y, sameTurnInks).legal) {
+      const hypothetical = applyDot(board, previewInk, previewCell.x, previewCell.y);
+      return computeSingleDirectionPreview(currentLevel, hypothetical, selectedSolvent);
+    }
   }
 
   return null;
@@ -1941,16 +1971,13 @@ function attachBottleInteractions(btn: HTMLButtonElement, inkId: InkId): void {
       let reason: string | null = null;
 
       if (cell) {
-        const check = checkDropLegality(board, inkId, cell.x, cell.y);
-        if (check.legal) {
-          // Also ensure it wouldn't conflict with a later turn when inspecting earlier turn
-          const trial = addDrop(program, inkId, cell.x, cell.y, getActiveTurn(), currentLevel);
-          legal = Boolean(trial.drop);
-          reason = trial.rejectedReason ?? null;
-        } else {
-          legal = false;
-          reason = formatIllegalDropReason(cell.x, cell.y, check);
-        }
+        const activeTurn = getActiveTurn();
+        const sameTurnInks = getDropsAtCellInTurn(program, cell.x, cell.y, activeTurn).map(
+          (d) => d.ink
+        );
+        const check = checkDropLegality(board, inkId, cell.x, cell.y, sameTurnInks);
+        legal = check.legal;
+        reason = check.legal ? null : formatIllegalDropReason(cell.x, cell.y, check);
       }
 
       activeBottleDrag = {
@@ -2160,9 +2187,10 @@ function formatLongPressCellComposition(x: number, y: number): string {
   if (isPrintedAtZero) {
     segments.push('Printed');
   }
-  if (drops.length > 0) {
-    const d = drops[0];
-    segments.push(`${INK_META[d.ink].name} drop`);
+  if (drops.length === 1) {
+    segments.push(`${INK_META[drops[0].ink].name} drop`);
+  } else if (drops.length > 1) {
+    segments.push(`${drops.map((d) => INK_META[d.ink].name).join(' + ')} drops`);
   }
   if (hasLive) {
     segments.push(describeCellState(live));

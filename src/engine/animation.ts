@@ -53,7 +53,7 @@ export interface RecordedWashStep {
   /** Deterministic forward pigment motions recorded from `simulateWash(preBoard, run)` */
   motions: PigmentMotion[];
   hitAnyWax: boolean;
-  hitAnyQueue: boolean;
+  hitAnyMerge: boolean;
   direction: PlaybackDirection;
   sweepDurationMs: number;
   fadeDurationMs: number;
@@ -276,7 +276,7 @@ export function recordWashStep(
     postWashBoard: res.nextBoard,
     motions: res.motions,
     hitAnyWax: res.hitAnyWax,
-    hitAnyQueue: res.hitAnyQueue,
+    hitAnyMerge: res.hitAnyMerge,
     direction,
     sweepDurationMs: Math.round(BASE_WASH_SWEEP_MS / scale),
     fadeDurationMs: Math.round(BASE_WASH_FADE_MS / scale),

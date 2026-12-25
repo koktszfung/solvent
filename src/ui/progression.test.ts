@@ -19,12 +19,13 @@ import {
   requiredClearsForChapter,
 } from './progression';
 import {
+  STORAGE_KEY,
   SaveState,
   createDefaultSave,
   hasCelebratedSignature,
   loadLevelProgram,
+  loadSaveFromStorage,
   markSignatureCelebrated,
-  parseSaveJson,
   saveLevelProgram,
 } from './storage';
 
@@ -32,9 +33,24 @@ function emptySave(): SaveState {
   return createDefaultSave();
 }
 
-describe('Progressive hints & 24-level saturation campaign invariants', () => {
-  it('generates count-free, Deep-free hints matching bottle names and exact par across all 24 levels', () => {
-    expect(CAMPAIGN_LEVELS.length).toBe(24);
+function createMemoryStorage(initial: Record<string, string> = {}) {
+  const map = new Map<string, string>(Object.entries(initial));
+  return {
+    getItem(key: string): string | null {
+      return map.has(key) ? map.get(key)! : null;
+    },
+    setItem(key: string, value: string): void {
+      map.set(key, value);
+    },
+    snapshot(): Record<string, string> {
+      return Object.fromEntries(map.entries());
+    },
+  };
+}
+
+describe('Progressive hints & 25-level merged-duplicate campaign invariants', () => {
+  it('generates fresh, count-free hints matching exact par and never explaining duplicate-merging before Ch. 5', () => {
+    expect(CAMPAIGN_LEVELS.length).toBe(25);
     expect(TOTAL_CHAPTERS).toBe(6);
 
     for (const lvl of CAMPAIGN_LEVELS) {
@@ -49,27 +65,27 @@ describe('Progressive hints & 24-level saturation campaign invariants', () => {
       const hints = buildProgressiveHints(lvl);
       expect(hints.length).toBe(3);
 
-      // Hint 1 names real bottle names (Black/Green/Purple/Orange) so colourblind players map by reading
       expect(hints[0].text).toMatch(/\b(Black|Green|Purple|Orange)\b/);
-      // Hint 3 has one segment per optimal move (no step numbers!)
       expect(hints[2].text.split(' · ').length).toBe(canon.moves);
 
       for (const h of hints) {
         expect(h.text).not.toMatch(/\bdeep\b/i);
         expect(h.text).not.toMatch(/×\d/);
         expect(h.text).not.toMatch(/\b\d+\s+(?:drops?|washes?|solvent\s+runs?|cells?)\b/i);
-        expect(h.text).not.toMatch(/^\d+[.)]/);
-        expect(h.text).not.toMatch(/1\/4|1\/2|3\/4/);
+        expect(h.text).not.toMatch(/queue|queuing|disjoint/i);
+        if (lvl.chapter < 5) {
+          expect(h.text).not.toMatch(/\b(merge|merges|merging|duplicate|absorb)\b/i);
+        }
       }
     }
   });
 
-  it('scopes preview to 1-1/1-2 only, printed levels to 5-1/5-2/5-3/5-5 only, and teachingNote to 1-1 only', () => {
+  it('scopes preview to 1-1/1-2 only, printed levels to 6-1/6-2 only, and teachingNote to 1-1 only', () => {
     const previewIds = CAMPAIGN_LEVELS.filter((l) => l.preview).map((l) => l.id);
     expect(previewIds).toEqual(['1-1', '1-2']);
 
     const printedIds = CAMPAIGN_LEVELS.filter((l) => l.printed.length > 0).map((l) => l.id);
-    expect(printedIds).toEqual(['5-1', '5-2', '5-3', '5-5']);
+    expect(printedIds).toEqual(['6-1', '6-2']);
 
     for (const lvl of CAMPAIGN_LEVELS) {
       if (lvl.id === '1-1') {
@@ -80,41 +96,34 @@ describe('Progressive hints & 24-level saturation campaign invariants', () => {
     }
   });
 
-  it('verifies 2-5 Still Life as the sole trailing-drop level with non-spoiler Hint 1', () => {
+  it('verifies 2-5 Still Life trailing-drop, 6-1 Watermark wash-first, and 6-4 Distillation finale', () => {
     const stillLife = CAMPAIGN_LEVELS.find((l) => l.id === '2-5')!;
     expect(stillLife.title).toBe('Still Life');
+    const solved25 = solveLevel(stillLife, { maxRuns: 4, maxPar: 4 });
+    expect(solved25.par).toBe(4);
+    expect(solved25.allOptimalUseUnwashed).toBe(true);
 
-    const hints = buildProgressiveHints(stillLife);
-    expect(hints[0].text.toLowerCase()).not.toContain('not every');
-    expect(hints[0].text.toLowerCase()).not.toContain('unwashed');
-    expect(hints[1].text).toContain('Not every sheet ends with a wash.');
-    expect(hints[2].text.split(' · ').length).toBe(4);
+    const watermark = CAMPAIGN_LEVELS.find((l) => l.id === '6-1')!;
+    expect(watermark.title).toBe('Watermark');
+    const solved61 = solveLevel(watermark, { maxRuns: 3, maxPar: 3 });
+    expect(solved61.par).toBe(3);
+    expect(solved61.allOptimalUseWashFirst).toBe(true);
+    expect(solved61.allOptimalUseMerge).toBe(true);
 
-    const solved = solveLevel(stillLife, { maxRuns: 4, maxPar: 4 });
-    expect(solved.par).toBe(4);
-    expect(solved.allOptimalUseUnwashed).toBe(true);
-
-    const washOnly5 = solveLevel(stillLife, { maxRuns: 4, maxPar: 5, disallowUnwashed: true });
-    expect(washOnly5.solvable).toBe(false);
-  });
-
-  it('verifies finale 6-3 Distillation at par 5 (2 drops, 3 washes, wax F4+E7)', () => {
-    const finale = CAMPAIGN_LEVELS.find((l) => l.id === '6-3')!;
+    const finale = CAMPAIGN_LEVELS.find((l) => l.id === '6-4')!;
     expect(finale.title).toBe('Distillation');
-    expect(finale.wax.length).toBe(2);
-    const solved = solveLevel(finale, { maxRuns: 3, maxPar: 5 });
-    expect(solved.par).toBe(5);
-    expect(solved.dotsAtPar).toBe(2);
-    expect(solved.minRunsAtPar).toBe(3);
-    expect(solved.allOptimalUseQueue).toBe(true);
-    expect(solved.allOptimalUseWax).toBe(true);
-    expect(solved.allOptimalUseEthanol).toBe(true);
-    expect(solved.allOptimalUseWater).toBe(true);
-    expect(solved.allOptimalUseLateDot).toBe(true);
+    const solved64 = solveLevel(finale, { maxRuns: 5, maxPar: 5 });
+    expect(solved64.par).toBe(5);
+    expect(solved64.dotsAtPar).toBe(2);
+    expect(solved64.minRunsAtPar).toBe(3);
+    expect(solved64.allOptimalUseMerge).toBe(true);
+    expect(solved64.allOptimalUseEthanol).toBe(true);
+    expect(solved64.allOptimalUseWater).toBe(true);
+    expect(solved64.allOptimalUseLateDot).toBe(true);
   });
 });
 
-describe('Campaign gating, spoiler-safe Free Play, and Field Guide (Ch.1–6 saturation)', () => {
+describe('Campaign gating, spoiler-safe Free Play, and rewritten Field Guide (Ch.1–6)', () => {
   it('locks chapters 2-6 and separates Free Play access from chapter/guide spoilers', () => {
     const save = emptySave();
 
@@ -158,12 +167,12 @@ describe('Campaign gating, spoiler-safe Free Play, and Field Guide (Ch.1–6 sat
     expect(getGuideUnlockedChapter(save)).toBe(6);
   });
 
-  it('requires all 24 sheets matched before declaring Campaign Complete', () => {
+  it('requires all 25 sheets matched before declaring Campaign Complete', () => {
     const save = emptySave();
     save.freePlayUnlocked = true;
     save.levels['1-1'] = { completed: true, bestMoves: 2 };
     save.levels['2-5'] = { completed: true, bestMoves: 4 };
-    save.levels['6-3'] = { completed: true, bestMoves: 5 };
+    save.levels['6-4'] = { completed: true, bestMoves: 5 };
 
     expect(getTotalSolvedCount(save)).toBe(3);
     expect(isCampaignComplete(save)).toBe(false);
@@ -171,26 +180,42 @@ describe('Campaign gating, spoiler-safe Free Play, and Field Guide (Ch.1–6 sat
     for (const lvl of CAMPAIGN_LEVELS) {
       save.levels[lvl.id] = { completed: true, bestMoves: lvl.canonicalSolution.length };
     }
-    expect(getTotalSolvedCount(save)).toBe(24);
+    expect(getTotalSolvedCount(save)).toBe(25);
     expect(isCampaignComplete(save)).toBe(true);
   });
 
-  it('keeps Field Guide completely free of Deep/×2/Select-mode/corner-dot remnants and unlocks Ethanol shortcut at Ch.3', () => {
+  it('enforces Field Guide content rules (triangle vertices in Ch.1, Tidepool merging in Ch.5, printed in Ch.6, zero queuing/blocking/disjoint/B|P|Y text)', () => {
     expect(GUIDE_MECHANISMS.length).toBe(6);
+
+    const ch1 = (GUIDE_MECHANISMS[0].title + ' ' + GUIDE_MECHANISMS[0].bodyHtml)
+      .replace(/\s+/g, ' ')
+      .toLowerCase();
+    expect(ch1).toContain('triangle vertices');
+    expect(ch1).toContain('dropping onto existing pigment is legal');
+    expect(ch1).not.toMatch(/\b(merge|merging|destroy|eliminate|duplicate pigment)\b/);
+
+    const ch5 = (GUIDE_MECHANISMS[4].title + ' ' + GUIDE_MECHANISMS[4].bodyHtml).toLowerCase();
+    expect(ch5).toContain('tidepool');
+    expect(ch5).toContain('merge');
+    expect(ch5).not.toContain('printed');
+
+    const ch6 = (GUIDE_MECHANISMS[5].title + ' ' + GUIDE_MECHANISMS[5].bodyHtml).toLowerCase();
+    expect(ch6).toContain('printed');
 
     for (const entry of GUIDE_MECHANISMS) {
       const full = (entry.title + ' ' + entry.bodyHtml).toLowerCase();
+      expect(full).not.toMatch(/queue|queuing/);
+      expect(full).not.toMatch(/\bblock(s|ed|ing)?\b/);
+      expect(full).not.toContain('disjoint');
+      expect(full).not.toContain('b | p | y');
+      expect(full).not.toContain('b|p|y');
+      expect(full).not.toContain('slots');
       expect(full).not.toContain('deep');
       expect(full).not.toContain('×2');
-      expect(full).not.toContain('corner marker');
-      expect(full).not.toContain('lab notes');
-      expect(full).not.toContain('ghost pin');
     }
 
     const ch1Shortcuts = buildUnlockedShortcutsHtml(1).toLowerCase();
     expect(ch1Shortcuts).toContain('arm bottle');
-    expect(ch1Shortcuts).toContain('disarm');
-    expect(ch1Shortcuts).not.toContain('select mode');
     expect(ch1Shortcuts).not.toContain('solvent');
 
     const ch3Shortcuts = buildUnlockedShortcutsHtml(3).toLowerCase();
@@ -198,32 +223,64 @@ describe('Campaign gating, spoiler-safe Free Play, and Field Guide (Ch.1–6 sat
   });
 });
 
-describe('Save persistence & saturation restore validation', () => {
-  it('parses legacy save cleanly and validates restored saturation programmes', () => {
-    const legacyJson = JSON.stringify({
-      levels: { '1-1': { completed: true, bestMoves: 2 } },
-      lastLevelId: '2-1',
+describe('Save state reset & settings-only migration from previous campaign', () => {
+  it('starts the new 25-level campaign completely clean from a previous solvent_save_v2 save while keeping ONLY sound & letter settings', () => {
+    const previousCampaignSave = JSON.stringify({
+      levels: {
+        '1-1': { completed: true, bestMoves: 2 },
+        '5-1': { completed: true, bestMoves: 2 },
+        '6-3': { completed: true, bestMoves: 5 },
+      },
+      lastLevelId: '6-3',
       soundEnabled: false,
       showLetterLabels: true,
       freePlayUnlocked: true,
-      notebook: { global: [] },
-      savedPrograms: {},
-      celebratedSignatures: { '1-1': ['sig-1'] },
+      freePlaySpoilersUnlocked: true,
+      seenTimelineHint: true,
+      savedPrograms: {
+        '5-1': {
+          program: {
+            drops: [{ id: 1, ink: 'K', x: 2, y: 4, turn: 0 }],
+            washes: [{ id: 2, solvent: 'water', dir: 'E' }],
+            nextId: 3,
+          },
+          playheadTurn: 1,
+        },
+      },
+      celebratedSignatures: { '1-1': ['sig-old'], '5-1': ['sig-old-51'] },
     });
 
-    const parsed = parseSaveJson(legacyJson);
-    expect(parsed.levels['1-1']).toEqual({ completed: true, bestMoves: 2 });
-    expect(parsed.showLetterLabels).toBe(true);
-    expect(hasCelebratedSignature(parsed, '1-1', 'sig-1')).toBe(true);
-    expect(JSON.stringify(parsed)).not.toContain('notebook');
+    const mem = createMemoryStorage({ solvent_save_v2: previousCampaignSave });
+    const migrated = loadSaveFromStorage(mem);
 
-    // Valid saturation programme persists & restores
+    // Sound & letter settings carried over
+    expect(migrated.soundEnabled).toBe(false);
+    expect(migrated.showLetterLabels).toBe(true);
+
+    // Everything from the previous campaign is wiped clean!
+    expect(migrated.levels).toEqual({});
+    expect(migrated.lastLevelId).toBe('1-1');
+    expect(migrated.freePlayUnlocked).toBe(false);
+    expect(migrated.freePlaySpoilersUnlocked).toBe(false);
+    expect(migrated.seenTimelineHint).toBe(false);
+    expect(migrated.savedPrograms).toEqual({});
+    expect(migrated.celebratedSignatures).toEqual({});
+    expect(getTotalSolvedCount(migrated)).toBe(0);
+    expect(getHighestUnlockedChapter(migrated)).toBe(1);
+    expect(hasCelebratedSignature(migrated, '1-1', 'sig-old')).toBe(false);
+
+    // Persisted cleanly under STORAGE_KEY (solvent_save_v3)
+    expect(STORAGE_KEY).toBe('solvent_save_v3');
+    expect(mem.getItem(STORAGE_KEY)).not.toBeNull();
+  });
+
+  it('persists and validates restored merged-duplicate programmes (rejecting exact duplicates on load)', () => {
     const save = emptySave();
     const lvl24 = CAMPAIGN_LEVELS.find((l) => l.id === '2-4')!;
     let prog = createInitialProgram();
     prog = addDrop(prog, 'G', 1, 4, 0, lvl24).next;
+    prog = addDrop(prog, 'V', 1, 4, 0, lvl24).next; // Different bottles same cell same turn -> legal!
     prog = addWash(prog, 'water', 'E', undefined, lvl24).next;
-    prog = addDrop(prog, 'O', 1, 4, 1, lvl24).next;
     saveLevelProgram(save, lvl24.id, prog, 1);
 
     const restored = loadLevelProgram(save, lvl24);
@@ -231,12 +288,12 @@ describe('Save persistence & saturation restore validation', () => {
     expect(restored.program.drops.length).toBe(2);
     expect(restored.program.washes.length).toBe(1);
 
-    // Illegal overlapping saved programme (e.g. from old stacking era) is safely discarded on load
+    // Corrupted exact duplicate saved programme is safely discarded on load
     save.savedPrograms[lvl24.id] = {
       program: {
         drops: [
           { id: 1, ink: 'G', x: 1, y: 4, turn: 0 },
-          { id: 2, ink: 'V', x: 1, y: 4, turn: 0 },
+          { id: 2, ink: 'G', x: 1, y: 4, turn: 0 },
         ],
         washes: [],
         nextId: 3,

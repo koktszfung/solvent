@@ -68,8 +68,8 @@ export const INK_META: Record<InkId, InkMeta> = {
     name: 'Black',
     shortName: 'Blk',
     pigments: ['B', 'P', 'Y'],
-    bottleColor: '#252126',
-    swatchColor: '#2B262C',
+    bottleColor: '#27232A',
+    swatchColor: '#27232A',
     keyHint: '1',
   },
   G: {
@@ -78,7 +78,7 @@ export const INK_META: Record<InkId, InkMeta> = {
     shortName: 'Grn',
     pigments: ['B', 'Y'],
     bottleColor: '#1E7A50',
-    swatchColor: '#228357',
+    swatchColor: '#1E7A50',
     keyHint: '2',
   },
   V: {
@@ -87,7 +87,7 @@ export const INK_META: Record<InkId, InkMeta> = {
     shortName: 'Prp',
     pigments: ['B', 'P'],
     bottleColor: '#6B3691',
-    swatchColor: '#723B9B',
+    swatchColor: '#6B3691',
     keyHint: '3',
   },
   O: {
@@ -96,7 +96,7 @@ export const INK_META: Record<InkId, InkMeta> = {
     shortName: 'Org',
     pigments: ['P', 'Y'],
     bottleColor: '#D65C14',
-    swatchColor: '#DF641B',
+    swatchColor: '#D65C14',
     keyHint: '4',
   },
 };
@@ -161,7 +161,7 @@ export const DIR_META: Record<
 };
 
 /**
- * Binary saturation cell state: each cell holds at most one pigment per colour (subset of {B, P, Y}).
+ * Set cell state: each cell holds at most one B, one P, one Y — a set, never counts.
  */
 export interface CellState {
   B: boolean;
@@ -201,7 +201,7 @@ export interface PigmentMotion {
   actualSteps: number;
   hitWax: boolean;
   hitEdge: boolean;
-  hitQueue: boolean;
+  hitMerge: boolean;
   path: Array<{ x: number; y: number }>;
 }
 
@@ -211,7 +211,7 @@ export interface WashResult {
   movedAny: boolean;
   hitAnyWax: boolean;
   hitAnyEdge: boolean;
-  hitAnyQueue: boolean;
+  hitAnyMerge: boolean;
 }
 
 export interface CellPigmentSpec {
@@ -226,8 +226,8 @@ export type TargetCellSpec = CellPigmentSpec;
 
 export interface DropLegalityResult {
   legal: boolean;
-  reason?: 'out-of-bounds' | 'wax' | 'overlap';
-  conflictingPigments?: Pigment[];
+  reason?: 'out-of-bounds' | 'wax' | 'duplicate';
+  duplicateInk?: InkId;
 }
 
 export interface LevelDef {
@@ -240,7 +240,7 @@ export interface LevelDef {
   width: number;
   height: number;
   wax: Array<[number, number]>;
-  /** Pre-printed starting pigments on the paper (e.g. Ch.5 levels 5-1, 5-2, 5-3, 5-5) */
+  /** Pre-printed starting pigments on the paper (Ch.6 levels 6-1 and 6-2 only) */
   printed: CellPigmentSpec[];
   inks: InkId[];
   solvents: SolventId[];
