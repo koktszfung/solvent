@@ -566,10 +566,97 @@ function drawBannedCellHatch(ctx: CanvasRenderingContext2D, x: number, y: number
 
 type PipStatus = 'filled' | 'missing' | 'excess';
 
+/** Locked symmetric color–cream–color gap fraction per edge (45% gap, solid corner vertices). */
+export const MISSING_DASH_GAP_FRAC = 0.45;
+/** Locked inner cream ring constants for filled pips seated inside a target hole. */
+export const TARGET_HOLE_INNER_RING_SCALE = 0.6;
+export const TARGET_HOLE_INNER_RING_TRI_SCALE = 0.56;
+export const TARGET_HOLE_INNER_RING_TRI_Y_OFFSET = 0.12;
+
+function getPipPolyVerts(
+  shape: 'diamond' | 'triangle',
+  cx: number,
+  cy: number,
+  r: number
+): Array<[number, number]> {
+  if (shape === 'diamond') {
+    const d = r * 1.15;
+    return [
+      [cx, cy - d],
+      [cx + d, cy],
+      [cx, cy + d],
+      [cx - d, cy],
+    ];
+  }
+  const h = r * 1.04;
+  return [
+    [cx, cy - h],
+    [cx + h * 1.12, cy + h * 0.86],
+    [cx - h * 1.12, cy + h * 0.86],
+  ];
+}
+
+/**
+ * Draw an exact symmetric color–cream–color dashed outline:
+ * - Diamond (4 edges) & Triangle (3 edges): every corner is solid pigment color with one centered cream gap per edge.
+ * - Circle: matched 4-arc symmetric rhythm centered on N/E/S/W.
+ */
+function drawSymmetricDashedOutline(
+  ctx: CanvasRenderingContext2D,
+  shape: 'circle' | 'diamond' | 'triangle',
+  cx: number,
+  cy: number,
+  r: number,
+  color: string,
+  gapFrac: number,
+  lineWidth: number
+) {
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = lineWidth;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  if (shape === 'circle') {
+    const C = 2 * Math.PI * r;
+    const seg = C / 4;
+    const dash = seg * (1 - gapFrac);
+    const gap = seg * gapFrac;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.setLineDash([dash, gap]);
+    ctx.lineDashOffset = C / 4 + dash / 2;
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+    return;
+  }
+
+  const verts = getPipPolyVerts(shape, cx, cy, r);
+  const frac = (1 - gapFrac) / 2;
+  ctx.setLineDash([]);
+  ctx.beginPath();
+  for (let i = 0; i < verts.length; i++) {
+    const [ax, ay] = verts[i];
+    const [bx, by] = verts[(i + 1) % verts.length];
+    const m1x = ax + (bx - ax) * frac;
+    const m1y = ay + (by - ay) * frac;
+    const m2x = ax + (bx - ax) * (1 - frac);
+    const m2y = ay + (by - ay) * (1 - frac);
+    ctx.moveTo(ax, ay);
+    ctx.lineTo(m1x, m1y);
+    ctx.moveTo(m2x, m2y);
+    ctx.lineTo(bx, by);
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
 /**
  * Draw one color pip using the locked outside-to-inside layer stack:
- * - missing (target empty): cell color -> cream outline -> target color dashed outline -> cream fill
- * - filled (target filled / live): cell color -> cream outline -> target color fill
+ * - missing (target empty): cell color -> cream outline -> symmetric 45% color–cream–color dashed outline -> cream fill
+ * - filled (live): cell color -> cream outline -> target color fill
+ * - filled in target hole: filled layers + thin inner cream ring inside the glyph
  * - excess (wrong / unwanted extra): filled layers + pure cream × cutout (0.44r perp overhang)
  */
 function drawColorPip(
@@ -581,7 +668,8 @@ function drawColorPip(
   r: number,
   cellSize: number,
   onColor: boolean,
-  showLetterLabels: boolean
+  showLetterLabels: boolean,
+  inTargetHole: boolean
 ) {
   const meta = PIGMENT_META[p];
   const col = meta.color;
@@ -625,6 +713,14 @@ function drawColorPip(
       ctx.fillStyle = p === 'Y' ? '#B37000' : col;
       ctx.fillText(p, cx, cy + 0.5);
 
+      if (inTargetHole && status === 'filled') {
+        const dotY = cy + r * 0.96;
+        ctx.beginPath();
+        ctx.arc(cx, dotY, Math.max(1.0, 1.05 * scaleUnit), 0, Math.PI * 2);
+        ctx.fillStyle = CREAM_GLYPH_COLOR;
+        ctx.fill();
+      }
+
       if (status === 'excess') {
         const s = r * 1.12;
         ctx.strokeStyle = CREAM_GLYPH_COLOR;
@@ -652,15 +748,21 @@ function drawColorPip(
       ctx.lineWidth = 2.1 * scaleUnit;
       ctx.stroke();
     }
-    // 2. Target color dashed outline over cream fill
+    // 2. Cream fill interior
     tracePipPath(ctx, meta.shape, cx, cy, r * 0.9);
     ctx.fillStyle = bg;
     ctx.fill();
-    ctx.strokeStyle = col;
-    ctx.lineWidth = 1.15 * scaleUnit;
-    ctx.setLineDash([1.8 * scaleUnit, 1.25 * scaleUnit]);
-    ctx.stroke();
-    ctx.setLineDash([]);
+    // 3. Exact symmetric 45% color–cream–color outline per edge
+    drawSymmetricDashedOutline(
+      ctx,
+      meta.shape,
+      cx,
+      cy,
+      r * 0.9,
+      col,
+      MISSING_DASH_GAP_FRAC,
+      1.15 * scaleUnit
+    );
     ctx.restore();
     return;
   }
@@ -677,6 +779,16 @@ function drawColorPip(
   tracePipPath(ctx, meta.shape, cx, cy, r * 0.95);
   ctx.fillStyle = col;
   ctx.fill();
+
+  if (inTargetHole && status === 'filled') {
+    const icy = p === 'Y' ? cy + r * TARGET_HOLE_INNER_RING_TRI_Y_OFFSET : cy;
+    const ir = p === 'Y' ? r * TARGET_HOLE_INNER_RING_TRI_SCALE : r * TARGET_HOLE_INNER_RING_SCALE;
+    ctx.strokeStyle = CREAM_GLYPH_COLOR;
+    ctx.lineWidth = Math.max(0.75, 0.9 * scaleUnit);
+    ctx.setLineDash([]);
+    tracePipPath(ctx, meta.shape, cx, icy, ir);
+    ctx.stroke();
+  }
 
   if (status === 'excess') {
     drawEqualPerpCross(ctx, p, cx, cy, r, cellSize);
@@ -730,12 +842,18 @@ function drawCellPips(
     for (let i = 0; i < totalSlots; i++) {
       const cx = cellX + s * 0.5 + (i - (totalSlots - 1) / 2) * stepX;
       let status: PipStatus = 'filled';
+      let inTargetHole = false;
       if (hasTarget) {
-        if (i < Math.min(lv, tv)) status = 'filled';
-        else if (i < tv) status = 'missing';
-        else status = 'excess';
+        if (i < Math.min(lv, tv)) {
+          status = 'filled';
+          inTargetHole = true;
+        } else if (i < tv) {
+          status = 'missing';
+        } else {
+          status = 'excess';
+        }
       }
-      drawColorPip(ctx, k, status, cx, cy, r, s, onColor, showLetterLabels);
+      drawColorPip(ctx, k, status, cx, cy, r, s, onColor, showLetterLabels, inTargetHole);
     }
   });
 
